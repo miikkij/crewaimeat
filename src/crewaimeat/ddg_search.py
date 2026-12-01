@@ -26,6 +26,51 @@ def _ddgs():
     return DDGS
 
 
+# A bare language code as DuckDuckGo's region, which is always country-language ('fi-fi', 'us-en'). ddgs 9.x
+# splits the region on '-' and refused 'fi' with "not enough values to unpack (expected 2, got 1)", so a crew
+# searching in Finnish got an error on every search, retried with other words and ran for ten minutes
+# (myotatuuli's concierge, 1.12.2026). Where the country code is not the language code, it is named here.
+_LANG_REGION = {
+    "en": "us-en",
+    "sv": "se-sv",
+    "da": "dk-da",
+    "et": "ee-et",
+    "ja": "jp-jp",
+    "ko": "kr-kr",
+    "zh": "cn-zh",
+    "nb": "no-no",
+    "nn": "no-no",
+    "no": "no-no",
+    "el": "gr-el",
+    "cs": "cz-cs",
+    "uk": "ua-uk",
+    "he": "il-he",
+    "vi": "vn-vi",
+    "ca": "es-ca",
+    "sl": "si-sl",
+    "hi": "in-en",
+}
+
+
+def _region(language: str | None) -> str:
+    """DuckDuckGo's region for a language: 'wt-wt' (worldwide) for none or 'all', a country-language pair as it
+    is, and a bare language code mapped to its usual country ('fi' -> 'fi-fi', 'en' -> 'us-en')."""
+    lang = (language or "").strip().lower().replace("_", "-")
+    if lang in ("", "all", "wt", "wt-wt"):
+        return "wt-wt"
+    if "-" in lang:
+        a, _, b = lang.partition("-")
+        if len(a) != 2 or len(b) != 2:
+            return "wt-wt"
+        # 'en-us' as a browser writes it is DuckDuckGo's 'us-en'; a pair in DuckDuckGo's own order stays.
+        if a in _LANG_REGION and _LANG_REGION[a] == f"{b}-{a}":
+            return f"{b}-{a}"
+        return lang
+    if len(lang) == 2 and lang.isalpha():
+        return _LANG_REGION.get(lang, f"{lang}-{lang}")
+    return "wt-wt"
+
+
 class DdgSearchInput(BaseModel):
     query: str = Field(..., description="The search query.")
     max_results: int = Field(5, description="Maximum number of results to return.")
@@ -57,18 +102,42 @@ class DdgSearchTool(BaseTool):
         time_range: str | None = None,
     ) -> str:
         timelimit = self._TIMELIMIT.get((time_range or "").lower()) if time_range else None
-        # DuckDuckGo has no 'all' region; 'wt-wt' is its worldwide/no-region default.
-        region = "wt-wt" if language in ("all", "", None) else language
-        try:
+        # DuckDuckGo's region is country-language; 'wt-wt' is its worldwide/no-region default.
+        region = _region(language)
+
+        def search(reg: str, backend: str) -> list:
             DDGS = _ddgs()
             with DDGS() as ddgs:
                 if categories == "news":
-                    raw = ddgs.news(query, region=region, timelimit=timelimit, max_results=max_results)
-                else:
-                    raw = ddgs.text(query, region=region, timelimit=timelimit, max_results=max_results)
-            raw = list(raw or [])
-        except Exception as exc:  # noqa: BLE001 — never crash the agent on a search failure
-            return f"[Web Search error] DuckDuckGo query {query!r} failed: {exc}"
+                    return list(
+                        ddgs.news(query, region=reg, timelimit=timelimit, max_results=max_results, backend=backend)
+                        or []
+                    )
+                return list(
+                    ddgs.text(query, region=reg, timelimit=timelimit, max_results=max_results, backend=backend) or []
+                )
+
+        # ONE QUERY, A FEW WAYS, BEFORE THE AGENT HEARS "FAILED" (1.12.2026). Measured with ddgs 9.16.1: DuckDuckGo
+        # alone often answers "No results found", and 'auto' sometimes picks the Wikipedia engine, which builds
+        # wt.wikipedia.org from the worldwide region and fails on DNS. An agent told "failed" retries with other
+        # words, and one Finnish weather question ran for ten minutes. The same query goes to the general engines
+        # in the language's region, then worldwide, then to 'auto'; the first answer with results wins.
+        engines = "bing,brave,mojeek,yahoo,duckduckgo"
+        attempts = []
+        for a in ((region, engines), ("wt-wt", engines), (region, "auto")):
+            if a not in attempts:
+                attempts.append(a)
+        raw, last_error = [], None
+        for reg, backend in attempts:
+            try:
+                raw = search(reg, backend)
+            except Exception as exc:  # noqa: BLE001 — never crash the agent on a search failure
+                last_error = exc
+                continue
+            if raw:
+                break
+        if not raw and last_error is not None:
+            return f"[Web Search error] DuckDuckGo query {query!r} failed: {last_error}"
 
         # Normalise to the same record shape SearxngSearchTool emits. ddgs uses 'href'/'url' for the
         # link and 'body' for the snippet; news() also carries a 'date'.
