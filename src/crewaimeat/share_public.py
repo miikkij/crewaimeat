@@ -1,4 +1,4 @@
-"""The Aamukatsaus public surface — one explicit, auditable list of what leaves the owner's bubble.
+"""The Morning Brief (aamukatsaus.html) public surface — one explicit, auditable list of what leaves the owner's bubble.
 
 WHY A MIRROR AND NOT A VISIBILITY FLIP. The briefing, the pulse, the review queue and the Grok
 archive are produced as `owner`-visible working data. Making colleagues able to see them could be
@@ -80,6 +80,11 @@ def _publish(key: str, value) -> bool:
 
 APP_FILE = "aamukatsaus.html"
 FACE_KEY = f"apps.{APP_FILE}.agentface"
+# The app's name and address since 3.12.2026 (Jouni: English names). The file name and every key
+# keep the old name; only what a reader sees changes. The old address keeps serving the app.
+APP_NAME = "Morning Brief"
+APP_URL = "https://morning-brief.apps.aimeat.io/"
+APP_OLD_URL = "https://aamukatsaus.apps.aimeat.io/"
 
 
 def _agent_face(index: dict, pulse: dict | None, queue: dict | None) -> bool:
@@ -98,7 +103,10 @@ def _agent_face(index: dict, pulse: dict | None, queue: dict | None) -> bool:
     t = ((pulse or {}).get("spend") or {}).get("totals") or {}
     b = (queue or {}).get("backlog") or {}
     lines = [
-        "# Aamukatsaus",
+        f"# {APP_NAME}",
+        "",
+        f"{APP_NAME} (app file `{APP_FILE}`, called Aamukatsaus until 3.12.2026) is at {APP_URL}. "
+        f"The old address {APP_OLD_URL} still works.",
         "",
         "Daily briefing for the crewaimeat organism: the morning report, measured pulse, the "
         "reply-review queue and the Grok scouting archive. All figures below are public records.",
@@ -114,13 +122,13 @@ def _agent_face(index: dict, pulse: dict | None, queue: dict | None) -> bool:
         "",
         "## Data",
         f"Public records under `{PUB_PREFIXES}`, read with "
-        "`AIMEAT.data.getPublic(<writer gaii>, key)`. Start from the index — `getPublic` needs an "
-        "exact key and public keys cannot be listed:",
-        f"- `{INDEX_KEY}` — what is shared, and which dated keys exist",
-        "- `mail.morning.public.<date>` / `.latest` — the briefing (markdown in `body_md`)",
-        "- `mail.pulse.public.<date>` / `.latest` — measured edition, spend and memory counts",
-        "- `some.queue.public.latest` — the review queue with thread URLs and draft text",
-        "- `some.grok.public.<date>` — archived Grok scouting runs",
+        "`AIMEAT.data.getPublic(<writer gaii>, key)`. Start from the index (`getPublic` needs an "
+        "exact key and public keys cannot be listed):",
+        f"- `{INDEX_KEY}`: what is shared, and which dated keys exist",
+        "- `mail.morning.public.<date>` / `.latest`: the briefing (markdown in `body_md`)",
+        "- `mail.pulse.public.<date>` / `.latest`: measured edition, spend and memory counts",
+        "- `some.queue.public.latest`: the review queue with thread URLs and draft text",
+        "- `some.grok.public.<date>`: archived Grok scouting runs",
         "",
         f"Archive depth: {KEEP_DAYS} days. Refreshed once a day by the morning pass (`crewaimeat.share_public.sync`).",
     ]
@@ -194,7 +202,7 @@ def backfill_briefings(limit: int = 60) -> dict:
 
 
 def sync(now: datetime.datetime | None = None) -> dict:
-    """Mirror the current Aamukatsaus data to public keys and rewrite the index.
+    """Mirror the current Morning Brief data to public keys and rewrite the index.
 
     Returns {published:[keys], index}. Best-effort per key: one failure is logged and the rest still
     go, because a half-published surface with an honest index beats no surface at all."""
@@ -204,7 +212,7 @@ def sync(now: datetime.datetime | None = None) -> dict:
     index: dict = {
         "generated_at": now.isoformat(timespec="seconds"),
         "writer_gaii": None,  # filled by the app from the key it already reads; kept for clarity
-        "note": "Public mirror of the Aamukatsaus data. Readable by anyone who knows this GAII + key.",
+        "note": "Public mirror of the Morning Brief data. Readable by anyone who knows this GAII + key.",
         "briefing": [],
         "pulse": [],
         "queue": None,
