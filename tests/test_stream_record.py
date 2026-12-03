@@ -497,6 +497,36 @@ def test_a_live_stream_that_stalls_is_ended_by_the_wall_clock(stream, allowed, t
     assert 1 <= rec.seconds <= 13 and rec.path.exists()
 
 
+def test_a_live_capture_is_ended_by_the_clock_and_one_with_an_end_by_ffmpeg():
+    """ffmpeg's `-t` counts from the input's start time, and for a live playlist that moved from the
+    segment read first (8.0) to the first one the playlist lists (9.1): on 9.1 a capture lost the
+    listed window before the live edge, and all of it when the window was longer than asked (the
+    test above failed on CI from 2026-12-01, when Chocolatey's ffmpeg became 9.1.0). A live capture
+    therefore carries no `-t`; a stream with an end is read faster than real time and keeps it."""
+    out = Path("part-001.ts")
+    live = sr._capture_cmd("ffmpeg", "http://x/a.m3u8", 600, out, {"live": True, "program": None}, "", "")
+    ended = sr._capture_cmd("ffmpeg", "http://x/a.m3u8", 600, out, {"live": False, "program": None}, "", "")
+    assert "-t" not in live and live[live.index("-live_start_index") + 1] == "-1" and live[-1] == str(out)
+    assert ended[ended.index("-t") + 1] == "600.0" and "-live_start_index" not in ended
+
+
+@pytest.mark.local_process
+def test_the_clock_ends_a_live_capture_at_its_time_and_gives_a_counted_one_grace(monkeypatch, tmp_path):
+    """A capture without `-t` ends when its seconds are up; one with `-t` is ffmpeg's to end, and the
+    clock steps in only `_STALL_GRACE_S` later. The stand-in ends at the `q` that `_stop` sends."""
+    import sys
+
+    monkeypatch.setattr(sr, "_STALL_GRACE_S", 3.0)
+    waits = [sys.executable, "-c", "import sys; sys.stdin.read(1)"]
+    took = {}
+    for name, extra in (("live", []), ("counted", ["-t", "2.0"])):
+        began = time.monotonic()
+        sr._capture_once([*waits, *extra, str(tmp_path / f"{name}.ts")], tmp_path / f"{name}.log", 2, None)
+        took[name] = time.monotonic() - began
+    assert 2 <= took["live"] < 4.5, took
+    assert 5 <= took["counted"] < 8.5, took
+
+
 @needs_ffmpeg
 @pytest.mark.parametrize(
     "path,code,status", [("/gone/a.m3u8", "STREAM_UNREACHABLE", "404"), ("/abroad/a.m3u8", "GEO_BLOCKED", "403")]

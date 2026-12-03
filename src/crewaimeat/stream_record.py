@@ -81,8 +81,9 @@ _MIB = 1024 * 1024  # the node's limit the way the node counts it (its setting i
 #: and it does not get to name a path on this machine.
 _PROTOCOLS = "http,https,tcp,tls,crypto,data,httpproxy"
 _PLAYLIST_BYTES = 1 << 20
-#: How long past its asked length a capture may run before it is ended: a stream that stalls delivers
-#: no time for ffmpeg to count, so the wall clock is what ends it.
+#: How long past its asked length a capture of a stream WITH AN END may run before it is ended: a
+#: stream that stalls delivers no time for ffmpeg to count, so the wall clock is what ends it. A live
+#: capture has no grace: the clock is what ends it in any case (`_capture_cmd`).
 _STALL_GRACE_S = 60.0
 #: How many times a stream that has given NOTHING yet is opened before the recording is given up, and
 #: the waits between those attempts in seconds (the last one repeats): 3, 6, 12, 24, then 30 five
@@ -468,8 +469,17 @@ def _capture_cmd(ffmpeg: str, url: str, seconds: float, out: Path, seen: dict, u
     program = seen["program"]
     where = f"0:p:{program}:" if program is not None else "0:"
     cmd += ["-map", f"{where}v:0?", "-map", f"{where}a:0?"]
+    if not seen["live"]:
+        # A stream with an end is read as fast as it comes, so only ffmpeg can count its length.
+        cmd += ["-t", f"{seconds:.1f}"]
+    # A LIVE capture has no `-t`: `_capture_once` ends it on this computer's clock, when the person
+    # said the recording ends. `-t` counts from the input's start time, and what that is for a live
+    # playlist changed under us: ffmpeg 8.0 took the segment it starts at, 9.1 takes the first one
+    # the playlist lists (measured 2026-12-03 on the same playlist: start 11.42 s against 1.42 s). On
+    # 9.1 every live capture therefore lost the whole listed window before the live edge from its
+    # `-t`, and a stream that lists more than the asked length gave NOTHING ("Output file is empty").
     # MPEG-TS for the capture: a file cut off in the middle is still a file, which an MP4 is not.
-    return [*cmd, "-t", f"{seconds:.1f}", "-c", "copy", "-f", "mpegts", str(out)]
+    return [*cmd, "-c", "copy", "-f", "mpegts", str(out)]
 
 
 def _has_data(path: Path) -> bool:
@@ -490,11 +500,13 @@ def _capture_once(
     should_stop: Callable[[], bool] | None,
     on_data: Callable[[], None] | None = None,
 ) -> None:
-    """Run one attachment. Ends when ffmpeg has its `seconds`, when the wall clock is a minute past
-    them (a stream that stalls delivers no time to count), or when the caller says stop.
+    """Run one attachment. A command with `-t` (a stream with an end) ends when ffmpeg has its
+    `seconds`, or when the wall clock is `_STALL_GRACE_S` past them (a stream that stalls delivers no
+    time to count). A live capture has no `-t` and ends when the wall clock reaches `seconds`, which is
+    when the person said the recording ends. Either ends at once when the caller says stop.
     `on_data` is called once, when the first of the stream has been written: that is the moment the
     stream is open and the recording has begun, which no earlier event can honestly say."""
-    give_up = time.monotonic() + seconds + _STALL_GRACE_S
+    give_up = time.monotonic() + seconds + (_STALL_GRACE_S if "-t" in cmd else 0.0)
     out, told = Path(cmd[-1]), on_data is None
     with open(log, "wb") as err:
         proc = _run_quiet(cmd, stderr=err)
