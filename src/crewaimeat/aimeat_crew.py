@@ -1662,11 +1662,16 @@ class _DeterministicPhase:
 def _task_runner_plan(task: dict) -> list[dict]:
     """The TODO plan for a TASK-RUNNER, written from what a task-runner actually does.
 
-    A task-runner's task is auto-activated by the node, so NOBODY reads this plan before the work
-    starts — there is no approval gate for it to inform. The LLM propose crew therefore spends a
-    full ReAct loop writing three lines of boilerplate that only ever get read afterwards, if at
-    all, and `_mark_todos_done` flips them all on completion regardless of what they say. These
-    three are the truth for every task-runner run, and they cost nothing."""
+    Most of the time a task-runner's task is started by the node at once and nobody reads this plan
+    before the work, so an LLM propose crew would spend a full ReAct loop on three lines that
+    `_mark_todos_done` flips on completion whatever they say. NOT ALWAYS UNREAD: the node holds a
+    task for its owner when the agent's permissions can spend money or send or delete in the owner's
+    name, or when the owner set the agent's task start to confirm (aimeat-protocol
+    services/agent/task-rules.ts). Such a task waits under "Waiting for you" on the owner's Home with
+    one Start press, and this plan is what the owner sees on the task's page before pressing it. The
+    three lines say what the run will do in words a person reads correctly there, so they stay; they
+    cost nothing, and since aimeat-crewai 0.41.1 a waiting task is planned once, not at every start
+    of its worker."""
     title = (str(task.get("title") or "").strip() or "this task")[:120]
     return [
         {"title": f"Run the crew for: {title}", "verification": "the crew returns its output"},

@@ -129,6 +129,17 @@ def _forget_serve_daemon() -> None:
     crew_module = sys.modules.get("crewaimeat.aimeat_crew")  # not loaded yet: nothing cached
     if crew_module is not None:
         crew_module._serve_reset()
+    # A run's outcome lives in the process too (lifecycle: the runs refused, the calls refused, the
+    # outcomes noted, the worker's start), and a worker reads it for its exit code. A unit test that
+    # refused task "t1" left it there, and a later live worker in the same run exited 3 naming a call
+    # it never made (tests/test_replan_live.py at position 1734 of a full run, 2026-12-03).
+    lifecycle = sys.modules.get("crewaimeat.lifecycle")
+    if lifecycle is not None:
+        with lifecycle._LOCK:
+            lifecycle._REFUSED.clear()
+            lifecycle._CALLS_REFUSED.clear()
+            lifecycle._OUTCOMES.clear()
+            lifecycle._WORKER_RUN_START["at"] = None
 
 
 @pytest.fixture(autouse=True)

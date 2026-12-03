@@ -3,13 +3,13 @@ revision = 5
 requires-python = ">=3.11.5, <3.14"
 resolution-markers = [
     "python_full_version >= '3.13' and sys_platform == 'win32'",
-    "python_full_version == '3.12.*' and sys_platform == 'win32'",
-    "python_full_version < '3.12' and sys_platform == 'win32'",
     "python_full_version >= '3.13' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
-    "python_full_version < '3.12' and sys_platform == 'emscripten'",
     "python_full_version >= '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.12' and sys_platform == 'win32'",
+    "python_full_version < '3.12' and sys_platform == 'emscripten'",
     "python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
@@ -21,7 +21,7 @@ overrides = [
 
 [[package]]
 name = "aimeat-crewai"
-version = "0.41.0"
+version = "0.41.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "crewai" },
@@ -29,9 +29,9 @@ dependencies = [
     { name = "mcp" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0a/9f/f8de1805de4f221d404a8a1331400b13b7f2630df8c279958d42b1896408/aimeat_crewai-0.41.0.tar.gz", hash = "sha256:3966ed6a3202b5d7f47c98f7a097480962edda40ad5284510e60d16d153dba06", size = 590172, upload-time = "2026-11-09T14:06:28.368Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3d/f0/86a151d91a55e2033517ccbb6ca59498419c207ed46a006a0b75949b0469/aimeat_crewai-0.41.2.tar.gz", hash = "sha256:aeb44a2c7cc48d951e95505ce70ec15bb0488fcdccf8a0d0d126427ecf0ce0de", size = 596642, upload-time = "2026-12-03T00:36:37.993Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e0/1f/6f0c64bbdf7673a24ab418df6ce173364423d9346a29b9048cd8562f350e/aimeat_crewai-0.41.0-py3-none-any.whl", hash = "sha256:c9f1ab8b6dc9b8d8a4b82d504791be0d003264489181c759543f1cb7cd5b3658", size = 183467, upload-time = "2026-11-09T14:06:26.942Z" },
+    { url = "https://files.pythonhosted.org/packages/b5/d3/269d6dbf2857da9350521b1c26c6617a20d947de3068c65576985380ee48/aimeat_crewai-0.41.2-py3-none-any.whl", hash = "sha256:5e7db3f0e3b54d1262720483c3812df9b4ca259f9ebf4a75dfdfc775b723ca2c", size = 186490, upload-time = "2026-12-03T00:36:36.249Z" },
 ]
 
 [package.optional-dependencies]
@@ -740,7 +740,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aimeat-crewai", extras = ["data", "parquet"], specifier = ">=0.41.0" },
+    { name = "aimeat-crewai", extras = ["data", "parquet"], specifier = ">=0.41.2" },
     { name = "crewai", extras = ["tools"], specifier = ">=1.15.36" },
     { name = "ddgs", specifier = ">=6.0" },
     { name = "fastapi", marker = "extra == 'agency'", specifier = ">=0.110" },
@@ -2025,10 +2025,10 @@ version = "0.1.20"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.13' and sys_platform == 'win32'",
-    "python_full_version == '3.12.*' and sys_platform == 'win32'",
     "python_full_version >= '3.13' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
@@ -2280,10 +2280,10 @@ version = "2.5.4"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.13' and sys_platform == 'win32'",
-    "python_full_version == '3.12.*' and sys_platform == 'win32'",
     "python_full_version >= '3.13' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/95/b0/c7453d0b6e2073c3264468b106ee1563750cecc910965e67357e3698c83e/numpy-2.5.4.tar.gz", hash = "sha256:9a94cf751c9ad8ebaa835bcd3d40dacf8534ad086b88c38029b65123c7999d2a", size = 20866315, upload-time = "2026-10-10T20:05:31.422Z" }
@@ -3140,10 +3140,10 @@ version = "14.0.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.13' and sys_platform == 'win32'",
-    "python_full_version == '3.12.*' and sys_platform == 'win32'",
     "python_full_version >= '3.13' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
