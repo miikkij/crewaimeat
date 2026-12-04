@@ -108,6 +108,21 @@ jobs:
           & "$ag/node/npm.cmd" install --prefix "$ag/connector" "aimeat@$connector" --no-fund --no-audit
           if ($LASTEXITCODE -ne 0) { throw "connector install failed" }
           & "$ag/node/node.exe" "$ag/connector/node_modules/aimeat/dist/bin/aimeat.js" --version
+          # The MSI's linker (WiX 3 light.exe) cannot open a path of 260 characters or more: LGHT0103
+          # "cannot find the file". aimeat 4.4.0 brought javascript-obfuscator, whose typings reach 265
+          # here (measured 2026-12-04: 3 of 41 859 files, all .d.ts), and every installer build failed.
+          # A .d.ts is never loaded by Node, so a too-long one is dropped; any other too-long path stops
+          # the build here, naming the file, instead of as a bare "failed to run light.exe".
+          $long = @(Get-ChildItem $ag -Recurse -File | Where-Object { $_.FullName.Length -ge 260 })
+          $long | Where-Object { $_.Name.EndsWith('.d.ts') } | ForEach-Object {
+            Write-Host "dropped (path $($_.FullName.Length) chars, type declarations only): $($_.FullName)"
+            Remove-Item -LiteralPath $_.FullName -Force
+          }
+          $left = @($long | Where-Object { -not $_.Name.EndsWith('.d.ts') })
+          if ($left.Count) {
+            $left | ForEach-Object { Write-Host "too long for the MSI ($($_.FullName.Length) chars): $($_.FullName)" }
+            throw "$($left.Count) staged file(s) have a path of 260 characters or more, which WiX cannot package"
+          }
           Write-Host "Staged: node $ver, connector aimeat@$connector"
 
       - name: Install Tauri CLI
