@@ -108,7 +108,27 @@ jobs:
           & "$ag/node/npm.cmd" install --prefix "$ag/connector" "aimeat@$connector" --no-fund --no-audit
           if ($LASTEXITCODE -ne 0) { throw "connector install failed" }
           & "$ag/node/node.exe" "$ag/connector/node_modules/aimeat/dist/bin/aimeat.js" --version
-          Write-Host "Staged: node $ver, connector aimeat@$connector"
+          # WHAT AN INSTALLER CAN HOLD. A Windows path stops at 260 characters: the MSI's linker (WiX 3
+          # light.exe) cannot open a longer one (LGHT0103), and the NSIS install leaves the file out, so
+          # the connector fails on the person's computer with ERR_MODULE_NOT_FOUND. The connector ships
+          # npm-shrinkwrap.json since aimeat 4.2.0, which keeps its whole tree under
+          # node_modules\aimeat\node_modules\ (4.4.0, measured 2026-12-04: 41 859 files, the deepest 193
+          # characters from the connector folder, every installer build red).
+          # 1. Type declarations and source maps leave the connector: Node never loads them and no
+          #    TypeScript is installed with it (20 516 files and 135 MB on 4.4.0).
+          # 2. Every other file must fit under the longest folder a person installs into: C:\Users\, a
+          #    Windows user name (20 characters at most), a domain suffix (15), \AppData\Local\aimeat-agency\
+          #    = 73 characters. A file that would not stops the build here, by name.
+          Get-ChildItem "$ag/connector" -Recurse -File -Include *.d.ts, *.d.cts, *.d.mts, *.map | Remove-Item -Force
+          $installRoot = 73
+          $tauri = (Resolve-Path "aimeat-agency/src-tauri").Path
+          $long = @(Get-ChildItem $ag -Recurse -File | Where-Object { $installRoot + $_.FullName.Length - $tauri.Length - 1 -ge 260 })
+          if ($long.Count) {
+            $long | ForEach-Object { Write-Host "too long once installed: $($_.FullName.Substring($tauri.Length + 1))" }
+            throw "$($long.Count) staged file(s) would reach 260 characters in a person's install folder"
+          }
+          $deepest = (Get-ChildItem $ag -Recurse -File | ForEach-Object { $_.FullName.Length - $tauri.Length - 1 } | Measure-Object -Maximum).Maximum
+          Write-Host "Staged: node $ver, connector aimeat@$connector; deepest file $deepest + $installRoot = $($deepest + $installRoot) of 259"
 
       - name: Install Tauri CLI
         run: pnpm install --frozen-lockfile

@@ -4,7 +4,10 @@ param([Parameter(Mandatory)][string]$Installer)
 $ErrorActionPreference = 'Stop'
 $installerPath = (Resolve-Path -LiteralPath $Installer).Path
 $smokeRoot = Join-Path ([IO.Path]::GetTempPath()) ("agency-smoke-" + [guid]::NewGuid().ToString('N'))
-$installRoot = Join-Path $smokeRoot 'installed'
+# Installed where a person's copy goes (%LOCALAPPDATA%\aimeat-agency), not under the deeper temp folder:
+# the connector's paths are long, and an install folder 60 characters deeper than any real one failed a
+# smoke for a file that installs fine for a person (2026-12-04).
+$installRoot = Join-Path $env:LOCALAPPDATA ("aimeat-agency-smoke-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $smokeRoot | Out-Null
 $cockpit = $null
 $savedEnv = @{}
