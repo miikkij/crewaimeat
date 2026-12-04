@@ -12,6 +12,16 @@ This module makes "EXACTLY ONE" a hard invariant, two ways that back each other 
   2. a DEDUP pass KILLS any serve daemon that is not the one serve.json points at — run on every
      watchdog tick, so even a daemon that somehow slipped through is reaped within seconds.
 
+A RECORD NAMING SOMEBODY ELSE'S PROCESS IS SET ASIDE. `ensure_serve` trusts serve.json while its pid
+is alive, and refuses to start a second daemon when that pid does not answer, so that a hung daemon is
+reported rather than doubled. After a container restart the home on the persistent disk still names
+the old pid, and in the new container that number belongs to some other process: on test place
+guestkoe90ysx4 (2026-12-04) the watchdog retried for over an hour with "the pid is alive, but
+/local/status does not answer" and a scheduled task never ran. So before trusting a silent live pid,
+its command line is read: when it is provably not this home's `aimeat connect serve`, the record is
+moved aside (never deleted) and a fresh daemon starts. A pid that IS this home's daemon, or one whose
+command line cannot be read, is left as before: a hung daemon is still reported, never killed here.
+
 Every spawn path (scripts/ensure_serve.py at fleet start, and crewaimeat.serve_watchdog on its timer)
 goes through `ensure_single_serve()`. Crews never spawn (they discover, auto_start=False).
 """
@@ -20,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -277,6 +288,118 @@ def this_home_serve_pids() -> list[int]:
     return [p for p in _serve_pids() if _process_aimeat_home(p) == our_home]
 
 
+# What a serve daemon's command line holds: the same match `_serve_pids` finds them by.
+_SERVE_COMMAND = re.compile(r"connect.*serve")
+
+
+def _windows_command_line(pid: int) -> str | None:
+    """The command line of a Windows process from its PEB (x64), read the way `_process_aimeat_home`
+    reads its environment, with no subprocess. None on any failure."""
+    try:
+        import ctypes
+        import struct
+
+        k = ctypes.windll.kernel32
+        ntdll = ctypes.windll.ntdll
+        k.OpenProcess.restype = ctypes.c_void_p
+        k.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+        h = k.OpenProcess(0x0410, False, int(pid))  # QUERY_INFORMATION | VM_READ
+        if not h:
+            return None
+        try:
+            buf = (ctypes.c_void_p * 6)()
+            if ntdll.NtQueryInformationProcess(ctypes.c_void_p(h), 0, buf, ctypes.sizeof(buf), None) != 0:
+                return None
+
+            def rd(addr: int, size: int) -> bytes | None:
+                b = ctypes.create_string_buffer(size)
+                n = ctypes.c_size_t()
+                if not k.ReadProcessMemory(ctypes.c_void_p(h), ctypes.c_void_p(addr), b, size, ctypes.byref(n)):
+                    return None
+                return b.raw
+
+            peb = buf[1]
+            d = rd(peb + 0x20, 8) if peb else None
+            if not d:
+                return None
+            pp = struct.unpack("<Q", d)[0]
+            # RTL_USER_PROCESS_PARAMETERS.CommandLine, a UNICODE_STRING: Length (bytes) at 0x70, Buffer at 0x78.
+            head = rd(pp + 0x70, 16)
+            if not head:
+                return None
+            length = struct.unpack("<H", head[:2])[0]
+            text = rd(struct.unpack("<Q", head[8:16])[0], length) if length else None
+            return text.decode("utf-16-le", "ignore").strip() or None if text else None
+        finally:
+            k.CloseHandle(ctypes.c_void_p(h))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _command_line(pid: int) -> str | None:
+    """The process's command line, or None when it cannot be read (gone, another user's, no way to ask)."""
+    if os.name == "nt":
+        return _windows_command_line(pid)
+    try:
+        raw = Path(f"/proc/{int(pid)}/cmdline").read_bytes()
+        return raw.replace(b"\x00", b" ").decode("utf-8", "replace").strip() or None
+    except OSError:
+        pass
+    try:  # macOS has no /proc
+        out = subprocess.run(["ps", "-o", "command=", "-p", str(int(pid))], capture_output=True, text=True, timeout=15)
+        return out.stdout.strip() or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _is_foreign(pid: int) -> bool:
+    """True only when `pid` provably is NOT this home's serve daemon: another program, or another home's
+    serve. A command line that cannot be read is not proof, and keeps the old behaviour."""
+    command = _command_line(pid)
+    if command is None:
+        return False
+    if not _SERVE_COMMAND.search(command):
+        return True
+    home = _process_aimeat_home(pid)
+    return home is not None and home != _norm(_aimeat_home())
+
+
+def _set_aside_foreign_record() -> bool:
+    """Move serve.json aside when it names a live pid that does not answer and is not this home's serve
+    daemon, so `ensure_serve` starts a fresh one instead of refusing for ever. True when it was moved."""
+    try:
+        from aimeat_crewai.mcp_client import (
+            _pid_alive,
+            _probe_serve,
+            _read_discovery,
+            serve_discovery_path,
+            serve_secret,
+        )
+    except Exception:  # noqa: BLE001 — a package that moved these: ensure_serve reports as before
+        return False
+    path = serve_discovery_path()
+    doc = _read_discovery(path)
+    pid = int((doc or {}).get("pid") or 0)
+    if not pid or not _pid_alive(pid):
+        return False  # no record, or a dead pid: ensure_serve replaces it itself
+    if _probe_serve(doc["port"], pid, secret=serve_secret(doc)) or not _is_foreign(pid):
+        return False
+    aside = path.with_name(f"{path.name}.stale-{time.strftime('%Y%m%dT%H%M%S')}")
+    try:
+        os.replace(path, aside)
+    except OSError as exc:
+        _say(
+            f"[serve-guard] serve.json names pid {pid}, which is not this home's serve daemon, and could not be moved aside: {exc}",
+            err=True,
+        )
+        return False
+    _say(
+        f"[serve-guard] serve.json named pid {pid}, which is alive but is not this home's serve daemon "
+        f"(a pid reused after a restart): moved the record to {aside.name} so a fresh daemon starts"
+    )
+    return True
+
+
 def _assert_serve_json_owner(doc: dict) -> bool:
     """Make serve.json name the kept LIVE daemon described by `doc`, atomically.
 
@@ -388,6 +511,7 @@ def ensure_single_serve(timeout: float = 60.0) -> dict:
 
     _name_this_install()
     with _CrossProcessLock(_LOCK, timeout):
+        _set_aside_foreign_record()  # a record naming a reused pid would block the start for ever
         # serve_command() resolves the connector CLI even when a JUST-installed one isn't on this
         # process's PATH yet (the appliance's engine step installs it mid-session).
         doc = ensure_serve(aimeat_command=serve_command(), auto_start=True)  # discovers, or spawns one
@@ -418,6 +542,7 @@ def restart_serve(timeout: float = 60.0) -> dict:
     with _CrossProcessLock(_LOCK, timeout):
         for pid in this_home_serve_pids():
             _kill(pid)
+        _set_aside_foreign_record()
         doc = ensure_serve(aimeat_command=serve_command(), auto_start=True)  # dead pid -> fresh spawn, waits live
         _record_daemon(doc.get("pid"))
         _reap_duplicates(doc.get("pid"))
