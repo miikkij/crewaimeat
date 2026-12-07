@@ -1,6 +1,6 @@
 {
   "productName": "aimeat-agency",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "identifier": "io.aimeat.agency",
   "build": {
     "frontendDist": "../src"

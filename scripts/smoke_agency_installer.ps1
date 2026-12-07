@@ -65,7 +65,9 @@ try {
     $headers = @{Authorization = "Bearer $env:AIMEAT_AGENCY_TOKEN"}
     $state = Invoke-RestMethod "$base/api/state" -Headers $headers
     if (-not ($state.engine.bundled -and $state.engine.ok)) { throw "Bundled engine not in use: $($state.engine | ConvertTo-Json -Compress)" }
-    if ($state.version -ne '2.0.0') { throw "Unexpected cockpit version $($state.version)" }
+    # The cockpit says the version the installer was built as: the release workflow holds the tag to tauri.conf.json.
+    $expected = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../aimeat-agency/src-tauri/tauri.conf.json') | ConvertFrom-Json).version
+    if ($state.version -ne $expected) { throw "Cockpit says version $($state.version), the installer was built as $expected" }
     $health = Invoke-RestMethod "$base/api/health" -Headers $headers
     if (-not ($health.rows | Where-Object id -eq 'engine' | Where-Object level -eq 'ok')) { throw 'Health view does not report the bundled engine as ok' }
     $page = Invoke-WebRequest "$base/?boot=$env:AIMEAT_AGENCY_TOKEN"

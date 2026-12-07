@@ -339,7 +339,21 @@ def test_children_never_get_the_other_providers(monkeypatch):
 
 def test_healthz_is_open_and_says_the_version():
     r = _client().get("/healthz")
-    assert r.status_code == 200 and r.json() == {"ok": True, "version": "2.0.0"}
+    assert r.status_code == 200 and r.json() == {"ok": True, "version": "2.0.1"}
+
+
+def test_the_cockpit_says_the_version_the_installer_is_built_as():
+    """The installer's version (the release tag must match tauri.conf.json) and the cockpit's are one number."""
+    from pathlib import Path
+
+    from crewaimeat.agency2 import app
+
+    shell = Path(__file__).parents[1] / "aimeat-agency"
+    tauri = json.loads((shell / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))["version"]
+    npm = json.loads((shell / "package.json").read_text(encoding="utf-8"))["version"]
+    cargo = (shell / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8")
+    assert app.VERSION == tauri == npm
+    assert f'version = "{tauri}"' in cargo.splitlines()
 
 
 def test_health_says_a_stopped_agent_has_no_definition(_isolated):
