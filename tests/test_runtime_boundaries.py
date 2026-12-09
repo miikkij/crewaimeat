@@ -235,3 +235,79 @@ def test_reset_reports_partial_cleanup(tmp_path, monkeypatch):
     assert result["ok"] is False
     assert any("account file locked" in error for error in result["errors"])
     assert saved.exists()
+
+
+def _published_run(lc, task_id="task", *, crew_ran=True, ectx=None):
+    """Run lc's publish callback for a run whose eval-context is `ectx`; crew_ran says a Crew was kicked off."""
+    lc.eval_ctx = lambda _info: ectx if ectx is not None else {"model": "openrouter/deepseek/deepseek-v4-pro"}
+    info = {"crew_holder": {"crew": object()} if crew_ran else {}}
+    lc.publish_callback("agent", "own", eval_info=info, task_id=task_id)(SimpleNamespace(raw="deliverable"))
+
+
+def _complete_payload(call):
+    return next(c.args[2] for c in call.call_args_list if c.args[1] == "aimeat_task_complete")
+
+
+def test_completion_names_the_model_that_served_the_run():
+    call = Mock(return_value={"ok": True})
+    models: dict = {}
+    lc = LifecycleCallbacks(call, lambda _: None, Mock(), {}, run_models=models)
+    _published_run(
+        lc,
+        ectx={
+            "model": "openrouter/x/pool",
+            "served_model": "deepseek/deepseek-v4-pro",
+            "served_provider": "openrouter",
+        },
+    )
+    lc.complete_callback("agent", "task", "own")(None)
+    payload = _complete_payload(call)
+    assert payload["model"] == "deepseek/deepseek-v4-pro"
+    assert payload["provider"] == "openrouter"
+    assert models == {}
+
+
+def test_completion_names_the_configured_model_when_the_served_one_was_not_observed():
+    call = Mock(return_value={"ok": True})
+    lc = LifecycleCallbacks(call, lambda _: None, Mock(), {}, run_models={})
+    _published_run(lc)
+    lc.complete_callback("agent", "task", "own")(None)
+    payload = _complete_payload(call)
+    assert payload["model"] == "openrouter/deepseek/deepseek-v4-pro"
+    assert "provider" not in payload
+
+
+def test_deterministic_run_names_no_model():
+    # The on_task path publishes and closes without a kickoff: no model did that work.
+    call = Mock(return_value={"ok": True})
+    lc = LifecycleCallbacks(call, lambda _: None, Mock(), {}, run_models={})
+    _published_run(lc, crew_ran=False)
+    lc.complete_callback("agent", "task", "own")(None)
+    assert "model" not in _complete_payload(call)
+
+
+def test_completion_retry_keeps_the_model():
+    call = Mock(side_effect=[{"key": "own"}, None, {"state": "done"}])
+    models: dict = {}
+    lc = LifecycleCallbacks(call, lambda _: None, Mock(), {}, run_models=models)
+    _published_run(lc)
+    complete = lc.complete_callback("agent", "task", "own")
+    with pytest.raises(RuntimeError, match="completion failed"):
+        complete(None)
+    complete(None)
+    completes = [c.args[2] for c in call.call_args_list if c.args[1] == "aimeat_task_complete"]
+    assert [p.get("model") for p in completes] == ["openrouter/deepseek/deepseek-v4-pro"] * 2
+    assert models == {}
+
+
+def test_failed_run_forgets_the_model():
+    from crewaimeat.lifecycle import note_outcome
+
+    call = Mock(return_value={"ok": True})
+    models: dict = {}
+    lc = LifecycleCallbacks(call, lambda _: None, Mock(), {}, run_models=models)
+    _published_run(lc)
+    note_outcome("task", "could not do it", failed=True)
+    lc.complete_callback("agent", "task", "own")(None)
+    assert [c.args[1] for c in call.call_args_list if c.args[1].startswith("aimeat_task_")] == ["aimeat_task_fail"]
+    assert models == {}

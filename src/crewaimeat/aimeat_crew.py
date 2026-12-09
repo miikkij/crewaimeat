@@ -2070,7 +2070,14 @@ def _on_daemon_error(exc: BaseException) -> None:
 def _lifecycle_callbacks():
     from crewaimeat.lifecycle import LifecycleCallbacks
 
-    return LifecycleCallbacks(_aimeat_call, _eval_ctx, _mark_todos_done, _RUN_DELIVERABLE_KEYS, refusals=_run_refusals)
+    return LifecycleCallbacks(
+        _aimeat_call,
+        _eval_ctx,
+        _mark_todos_done,
+        _RUN_DELIVERABLE_KEYS,
+        refusals=_run_refusals,
+        run_models=_RUN_MODELS,
+    )
 
 
 def _make_publish_cb(
@@ -2149,6 +2156,8 @@ def _mark_todos_done(agent_name: str, tid: str) -> None:
 # would show the report, not the piece. Keyed by task_id, mirroring author_tool's verify verdicts.
 # --------------------------------------------------------------------------- #
 _RUN_DELIVERABLE_KEYS: dict[str, str] = {}
+# task id -> the model (and provider) that served the run's deliverable; lifecycle.LifecycleCallbacks.
+_RUN_MODELS: dict[str, dict] = {}
 
 
 def record_deliverable_key(task_id: str | None, key: str) -> None:

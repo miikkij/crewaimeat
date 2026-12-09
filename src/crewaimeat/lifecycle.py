@@ -21,6 +21,14 @@ between 2026-10-20 and 2026-10-29. So the transport reports every SCOPE_DENIED i
 
 A RUN THAT TURNED THE REQUEST DOWN IS NOT DONE EITHER. When the agent called `decline_request`
 (crewaimeat.decline), the task is failed with "Declined: <its reason>" instead of completed.
+
+A COMPLETION NAMES THE MODEL THAT DID THE WORK (aimeat-crewai 0.42.0, node 2026-12-08). A workflow run's
+log records the model an agent reports on `aimeat_task_complete`, and a workspace can require it: a step
+completed without one fails with AGENT_MODEL_REQUIRED. The package fills it in on the liaison's own
+tool; this module closes the task through /local/call, which the package does not touch, so the publish
+callback keeps the model that answered the deliverable's last call and the completion sends it. Only a
+run where a model ran reports one: the deterministic `on_task` path and the smoke test send none,
+because naming a model for work no model did would be a false record (the node does not verify it).
 """
 
 from __future__ import annotations
@@ -270,6 +278,10 @@ class LifecycleCallbacks:
     # (agent_name, since_iso) -> the refusals since then, [] for none, None when the node could not be
     # asked. None of this is known to the dataclass: aimeat_crew wires the node route in.
     refusals: Callable | None = None
+    # task id -> {"model", "provider"?} that served the run's deliverable, written at publish and taken at
+    # the close. A module-level dict in aimeat_crew, as deliverable_keys is: a new instance is made per
+    # callback. None: the completion reports no model.
+    run_models: dict[str, dict] | None = None
 
     def publish_callback(
         self,
@@ -336,6 +348,7 @@ class LifecycleCallbacks:
                 file=sys.stderr,
             )
             ectx = self.eval_ctx(eval_info)
+            self._remember_run_model(task_id, eval_info, ectx)
             if ectx and eval_info and eval_info.get("custom_key"):
                 self.call(  # own performance introspection; public so the Quality Custom Metrics tab renders it
                     agent_name,
@@ -362,6 +375,24 @@ class LifecycleCallbacks:
                 print(f"[{agent_name}] deliverable shared -> {shared_key} (tag {tag}): {bool(r2)}", file=sys.stderr)
 
         return _cb
+
+    def _remember_run_model(self, task_id: str | None, eval_info: dict | None, ectx: dict | None) -> None:
+        """Keep the model that served this run's deliverable for the task's completion.
+
+        Only when a crew was built and kicked off: `crew_holder` holds the Crew from then on, and on the
+        deterministic `on_task` path it stays empty, so no model is named for work no model did."""
+        if self.run_models is None or not task_id or not ectx or not eval_info:
+            return
+        if (eval_info.get("crew_holder") or {}).get("crew") is None:
+            return
+        model = ectx.get("served_model") or ectx.get("model")
+        if not isinstance(model, str) or not model.strip():
+            return
+        entry = {"model": model.strip()}
+        provider = ectx.get("served_provider")
+        if isinstance(provider, str) and provider.strip():
+            entry["provider"] = provider.strip()
+        self.run_models[task_id] = entry
 
     def complete_callback(
         self,
@@ -403,6 +434,7 @@ class LifecycleCallbacks:
             # Taken first, whichever way this run ends, so a long-lived daemon never carries it over.
             declined = take_declined(tid) if tid else None
             outcome = take_outcome(tid)
+            ran_on = self.run_models.pop(tid, None) if (self.run_models is not None and tid) else None
             unchecked = ""
             if since and self.refusals is not None:
                 try:
@@ -515,12 +547,19 @@ class LifecycleCallbacks:
             if outcome:
                 payload["message"] = outcome[1]  # the run's own closing line, for the person
             payload["message"] += unchecked
+            # The model that served the deliverable (see the module docstring). A connector before
+            # aimeat 4.5.0 leaves the two fields out of the request; a node before 2026-12-08 ignores them.
+            if ran_on:
+                payload.update(ran_on)
             res = self.call(agent_name, "aimeat_task_complete", payload)
             if res is None:
+                if ran_on and self.run_models is not None:
+                    self.run_models[tid] = ran_on  # kept for the retry, as the deliverable key is
                 raise RuntimeError(f"Task completion failed for {tid}")
             self.deliverable_keys.pop(tid, None)
             print(
-                f"[{agent_name}] task completed deterministically {tid} (deliverable_key={key or '-'}): {bool(res)}",
+                f"[{agent_name}] task completed deterministically {tid} (deliverable_key={key or '-'}, "
+                f"model={(ran_on or {}).get('model') or '-'}): {bool(res)}",
                 file=sys.stderr,
             )
 
