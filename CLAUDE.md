@@ -253,10 +253,16 @@ status cells, append decisions), so the two sides stay synced without drifting p
   (`consumes:x@1`) go in `capabilities`/`offers`, never tags (tags reject `@`; the node takes `:`, which
   is how an app finds its agent by role, e.g. `role:tvopas-recorder`).
 - LLM routing: the crew's own `LLM_PROFILE` is the default; `llm_providers.json` → `crews` is a
-  per-machine OVERRIDE list (empty by default). Content crews → grok is for PROSE only (strong at
-  prose, weak at code and weak in Finnish); Finnish prose → the `news` profile (DeepSeek V4 Pro);
-  code/app crews → `coding`. A crew that declares no profile falls to `default` silently; doctor
-  reports it and the fleet host names it at start-up.
+  per-machine OVERRIDE list (empty by default). Finnish prose → the `news` profile; other prose →
+  `content`; code/app crews → `coding`; the rest → `default` (`content-free`). Which model heads a
+  profile is the owner's choice, made in the machine's `llm_providers.json` (each profile's `_note`
+  says when and why). Since 2026-12-10 (owner's decision): `news` → `deepseek/deepseek-v4.1-flash`;
+  `content`, `coding`, `content-free` and `image` → `qwen/qwen4-35b-a3b`; each keeps its previous
+  head as the first fallback. Finnish stays on `news` for a measured reason: in one probe qwen4 wrote
+  placeholders (`[paikkakunta]`, `[X]`) into a Finnish lede, where v4.1-flash wrote a clean one. grok
+  is for PROSE only (strong at prose, weak at code and weak in Finnish) and sits lower in `content`.
+  A crew that declares no profile falls to `default` silently; doctor reports it and the fleet host
+  names it at start-up.
 - **THE NODE ROAD (`{kind:'node'}`).** The owner's choice on the node can send an agent's model calls to
   the node's `/v1/llm` with the agent's own credential; the node picks the model and the key (the
   agent's, the owner's, then the place's) and records the call. `llm_choice.node_choice` asks the node
