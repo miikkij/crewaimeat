@@ -51,9 +51,11 @@ Two moves, and the alert itself tells you which:
 2. **Dismiss as not reachable**, when the vulnerable code is never run here. Give a reason on the
    Security tab (or `gh api -X PATCH .../dependabot/alerts/<n> -f state=dismissed -f dismissed_reason=not_used`).
    Two patterns recur:
-   - **A network/server CVE in a library we only embed.** `chromadb`'s pre-auth server injection is
-     the case: crewai uses it as a local client and never starts the server, and the agents run
-     protected with no outward network. Not reachable.
+   - **A network/server CVE in a library we only embed.** `chromadb`'s pre-auth server injection was
+     the case: crewai used it as a local client and never started the server. Since crewai 1.15.42
+     chromadb is an optional extra, and from crewai 1.15.50 (2026-12-05) it is not in the lock at all,
+     so its advisories with no fixed version left with it. Before dismissing, check whether a parent
+     upgrade takes the package out entirely.
    - **A platform dependency we do not ship.** `glib` is a Linux GTK crate pulled transitively by
      Tauri; the agency builds Windows-only (WebView2), so `glib` is never compiled. Not shipped.
 
@@ -77,6 +79,20 @@ most before they land; if one is flagged post-hoc, rotation is the fix, not dele
 The PR added a dependency with a high-severity CVE or a GPL/AGPL licence. That is the one blocking
 gate, on purpose: a copyleft dep in a shipped/hosted product is a licence decision, not a lockfile
 accident. Either pick a different dependency, or make it a deliberate, recorded approval.
+
+## The lock and the Security register
+
+The owner's daily CVE watch matches advisories against a component register on the AIMEAT node, not
+against `uv.lock`, and nothing updates that register by itself. So a `uv.lock` change that reaches
+`main` is also written to the register in the same session (every `name = version` of the lock, and
+each package the lock no longer has set to empty), followed by a dry scan that marks the fixed rows
+resolved. A CVE report for a package the lock already has at a fixed version is closed with that
+version, never "fixed" by changing the lock again. `CLAUDE.md` has the exact calls. When the register
+went seven weeks without an update, the watch reopened the same fixed reports every morning.
+
+`pip-audit` over the locked versions is the quick local check (for example
+`uv export --frozen --no-hashes --no-emit-project > req.txt`, then `uvx pip-audit -r req.txt`). On
+2026-12-05 it reported no known vulnerability in the lock.
 
 ## Keeping it healthy
 

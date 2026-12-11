@@ -11,7 +11,7 @@
 > `agent-data-dashboard-cookbook.md` — but they drift from the deployed node, so **read the live
 > lib APIs and export a real cortex** instead of trusting any doc (this guide included).
 
-> **Status (September 2026).** The dedicated app-building crews (`_aimeat_cortex_fixer_crew.py` and
+> **Status (December 2026).** The dedicated app-building crews (`_aimeat_cortex_fixer_crew.py` and
 > the other `_aimeat_*` crews) are **parked**; the tools above remain and any crew can carry them.
 > Before building an app-producing agent, check whether the job is an agent at all: an app that
 > needs server-side logic can often use an AIMEAT **app-tool** (AI-authored code on the node) instead,
@@ -50,12 +50,14 @@ EXTENSION (server WASM)  → external HTTP, cron, server-validated writes, task 
    + every `AIMEAT.<lib>` it uses; put all rendering inside `startApp(session)`, calling cortex methods only
    (plus `session.fetch(path)` for raw reads — returns parsed JSON, no `.json()`). The template's
    tailwind/daisyui CDN is fine (CSP permits it); never use `eval`/`new Function` (unsafe-eval is blocked).
-7. **publish_app(...)** — inline publish; returns the live URL.
+7. **publish_app(...)** — inline publish; returns the live URL, at the place's public address (never the
+   crew's own loopback connection to the node, which nobody else can open).
 8. **seed_memory(...)** — a few example entries so it shows content + demonstrates the contract.
 9. **Verify**: `verify_render` (loads without errors) and `verify_interaction` (click / type / assert),
    then delegate an authed browser walkthrough to **web-tester** (logs in, checks real content). A
    render pass alone does not prove the app works. Crews that run these gates can set
-   `CrewSpec(require_verify_pass=True)` so a failed gate fails the task.
+   `CrewSpec(require_verify_pass=True)` so a failed gate fails the task. The render and interaction
+   gates drive a real Chromium (`uv run playwright install chromium`).
 
 ## The REAL cortex manifest (k8s-style — the docs' simplified `spec_version/name/libs` is REJECTED)
 ```yaml

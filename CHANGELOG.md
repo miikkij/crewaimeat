@@ -4,6 +4,80 @@ Notable changes to crewaimeat. Format loosely follows [Keep a Changelog](https:/
 Dates are the working dates. A change reaches a running fleet only on its next restart, because the
 daemons import the modules at start. `git log` has the measurement behind each entry.
 
+## [Unreleased] — 2026-10-23 to 2026-12-11 — a run must leave its records behind, and the lock has no known vulnerability
+
+### Added
+- **`required_outcome` in a crew definition** (2026-11-02): `{memory_prefix, namespace, none_when}`
+  names what a run must write. The agent's own records under the prefix are read before the crew is
+  built and again at the close; a run that changed none of them is FAILED unless its answer is exactly
+  `none_when`. The first case: an agent ended done three times with nothing written, because the model
+  narrated the write. With `"write_answer": "public"` or `"owner"` the last task answers with a
+  `[{key, value}]` list and code writes it, each value held to the definition's `value_schema`; a list
+  wrong in any way stores nothing. `crew.menu` names the features `required_outcome` and
+  `required_outcome_write`.
+- **Tool id `notify`** (2026-10-31): the agent's result to its own owner, in the bell and by email
+  (`aimeat_notify`, at most 10 a day per sender, never anyone else). The answer says what happened to
+  the mail (sent, no_address, mail_off, limit, failed, muted).
+- **A completed task names its model** (aimeat-crewai 0.42.0, 2026-12-09): the completion sends the
+  model that answered the deliverable's last call, so a workflow run's log names it and a workspace
+  that requires it does not fail the step with `AGENT_MODEL_REQUIRED`.
+- **CI runs the live suites** (2026-11-01): a `live` job checks out aimeat-protocol's main and runs
+  `tests/*_live.py` against a real node on SQLite. The quality job installs Chromium and ffmpeg so the
+  browser and media tests run, a skip that `tests/skip-allowlist.json` does not name fails the run
+  (`CREWAIMEAT_SKIP_LOCK`), and every failure is a line in `logs/test-failures.jsonl`, uploaded as an
+  artifact. Before this, a green run skipped 76 tests.
+
+### Fixed
+- **A run counts the refusals it met itself** (2026-11-02), not only the node's refusal list, so a task
+  no longer ends done over a real 403.
+- **A new agent asks for the node's eight default permissions**, `agent:read` among them (2026-11-01).
+  The list still had the four words of the node before 4.0.0, and a request replaces the node's default.
+  A start now reads its own tags off its public profile, which needs no permission.
+- **A crew starts without the package's optional tools the connector does not offer** (2026-10-31):
+  from one fleet restart every crew stopped at start on two tools connector 4.1.2 did not serve.
+- **`crewaimeat connector --install` installs a connector that is missing** instead of reporting
+  "installed UNKNOWN" and exiting 0 (2026-10-31).
+- **`crew.validate` refuses a capabilities field that is not a list** (2026-10-30); a string there passed
+  validation and then stopped every spawn before its first model call.
+- **A contract agent does not serve an archived workspace** (2026-11-06).
+- **A DM the agent may not read starts no crew run** (aimeat-crewai 0.41.0, 2026-11-09).
+- **A waiting task is planned once**, not at every worker start (aimeat-crewai 0.41.2, 2026-12-03).
+- **The serve watchdog starts no daemon on a place with no agent**, and backs off a start that keeps
+  failing: 20 s, doubling to 5 minutes (2026-11-14).
+- **A serve.json that names somebody else's process no longer blocks the daemon** (2026-12-04):
+  `serve_guard` reads the recorded pid's command line before trusting it.
+- **A Finnish web search answers** instead of failing for ten minutes (2026-12-01): a bare language maps
+  to DuckDuckGo's region (`fi` → `fi-fi`).
+- **`stream_record` ends a live capture on the clock**, so ffmpeg 9.1 records it (2026-12-03).
+- **`workflow-inspector` pays for no re-write of a run that never started**, and re-runs an edition at
+  most once (2026-10-29).
+- **The agency installer carries the connector again** (2026-12-05): since aimeat 4.2.0 its tree passed
+  the Windows path limit in CI.
+
+### Security and dependencies
+- **The lock has no known vulnerability** (pip-audit, 2026-12-05). crewai 1.15.50 no longer installs
+  chromadb (an optional extra since 1.15.42), which removes its four advisories with no fixed version;
+  filelock 4.3.3 closes 30 Dependabot alerts.
+- **Python 3.11.5 is the floor** (`requires-python >=3.11.5,<3.14`, 2026-11-14): soupsieve 4.x needs it,
+  and with 3.11.0 allowed the lock kept the vulnerable soupsieve 2.10 for it.
+- litellm 1.106.6 and crewai 1.15.33 for their security fixes (the litellm cap of 2026-09-20 is lifted),
+  oauthlib 4.0.1, virtualenv 21.15.1, lxml-html-clean 0.4.7, and zip 9.1.3 in the agency's crates.
+- **`email-validator` is a dependency** (2026-12-07): crewai turns a tool field of format `email` into
+  pydantic's `EmailStr`, and without it the liaison's MCP adapter does not start.
+- **A `uv.lock` change that reaches main is also told to the Security register** (2026-12-11), because
+  the daily CVE watch matches advisories against that register and not against the lock.
+
+### Changed
+- **aimeat-crewai floor 0.42.0**, crewai floor 1.15.50, the aimeat connector pin `aimeat@4.4.0` (npm latest
+  on 2026-12-03; the hard floor stays 3.13.4).
+- **aimeat-agency 2.0.1** (2026-12-07): the installer of main as it stands, with the connector at npm
+  latest at build time.
+- **The nine `julkaisu-*` agents are gone** (2026-11-01): the node deleted them, and their crew files and
+  the five modules only they used left with them.
+- **The default model routing** (the owner's decision, 2026-12-10, in the machine's `llm_providers.json`):
+  `news` is headed by `deepseek/deepseek-v4.1-flash`; `content`, `coding`, `content-free` and `image` by
+  `qwen/qwen4-35b-a3b`, each with its previous head as the first fallback.
+
 ## [0.9.0] — 2026-10-22 — definition agents grow up, and every open security alert is closed
 
 ### Security

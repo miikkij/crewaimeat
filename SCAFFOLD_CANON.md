@@ -4,7 +4,7 @@
 
 First validated end to end 2026-05-30 (aimeat-crewai 0.3.4, aimeat CLI 1.14.3, crewai 1.14.6, Windows 11): onboarding 7/7 `completed`; daemon picks up an active task; the domain crew researches; the liaison publishes to memory and completes the task; live progress feed updates every 5s.
 
-Current floors (September 2026): **aimeat-crewai >= 0.26.0**, **crewai >= 1.15.22**, the npm **`aimeat` connector >= 3.13.4** (the machine's global install, which no lockfile pins). `pyproject.toml` records why each floor is where it is; every one was measured on a live node.
+Current floors (December 2026): **aimeat-crewai >= 0.42.0**, **crewai >= 1.15.50**, Python **>= 3.11.5**, and the npm **`aimeat` connector** at npm latest with a hard floor of **3.13.4** (the machine's global install, which no lockfile pins; the repo's pin is `forge.AIMEAT_CONNECTOR`). `pyproject.toml` records why each floor is where it is; every one was measured on a live node.
 
 ---
 
@@ -55,12 +55,18 @@ The **mode** is the owner's setting on the node, approved at registration (`conn
 | 16 | **Identity check before the first write** | A loopback proxy that stamped every call with one agent's name made agents read each other's task lists while every log said success | refuses a write on a proven mismatch; an unknown answer proceeds |
 | 17 | **A refusal is visible** | A 403 flattened into an empty list made an agent without a granted scope look exactly like an idle one — the resting state of a spawn fleet | aimeat-crewai >= 0.26.0 |
 | 18 | **Directives on every model call** | The owner's directives reached only a crew task's text; the pipelines that call the model directly never saw them | `directives.install_directives` via `get_llm` |
+| 19 | **The serve daemon's secret on every loopback call** | The daemon writes a new secret into `serve.json` at each start; aimeat 3.20.0 refuses a call without it with 401, so a request built by hand was an outage waiting | `_serve_api()`; `serve_auth_headers(doc)` |
+| 20 | **Keys and routes are spelled from the agent's NAME, its identity travels in the transport** | A node-defined agent runs as `name#owner@node`; 47 sites built keys and paths from that, and one agent filed its offer under a key with `#` in it while its route answered 404 (`#` starts a URL fragment) | `agent_manifest.agent_key` / `crew_key` / `agent_route`; `crewaimeat.credentials` |
+| 21 | **A refused call fails the run, counted by the run itself** | A task ended done over a real 403, because the node's refusal list leaves out a word the agent's record holds while an older token is still refused | the transport reports each `SCOPE_DENIED`; `lifecycle.complete_callback` |
+| 22 | **A run that cannot start fails its task with the reason** | A worker whose definition read was refused exited on every wake, and the task stayed active with no word on it | `lifecycle.fail_open_tasks`, `run_once`; `json_agent` tells a refused read from an empty one |
+| 23 | **What a run must leave behind is checked in code** | A model narrated a write it never made, and a turn with no tool call is CrewAI's final answer, so the task closed done three times with nothing written | `required_outcome` (definitions) |
+| 24 | **A completed task names its model** | A workspace can require the model on completion; without it the step fails with `AGENT_MODEL_REQUIRED` | `lifecycle.complete_callback` (aimeat-crewai >= 0.42.0) |
 
 Items marked *(upstream)* are now shipped in the packages, listed so you know the scaffold relies on them. See the floors at the top of this file.
 
 ## 4. The contract: what you write vs what the scaffold provides
 
-- **You write:** `build_domain(ctx)` (your `Agent`s and `Task`s), `AGENT_NAME`, the agent's own declaration (`LLM_PROFILE`, `TAGS`, `CAPABILITIES`, `OFFERS`, `SKILLS`, optionally `RUN_MODE` and `PROMPT_INDEPENDENT` — module constants read statically by `agent_manifest`; there is no central registry to update), and optional `CrewSpec` fields (`process`, `poll_seconds`, `memory_key_prefix`, `owner`, `max_idle_auth_failures`, `on_task` for deterministic work, and `idle_hook`/`idle_hook_seconds` for a deterministic per-cycle workspace-contract poll). Pass `llm=ctx.llm` to every agent. Prepend `ctx.today` to time-sensitive tasks. Give the user's request (`ctx.prompt`) to the agent(s) that need it. The last task's output is what gets published.
+- **You write:** `build_domain(ctx)` (your `Agent`s and `Task`s), `AGENT_NAME`, the agent's own declaration (`LLM_PROFILE`, `TAGS`, `CAPABILITIES`, `OFFERS`, `SKILLS`, optionally `MODE`, `RUN_MODE`, `RUN_TIMEOUT_S` and `PROMPT_INDEPENDENT` — module constants read statically by `agent_manifest`; there is no central registry to update), and optional `CrewSpec` fields (`process`, `poll_seconds`, `memory_key_prefix`, `owner`, `max_idle_auth_failures`, `on_task` for deterministic work, and `idle_hook`/`idle_hook_seconds` for a deterministic per-cycle workspace-contract poll). Pass `llm=ctx.llm` to every agent. Prepend `ctx.today` to time-sensitive tasks. Give the user's request (`ctx.prompt`) to the agent(s) that need it. The last task's output is what gets published.
 - **Provided by the scaffold (reuse as-is):** `aimeat_crew.py` (onboarding, daemon, publish/complete callbacks, date, auth-guard), `transport.py` / `lifecycle.py`, `progress.py`, the `llm.py` wiring.
 
 ## 5. Rules

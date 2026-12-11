@@ -1,21 +1,24 @@
 # Crew test floor (L1 + L2)
 
-The deterministic, LLM-free, no-network test floor for the AIMEAT crews — the P0 layer from
-[../docs/aimeat-guides/nextgeneration/10-testing-and-evaluation-plan.md](../docs/aimeat-guides/nextgeneration/10-testing-and-evaluation-plan.md).
-It checks shared runtime and crew behavior on every PR, on Ubuntu and Windows. See
-[the verification guide](../docs/testing.md) for enforced isolation and installer checks.
+The deterministic, LLM-free, no-network test floor for the AIMEAT crews (the P0 layer of the
+project's testing plan, kept in the maintainers' local `docs/aimeat-guides/`). It checks shared
+runtime and crew behavior on every PR, on Ubuntu and Windows. Beside it, the live suites
+(`tests/*_live.py`) run against a real node started from aimeat-protocol's source. See
+[the verification guide](../docs/testing.md) for both, the enforced isolation, the skip lock and the
+installer checks.
 
 ## Run it
 
 ```bash
-uv run pytest            # the whole floor
+uv run pytest --ignore-glob="*_live.py"        # the whole offline floor (what CI's quality job runs)
+uv run pytest tests/*_live.py                   # the live suites (need an aimeat-protocol checkout)
 uv run pytest -q tests/test_build_domain.py     # just the per-crew contract
 uv run crewaimeat doctor --strict               # the reconciliation gate CI also runs
 ```
 
 `doctor` is not part of pytest and is not meant to be: pytest asserts what the code DOES, doctor
-reconciles what the repo DECLARES (six registries agreeing, every node/model call taking a sanctioned
-route). Both run in CI and in the pre-commit hook. Its own floor is
+reconciles what the repo DECLARES (the crew files, serve.json and the node agreeing, every node/model
+call taking a sanctioned route). Both run in CI and in the pre-commit hook. Its own floor is
 [test_doctor.py](test_doctor.py) — a quality gate without tests is an opinion.
 
 No API keys or AIMEAT connection are needed. [conftest.py](conftest.py) isolates connector state,
@@ -28,7 +31,7 @@ removes inherited credentials and rejects unexpected socket calls or subprocesse
 |------|-------|---------|
 | [test_scaffold_pure.py](test_scaffold_pure.py) | L1 | The pure scaffold functions every crew inherits: `_memory_key` slugging, publish/verify directive parsing, directive & command rendering, the deterministic `_make_publish_cb` (writes the deliverable in code, asserted via a mocked `_aimeat_call` — never via printed ReAct text), and the task-nature keyword fallback. |
 | [test_guardrails.py](test_guardrails.py) | L2 | The reusable, LLM-free task guardrails in [../crews/_guardrails.py](../crews/_guardrails.py) — fence-stripping JSON validation, required-field checks, a 1–10 score check, source-URL presence. Build the guardrail once, test the guardrail, then wire it onto a crew's prose-only task contract. |
-| [test_build_domain.py](test_build_domain.py) | L1 | Every crew's `build_domain(ctx)` over a stub context: returns a non-empty `(agents, tasks)`; each task has a real description and an in-crew agent; `context=[...]` chains only this crew's tasks; **`ctx.prompt` reaches a task description** (the [crew-builddomain-must-inject-ctx-prompt](../docs/aimeat-guides/crewairesearch/02-prompting-and-agent-design.md) contract); workers are non-delegating and loop-bounded. Plus two regression tests for the bugs fixed alongside this floor. |
+| [test_build_domain.py](test_build_domain.py) | L1 | Every crew's `build_domain(ctx)` over a stub context: returns a non-empty `(agents, tasks)`; each task has a real description and an in-crew agent; `context=[...]` chains only this crew's tasks; **`ctx.prompt` reaches a task description** (the crew-builddomain-must-inject-ctx-prompt contract); workers are non-delegating and loop-bounded. Plus two regression tests for the bugs fixed alongside this floor. |
 
 ## The two regression tests (lock in the bug fixes)
 
@@ -74,5 +77,6 @@ to it by default and has to say out loud why it is different.
 - **L3** — `crewai test -n 3 -m <the crew's profile model>` baselines per crew (evaluator pinned to
   the fleet model).
 - **L4** — the AIMEAT-wired regression: queue a known task → read the published key →
-  `verify_render`/`verify_interaction` → assert the selection rollup did not regress. See
-  [11-claude-code-eval-prompts.md](../docs/aimeat-guides/nextgeneration/11-claude-code-eval-prompts.md).
+  `verify_render`/`verify_interaction` → assert the selection rollup did not regress. The live suites
+  (`tests/*_live.py`, in CI since 2026-11-01) are the first part of it: a real node, a real serve
+  daemon, real refusals.

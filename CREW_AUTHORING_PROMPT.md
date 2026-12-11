@@ -18,7 +18,7 @@ You are helping me create a new **CrewAI crew connected to AIMEAT.io**, built on
 
 ## Step 0: prerequisites (confirm these with me before generating)
 
-- **Install (uv):** run `uv sync` in the project. Python 3.10 to 3.13. (`uv sync` pulls `crewai`, `aimeat-crewai` and the tools.) The npm `aimeat` connector must be installed globally at **3.13.4 or newer**.
+- **Install (uv):** run `uv sync` in the project. Python 3.11.5 to 3.13. (`uv sync` pulls `crewai`, `aimeat-crewai` and the tools.) The npm `aimeat` connector must be installed globally, at npm latest (never older than **3.13.4**).
 - **OpenRouter API key** (the LLM provider: one key, many models):
   - Get it at https://openrouter.ai/keys and put it in `.env` as `OPENROUTER_API_KEY`.
   - Routing: if `llm_providers.json` exists, the crew's `LLM_PROFILE` picks its model chain there. Otherwise `.env`'s `OPENROUTER_MODEL` is used (the template ships `openrouter/deepseek/deepseek-v4-pro`).
@@ -38,7 +38,7 @@ You are helping me create a new **CrewAI crew connected to AIMEAT.io**, built on
 1. **Purpose:** What should this crew accomplish? What kinds of tasks will it receive on AIMEAT (one-off questions, recurring jobs, a specific domain)?
 2. **Agent roster:** Which specialist roles fit? (2 to 4 is typical.) For each we'll want a short `role`, `goal`, and `backstory`. Suggest a sensible roster for my purpose and let me adjust.
 3. **Order / process:** A pipeline where agents run in sequence (A then B then C, each building on the last; this is the default), or one agent coordinating and delegating to the others (hierarchical)? When in doubt, sequential.
-4. **Tools:** Which agents need **web search** (Tavily) or other tools?
+4. **Tools:** Which agents need **web search** or other tools? (For the day's news the right tool is the publishers' feeds, the `news` tool id of a definition, not a web search.)
 5. **What "doing a task" means:** When a task is queued to this crew, what should it produce? What is the final deliverable (a report, a plan, an answer, data)?
 6. **Output:** Any preferred memory key prefix for published results, and any format or length expectations?
 7. **Language:** Should outputs be in a specific language, or follow the agent's choice / the language of the request? (The scaffold leaves the language to the agent.)
@@ -49,7 +49,7 @@ Reflect my answers back as a short spec (roster, order, I/O) and get my OK befor
 ## Step 2: generate the crew
 
 - Scaffold the file: `uv run crewaimeat new-crew <name>` creates `crews/<name>_crew.py` and sets `AGENT_NAME`. (Worked reference to mirror: `src/crewaimeat/research_crew.py`.)
-  - **Alternative, when I want to edit the agent myself on AIMEAT:** a JSON crew definition. `uv run crewaimeat try <def.json> --prompt "..."` runs it once locally and registers nothing; `uv run crewaimeat new-json-agent <name>` creates an agent whose definition lives on the node and is edited in its Crew tab. Offer this path when the crew is agents + tasks + catalogue tools with no custom Python.
+  - **Alternative, when I want to edit the agent myself on AIMEAT:** a JSON crew definition. `uv run crewaimeat try <def.json> --prompt "..."` runs it once locally and registers nothing; `uv run crewaimeat new-json-agent <name>` creates an agent whose definition lives on the node and is edited in its Crew tab. Offer this path when the crew is agents + tasks + catalogue tools with no custom Python. Read `skills/crew-definition-craft/SKILL.md` first: it says which tool id fits which question, what each task may read and how to verify the definition. A definition can also be woken by workspace records (`record_spaces`), run as a workflow step, and name what a run must write (`required_outcome`); see "What a crew definition can do" in `README.md`.
 - In `crews/<name>_crew.py`, fill in `build_domain(ctx)`:
   - Create the agreed `Agent`s; pass `llm=ctx.llm` to each. Add `tools=_web_tools()` to agents that need web search.
   - Create the `Task`s in order. Prepend `ctx.today` to any time-sensitive task. Give the agent that needs my request `ctx.prompt`. The **last task's output is what gets published** to AIMEAT.
@@ -57,11 +57,12 @@ Reflect my answers back as a short spec (roster, order, I/O) and get my OK befor
 - Keep `run()` calling `run_crew(CrewSpec(agent_name=AGENT_NAME, build_domain=build_domain))`. Set `process`, `poll_seconds`, or `memory_key_prefix` only if I asked for it.
 - **Declare what the agent IS, in the same file** — these are module-level constants beside `AGENT_NAME`, and they are the ONLY place this data lives (there is no central registry):
   - `LLM_PROFILE = "<profile>"` — which profile in `llm_providers.json` routes it. The example file carries the five this repo's crews use: `content` (English prose), `news` (Finnish prose), `coding`, `content-free` (the cheap default) and `image`. Name a profile that exists in the user's file. A crew that declares none falls to the file's `default` silently, so write it down even when the default is what you want.
-  - `TAGS = [...]` — how discovery finds it. Charset `[a-z0-9._-]` only; the node rejects `:` and `@`.
+  - `TAGS = [...]` — how discovery finds it. Charset `[a-z0-9._:-]`; the node rejects `@`. A `:` is how an app finds its agent by role (`role:tvopas-recorder`), but a JSON definition's validator still refuses it, so keep `:` to crew files. Versioned ids (`consumes:x@1`) go in `CAPABILITIES` or `OFFERS`.
   - `CAPABILITIES = {"technical": [{"name": ..., "type": "mcp"|"skill"|"tool"}], "domain": [str], "languages": [str]}` — `technical` entries are OBJECTS; free phrases ("pandas", "frictionless schema") belong in `domain`. A bare string in `technical` is accepted by the node and silently makes the agent unmatchable, so `run_crew` rejects it at the boundary.
   - `OFFERS = [{"id", "title", "ask", "example", "cost", "latency", ...}]` — what it advertises. The `ask` MUST state negative scope ("… I do NOT do X"). The `example` is one real request, written as a person would send it, with a sample of what they would give; the request only, never the result.
   - `SKILLS = ["<dir under skills/>"]` — optional SKILL.md expertise packs.
   - `MODE = "..."` — only if the crew must NOT be a task-runner (e.g. every task should wait for my Start). Registration asks the node for it; leave it out otherwise.
+  - `RUN_TIMEOUT_S = <seconds>` — only if one run honestly takes longer than an hour (`0` = no limit). Under the spawner a run is otherwise ended after an hour.
 - **The model writes and judges; everything else is code.** Fetching, parsing, formatting, sending and checking go in plain Python, not in a prompt. If the whole job is one deterministic tool call, set `CrewSpec(on_task=<callable (task) -> str>)`: no model runs, and the result still goes through the same publish and complete path. Pass parameters as structure (task fields), not as a sentence for a model to decode.
 - **If the crew's real work is not driven by the task prompt** — a deterministic pipeline woken by a record, a DM loop, a scheduled marker — declare `PROMPT_INDEPENDENT = "<one sentence saying why>"`. It is a written reason rather than a flag so it cannot be used to silence a real regression, and the contract test requires it whenever `ctx.prompt` does not reach a task description.
 - **Verify before you call it done:** `uv run crewaimeat doctor` must stay green — it reports a crew that declares no identity, offer or model profile, and a crew that reaches the node or builds an `LLM` by an unsanctioned route.

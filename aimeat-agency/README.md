@@ -1,87 +1,105 @@
-# aimeat-agency — the desktop appliance
+# aimeat-agency — the desktop app
 
-A downloadable desktop app for non-developers to run an **agency of agents** on the AIMEAT substrate:
-install → connect your account → pick a brain → tune it → run → watch it work → publish refined output.
+A downloadable desktop app for people who **describe agents instead of coding them**: describe an agent
+in your own words, connect it to any AIMEAT instance, and watch it run. No terminal and no JSON.
+Current version **2.0.1**.
 
-It is a **thin Tauri shell over the local Python cockpit** (`crewaimeat.agency.cockpit`). The shell does
-almost nothing itself — it spawns the cockpit and shows it in a window. All the product logic lives in
-the cockpit (reusing the crewfive read models: brains, fleet, memory, sync, offerings), so we write it
-once, in Python. (Contrast aimeat-desktop, which runs a full local *node* — we do not.)
+It is a **thin Tauri shell over a local Python cockpit**, `crewaimeat.agency2` (FastAPI). The agent's
+definition lives on the AIMEAT node (`crews.registry.<agent>`); the app does only what needs the
+person's own machine: it runs the agents, keeps the OpenRouter key, connects to one or more AIMEAT
+instances, and shows whether everything is healthy. (Contrast aimeat-desktop, which runs a full local
+*node*; this app does not.)
 
 ```
 ┌────────────────────────── Tauri shell (Rust) ──────────────────────────┐
-│  • spawns the cockpit (Python) as a managed child, with a per-launch     │
-│    token + a free port + AIMEAT_HOME pinned                              │
-│  • waits for http://127.0.0.1:<port>/healthz                            │
-│  • opens a webview window at the cockpit URL                            │
-│  • kills the cockpit on exit; system tray; auto-update                  │
+│  • first run / new version: copies the bundled source, runs uv sync      │
+│  • spawns the cockpit with a per-launch token, port 8753, AIMEAT_HOME    │
+│    pinned, and the bundled Node + connector                              │
+│  • opens a webview window at the cockpit; "Shut down" stops everything   │
 └────────────────────────────────────────────────────────────────────────┘
          │ http (127.0.0.1, token-gated)
-┌────────▼──────────── cockpit  (crewaimeat.agency.cockpit, FastAPI) ─────┐
-│  Gallery · Manage (brain editor, dry-run, test-run, tasks, history,      │
-│  logs, offering) · Fleet · Memory · Sync — the whole UI                  │
+┌────────▼──────────── cockpit  (crewaimeat.agency2, FastAPI) ────────────┐
+│  create · try · connect · edit · run here · schedules · costs · health  │
 └────────────────────────────────────────────────────────────────────────┘
-         │ runs / reads
-   the crewaimeat fleet (serve daemon + crew daemons) + aimeat.io
+         │ runs
+   one serve daemon + one spawner (agents cost nothing while they wait)
+         │
+   one or more AIMEAT instances (aimeat.io or your own)
 ```
 
-## What's here (Slice 1 foundation)
+## What it does
 
-- `src-tauri/` — the Rust shell: spawns the cockpit, opens the window, tray + updater, reaps on exit.
-- `tauri.conf.json`, `package.json` — Tauri 2.x config + build scripts.
+- **Create.** You describe the agent; the model writes a crew definition, which is validated (errors
+  are fed back and the best attempt is kept). You try it once locally, in a child process, then
+  connect it with `aimeat connect … --mode task-runner`, approving the agent and its mode in one
+  consent. The agent publishes its own first definition when it first starts.
+- **Edit.** Describe the change, try it, and publish it through the node's route; the agent's own
+  runtime validates it. An agent made on the node's own pages can be run here and given its first
+  definition.
+- **Instances.** One serve daemon carries agents on several AIMEAT instances.
+- **Run.** One spawner instead of a process per agent: an idle agent costs nothing, and each wake
+  starts one worker.
+- **Schedules** ("every weekday at 8:00, do this"), kept on the node's clock.
+- **Costs.** What each agent spent, from the node's ledger.
+- **Health.** The engine, the OpenRouter key and its balance, each instance (including a missing live
+  tunnel) and, per agent, its key, permissions, mode, whether it runs and its definition. Every red
+  row names its fix, and a failure shows one sentence with a reference; the whole cause is one click
+  away.
+- **Its own engine.** The installer ships a portable Node and the AIMEAT connector (npm latest at build
+  time), and every process uses those, never the machine's.
+- **Its own environment.** OpenRouter only. A stray `.env` that a library loads is taken back out, so
+  a developer checkout's keys never reach the app.
+- **From 0.8.x.** A one-time notice lists the old brains and prefills "make again" with the person's
+  own words; the old `brains.db` is only read. The 0.8.x cockpit (`crewaimeat.agency.cockpit`) is
+  still in the package.
 
 ## Run / build
 
-**Dev (fastest loop):** just run the cockpit directly and open it in a browser — no Tauri needed:
+**Dev (fastest loop):** run the cockpit directly and open it in a browser, no Tauri needed:
 
+```powershell
+# from the crewaimeat repo root
+uv run --extra agency python -m crewaimeat.agency2
+# open the printed http://127.0.0.1:8753/?boot=<token>
 ```
-# from the crewfive repo root
-$env:AIMEAT_HOME = 'E:\dev\GitHub\crewfive\.aimeat'
-uv run --extra agency python -m crewaimeat.agency.cockpit
-# open the printed http://127.0.0.1:8753/
-```
+
+`AIMEAT_AGENCY_PORT` picks another port. Started without the shell, the cockpit makes its own token
+and prints it in the address.
 
 **The app (Tauri shell):**
 
-```
+```powershell
 cd aimeat-agency
 pnpm install
 pnpm tauri dev       # spawns the cockpit + opens the window
 pnpm tauri build     # NSIS/MSI installer under src-tauri/target/release/bundle/
 ```
 
-## First-run provisioning (self-contained — no git, no dev setup)
+The shell builds with the MSVC toolchain; CI builds it on Windows.
 
-The installer **bundles** the crewaimeat source snapshot + the `uv` binary (Tauri `resources` +
-`externalBin`, staged in CI). On first launch `src-tauri/src/main.rs`:
+## First-run provisioning (self-contained: no git, no dev setup)
 
-1. copies the bundled source to `%LOCALAPPDATA%\aimeat-agency\crewaimeat` (first run only),
-2. `uv sync --extra agency` with the bundled `uv` (uv fetches Python + the deps — internet that first
-   run only; no git, no pre-installed tools),
-3. spawns the cockpit (`uv run … crewaimeat.agency.cockpit`) from that checkout and points the window at it.
+The installer **bundles** the crewaimeat source snapshot, the `uv` binary, a portable Node and the
+AIMEAT connector (staged in CI; Node is SHA256-checked). On the first launch, and after each new
+version, `src-tauri/src/main.rs`:
+
+1. copies the bundled source to `%LOCALAPPDATA%\aimeat-agency\runtime` (keeping its `.aimeat` and
+   `.venv`),
+2. runs `uv sync --extra agency` with the bundled `uv` (uv fetches Python and the dependencies, so that
+   run needs the internet),
+3. spawns the cockpit from that checkout's virtual environment (`python -m crewaimeat.agency2`) and
+   points the window at it.
 
 The splash shows progress.
 
-## Guided onboarding (in the cockpit)
+## Version and release
 
-The cockpit opens on a **step-by-step wizard** (`renderSetup`) that shows the whole checklist up front and
-gates each step on the previous: **account → AI brain → first agent → approve → start**. The default model
-is **local Ollama + gemma4** (free/private, with in-app install + download guidance and plain-language
-"what it means"); **OpenRouter** is an optional "advanced" path (explained, with a key field). Device-auth
-is smoothed: it opens aimeat.io for you, copies the code, and auto-detects approval. Backed by
-`/api/setup/status`, `/api/ollama/pull`, `/api/setup/openrouter-key`.
+The version lives in five places: `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`,
+`src-tauri/Cargo.lock` and the cockpit's `VERSION`. A test holds them together, and the release tag
+must match `tauri.conf.json`. `.github/workflows/release-agency.yml` builds the installer; only a
+release tag signs and publishes it.
 
-## Still to do
-
-1. **Offline wheelhouse** — so the first run needs no network at all.
-2. **Tray + auto-update** — copy from aimeat-desktop (`tray.rs`, the updater plugin + signing key).
-3. **Code-signing** (open decision) before public release — unsigned → SmartScreen.
-4. **External-link opening in the packaged app** — the wizard uses `window.open` for ollama.com /
-   openrouter.ai / the device-auth URL; confirm Tauri routes these to the default browser (opener plugin
-   if not).
-
-The cockpit is feature-complete for the v1 operator experience; this shell is the packaging.
-# Installer verification
+## Installer verification
 
 Relevant pull requests and manual workflow runs build unsigned Windows bundles and run
 `scripts/smoke_agency_installer.ps1`. It installs NSIS and verifies the packaged backend in a

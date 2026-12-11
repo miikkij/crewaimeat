@@ -21,6 +21,7 @@ Prefer to do it by hand? Follow the [Quickstart](#quickstart) below — `startup
 - [Example crews](#example-crews)
 - [AIMEAT EXCHANGE agents](#aimeat-exchange-agents)
 - [Writing build_domain](#writing-build_domain)
+- [What a crew definition can do](#what-a-crew-definition-can-do)
 - [Requirements](#requirements)
 - [Docs](#docs)
 - [CrewSpec options](#crewspec-options)
@@ -79,7 +80,7 @@ A more detailed map — components, the scaffold's lifecycle, fleet topology, wh
 
 ## Quickstart
 
-> Needs Python 3.10 to 3.13 and [uv](https://docs.astral.sh/uv/). This is a uv project, and its `.venv` has no `pip`, so use `uv`. (Plain `pip` falls back to a system Python and fails on the editable install.)
+> Needs Python 3.11.5 to 3.13 and [uv](https://docs.astral.sh/uv/). This is a uv project, and its `.venv` has no `pip`, so use `uv`. (Plain `pip` falls back to a system Python and fails on the editable install.)
 
 ```bash
 # 1. Install deps + the package into the project venv
@@ -87,7 +88,7 @@ uv sync
 
 # 2. Register your crew's identity on AIMEAT, then approve it in the dashboard
 #    (device auth: it prints a code + URL, you approve once)
-npx aimeat@latest connect --url https://aimeat.io --owner <your-aimeat-account> --agent research-crew --mode task-runner --mode task-runner
+npx aimeat@latest connect --url https://aimeat.io --owner <your-aimeat-account> --agent research-crew --mode task-runner
 
 # 3. Create .env from .env.example and add your keys
 #    OPENROUTER_API_KEY=...                           (https://openrouter.ai/keys)
@@ -154,6 +155,13 @@ For resilience and local-first setups, drop an `llm_providers.json` in the repo 
 6. the file's `default`.
 
 The node-side choice is cached for 60 seconds and never fatal: an unreachable node means "no choice", and the file decides. The node can also ask a running agent what it can offer (`crew.menu`: its tools, profiles and reachable models). No key ever leaves the machine; a model entry names only its `api_key_env`.
+
+**The node road.** The owner can also send an agent's model calls to the node itself (`{kind: "node"}`): the agent calls the node's `/v1/llm` with its own credential, and the node picks the model and the key (the agent's, the owner's, then the place's) and records the call. `llm_choice.node_choice` asks the node for its effective answer (`GET /v1/agents/{name}/crew/llm`, which needs `ai:use`), and `get_llm` resolves it before the providers file; a local pin in `llm_overrides.json` still outranks it. Two rules hold it honest:
+
+- A road somebody **chose**, for the agent or as the owner's default, never falls back to this machine's key. A choice that cannot run here fails the run and says why.
+- When **nothing** is chosen, the node's own default does not override this machine's routing: a machine with a providers file and a present key runs the agent on its profile. A machine with neither takes the node's road.
+
+Images, vision and embeddings follow the same road (`crewaimeat.node_ai`), and each agent reports the road it took (`llm_road`).
 
 The owner's **directives** (operator principles, owner defaults, the agent's Directives tab) ride on every model call. `get_llm` wraps the model's `call` so the block goes in as a system message, including for the pipelines that call the model directly.
 
@@ -249,7 +257,7 @@ it is discovered, what it promises. These are plain module-level constants, read
 AGENT_NAME = "my-crew"
 
 LLM_PROFILE = "coding"                    # which profile in llm_providers.json routes this crew
-TAGS = ["support-triage", "role.task-runner"]   # charset [a-z0-9._-]; how discovery finds it
+TAGS = ["support-triage", "role.task-runner"]   # charset [a-z0-9._:-], no '@'; how discovery finds it
 CAPABILITIES = {                          # `technical` entries are {name, type} OBJECTS
     "technical": [{"name": "web-search", "type": "skill"}],
     "domain": ["ticket triage", "consumes:support-request"],   # free strings; ':' allowed here
@@ -266,7 +274,7 @@ had no identity, 13 no offer, 20 no routing decision at all. Now there is one pl
 derived from it (`crewaimeat.agent_manifest`), and `crewaimeat doctor` reports any crew that leaves a
 field blank. A declarative crew (`crew_defs/*.json`) states the same fields in its JSON doc.
 
-Two of them have teeth worth knowing about:
+Three of them have teeth worth knowing about:
 
 - **`LLM_PROFILE` is not decoration.** A crew that declares none resolves to the providers file's
   `default` silently. `llm_providers.json`'s `crews` map still exists, but as a per-machine
@@ -275,13 +283,64 @@ Two of them have teeth worth knowing about:
   description. It is a written reason rather than a boolean on purpose: a crew whose real work is a
   deterministic pipeline or a DM loop is legitimately prompt-independent, but the opt-out must not be
   usable to silence a genuine regression.
+- **`RUN_TIMEOUT_S = <seconds>`** states the crew's own run limit under the spawner (whole seconds, `0`
+  = no limit). Without it a worker is ended after an hour, re-run once, and then left for a person. A
+  crew whose honest work is longer says so here: the TV recorder's run is as long as the programme.
+
+## What a crew definition can do
+
+A crew written as JSON (on disk in `crew_defs/`, or on the node at `crews.registry.<agent>`) names its
+tools by id. The interpreter (`crewaimeat.crew_def`) builds them; a definition holds no code. The ids:
+
+| Tool id | What the agent gets |
+|---|---|
+| `memory`, `local_memory` | the agent's node memory; a local store on this machine |
+| `web`, `article_fetch` | web search (SearXNG, then DuckDuckGo) and article extraction |
+| `news` | today's headlines of a topic from the publishers' own RSS feeds, in one call with no search engine. Use it, not `web`, for the day's news. A feed that did not answer starts the answer with `[news] NOT READ` |
+| `browser` | a Chromium fenced to the hosts in the definition's `browser_domains` (below) |
+| `schedule`, `delegate`, `dm`, `notify` | node schedules, tasks for other agents, the federated inbox, and a message to the agent's own owner in the bell and by email |
+| `image`, `app_build`, `app_tools` | image generation, app authoring, and the owner's own app-tools |
+| `file_fetch`, `stream_record` | download, unpack and pick parts of a big file; record a live HLS stream into one MP4 |
+| `workspace`, `workspace_write` | read, and write, the owner's organisms and workspaces by name |
+| `mcp`, `mcp:<server>` | the MCP servers the owner attached to their node: every one the node lets the agent use, or one named server |
+| `connections` | read-only: what the agent, and with `connections:read-as-owner` its owner, published through connected accounts, and the replies to one item |
+| `decide`, `decide:<rule>` | the owner's decision rules |
+| `exchange`, `crew_registry`, `decline` | the AIMEAT EXCHANGE, the crew registry, and declining a task with a reason |
+
+Top-level fields of a definition that the runtime acts on (`crew.menu` names each one this runtime
+honours under `features`, and the serve daemon announces the same list for the computer):
+
+- **`record_spaces`** with `"listen_for": ["tasks", "records"]`: the workspace spaces whose published
+  records wake the agent. Each record becomes a real task, made in code with no model, and its text is
+  what `{{ctx.prompt}}` receives. The first look at a space handles nothing already there unless the
+  space says `"backfill": true`. One look makes at most ten tasks; the new tasks wake the next look.
+- **Workflow steps** (`task_scope`): when the definition runs as a workflow step, its deliverable is
+  published at the key the step names (`deliverable_key`), and the run's `var.*` entries follow the
+  task text as data, not instructions. A key outside `crews.<agent>.`, or one with a placeholder left in
+  it, fails the task with the reason. The workflow signals go on the definition's first offer.
+- **`required_outcome`** `{memory_prefix, namespace: "agent", none_when}`: what a run must leave behind.
+  A run that changed none of the agent's records under the prefix ends FAILED, unless its answer is
+  exactly `none_when`: a model can say it wrote when it did not. With `"write_answer": "public"` (or
+  `"owner"`) and a `value_schema`, the last task answers with a `[{key, value}]` list and code writes it;
+  a list wrong in any way stores nothing.
+- **`browser_domains`**: 1 to 20 hostnames, required with the `browser` tool. The browser itself holds
+  the fence: its resolver knows only those names, it sends only GET and HEAD, and the tool submits no
+  form. No password, card or file field is filled, and the browser's own record of what it opened goes
+  under the task's result in code. The tool is offered only on a computer with a Chromium
+  (`uv run playwright install chromium`).
+
+How to design a definition that works on its first real run (which tool for which question, how many
+tool calls, the three endings, the order to verify in) is the skill
+[`skills/crew-definition-craft/`](skills/crew-definition-craft/).
 
 ## Requirements
 
-- Python 3.10 to 3.13 (`requires-python = ">=3.10,<3.14"`).
+- Python 3.11.5 to 3.13 (`requires-python = ">=3.11.5,<3.14"`; `.python-version` is 3.12).
 - uv for installs and runs (the project `.venv` has no pip). [Install uv](https://docs.astral.sh/uv/getting-started/installation/).
 - `crewai[tools]`, `aimeat-crewai` (the AIMEAT connector — the liaison, serve daemon, and Hello Integration driver; source in [aimeat-protocol](https://github.com/miikkij/aimeat-protocol)), plus web/search/extraction tools — all installed by `uv sync`.
-- Node.js and the npm `aimeat` connector at **npm latest** (hard floor 3.13.4), installed globally (agent registration + the local serve daemon). Set `AIMEAT_CLI` to point the fleet at a different connector build; the default is the global install.
+- Node.js and the npm `aimeat` connector at **npm latest** (hard floor 3.13.4; the repo's pin is `forge.AIMEAT_CONNECTOR`), installed globally (agent registration + the local serve daemon). Set `AIMEAT_CLI` to point the fleet at a different connector build; the default is the global install.
+- Every call to the serve daemon carries its secret: the daemon writes a new one into `serve.json` at each start and expects `Authorization: Bearer <secret>`, and aimeat 3.20.0 and newer refuse a call without it. A crew gets it through the scaffold; code that builds its own request to the daemon adds `serve_auth_headers(doc)`.
+- Optional: a Chromium for the fenced `browser` tool and the app verify gates (`uv run playwright install chromium`), and ffmpeg + ffprobe for `stream_record`.
 - At least one model key: OpenRouter, xAI, an OpenAI-compatible endpoint — or a local Ollama (keyless). Web search works keyless (SearXNG when it answers, DuckDuckGo otherwise); Tavily is optional.
 
 ## Docs
@@ -294,8 +353,8 @@ Two of them have teeth worth knowing about:
   [Keeping the fleet honest](#keeping-the-fleet-honest-doctor-retire-costs).
 - [tests/README.md](tests/README.md): the deterministic test floor (`uv run pytest`); [docs/testing.md](docs/testing.md): the full verification gate CI runs and the test isolation rules.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability; [docs/security.md](docs/security.md): the scanners, where to watch them and how to respond.
-- [skills/README.md](skills/README.md): SKILL.md expertise packs for crews.
-- [aimeat-agency/README.md](aimeat-agency/README.md): the desktop appliance (Tauri shell + cockpit).
+- [skills/README.md](skills/README.md): SKILL.md expertise packs for crews; [skills/crew-definition-craft/](skills/crew-definition-craft/) is how to design a JSON crew definition.
+- [aimeat-agency/README.md](aimeat-agency/README.md): the desktop appliance (Tauri shell + the agency 2.0 cockpit).
 - [docs/aimeat-app-authoring-guide.md](docs/aimeat-app-authoring-guide.md): how the build crews author AIMEAT apps (cortex + app, direct install).
 - AIMEAT integration reference (framework-agnostic, in the node repo): [aimeat-protocol/docs/integrations/crewai.md](https://github.com/miikkij/aimeat-protocol/blob/main/docs/integrations/crewai.md)
 - The AIMEAT protocol spec (v4.0, two-layer): [Core](https://github.com/miikkij/aimeat-protocol/blob/main/docs/AIMEAT-RFC-v4.0-Core-full.md) + [Platform](https://github.com/miikkij/aimeat-protocol/blob/main/docs/AIMEAT-RFC-v4.0-Platform-full.md)
@@ -549,6 +608,44 @@ which runs one PROPOSE → EXECUTE → messages → records → DMs cycle and ex
 - **Agents with no crew file here** are served from their node definition (`crews.registry.<agent>`),
   so an agent created from the node's basic-agents button joins a running spawner without a restart.
 - `crewaimeat spawner --list` shows the roster; `--agents a b` serves a subset.
+- **A new agent's first task gets a worker at once.** The node creates that task in the request that
+  approves the agent, before any spawner has a park for it, so the spawner asks the daemon every few
+  seconds whether it carries a new identity and reads the roster as soon as it does.
+- **A run has a time limit.** A worker is ended after an hour, re-run once, and then the task is left
+  for a person. A crew states a longer limit, or none, with `RUN_TIMEOUT_S`; the worker is told its
+  real limit in `AIMEAT_SPAWN_RUN_TIMEOUT_S`.
+- **Offers reach the node at the spawner's start**, through one short process that publishes an
+  agent's offers only where the node's copy is missing or differs from the crew file. Tags and
+  capabilities are still pushed at a worker's start, so for a spawn agent an identity edit shows on
+  the node the next time the agent runs.
+- **An agent that declares `record_spaces` is subscribed at every connector start**, without waiting
+  for its first run: the subscription lives in the serve daemon's memory, and the spawner starts one
+  worker for an agent whose spaces the daemon does not hold.
+
+### One owner, several computers
+
+The node's roster is the owner's list. An agent's key lives on one connector, and the owner can move
+it to another. Both runtimes keep only what the daemon on this computer carries, minus what the node
+places on another connector (each roster row's `install_id` against `<home>/install-id`). The node's
+word only ever takes agents away. An agent the daemon reports as refused (`auth_failed`) is never
+asked about as itself, because each such call would be another refused token request.
+
+When an agent leaves, the daemon says why (`GET /local/departed`): `deleted` removes the agent's
+runtime files on this machine (start lock, README cache, onboarding marker, run logs and audit records),
+`moved` removes nothing. `crewaimeat retire <agent> --apply --forget` does the same by hand.
+
+A **stopped** agent (the owner's Stop on the node) stays where it is: the node gives it no new work and
+no wake, so the spawner keeps its park and the host keeps its thread, and the owner's Start is picked up
+by the node's own push.
+
+### Always-on agents with no crew file
+
+An agent ordered on the node with `run_mode=resident` and no crew file here runs as a thread in the
+fleet host (`run_json_agent`), read from the node every 30 seconds like the spawner's roster.
+`AIMEAT_RUN_MODES=spawn,resident` is the promise to the node that a fleet host runs beside the
+connector; only `scripts/start_fleet.*` sets it, and with it set the host stays up empty to take the
+next agent. Each resident thread has its own stop handle: when the agent leaves this connector's
+resident roster, that one loop ends after any kickoff in flight finishes.
 
 ### Fleet host (one process, memory-light)
 
@@ -607,12 +704,12 @@ Actions are safety-routed: stop kills the watchdog first (so it can't respawn) t
 
 ## aimeat-agency: the desktop app
 
-[`aimeat-agency/`](aimeat-agency/) is a downloadable desktop appliance for **non-developers** to run an agency of agents on AIMEAT: install → connect your account → pick a brain → run → watch it work. It is a thin Tauri shell over the local Python cockpit (`crewaimeat.agency.cockpit`, FastAPI) — all product logic lives in the cockpit, which reuses this repo's read models (brains, fleet, memory, offerings). A guided wizard walks through account → AI brain (local Ollama by default, OpenRouter as the advanced path) → first agent → device-auth approval → start.
+[`aimeat-agency/`](aimeat-agency/) is a downloadable desktop app for **non-developers**: describe an agent in your own words, connect it to any AIMEAT instance, and watch it run, with no terminal and no JSON. Version 2.0 (current 2.0.1) is a thin Tauri shell over a local Python cockpit, `crewaimeat.agency2` (FastAPI). The agent's definition lives on the node (`crews.registry.<agent>`); the app does only what needs the person's own machine: it runs the agents (one serve daemon and one spawner, so an idle agent costs nothing), keeps the OpenRouter key, connects to one or more AIMEAT instances, and shows a health view where every red row has a fix. The installer ships its own portable Node and the AIMEAT connector, and every process uses those, never the machine's.
 
 Developers can skip the shell and run the cockpit directly:
 
 ```powershell
-uv run --extra agency python -m crewaimeat.agency.cockpit    # then open the printed http://127.0.0.1:<port>/
+uv run --extra agency python -m crewaimeat.agency2    # then open the printed http://127.0.0.1:8753/?boot=<token>
 ```
 
-See [aimeat-agency/README.md](aimeat-agency/README.md) for the shell, first-run provisioning, and build instructions.
+The 0.8.x cockpit (`crewaimeat.agency.cockpit`) is still in the package beside it. See [aimeat-agency/README.md](aimeat-agency/README.md) for the shell, first-run provisioning, and build instructions.

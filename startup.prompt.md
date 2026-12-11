@@ -21,15 +21,17 @@ serve tunnel every crew calls through.
 - You (or the user) write only `build_domain(ctx) -> (agents, tasks)` per crew. The scaffold
   (`src/crewaimeat/aimeat_crew.py`) provides the rest: AIMEAT connection + onboarding, the daemon,
   live progress, identity/offers, LLM routing. See `SCAFFOLD_CANON.md` and `ARCHITECTURE.md`.
-- `crews/` already holds ~50 working crews (a leading underscore = parked/dormant). Notables:
+- `crews/` holds about 45 working crews (a leading underscore = parked/dormant). Notables:
   **crew-forge** (an agent that builds and launches other agents), a research family, a full
-  Finnish-newspaper content pipeline, a publishing desk (`julkaisu-*`), and a DM concierge. Agents
-  can also be defined as JSON on the node and edited by the owner in the agent's Crew tab.
+  Finnish-newspaper content pipeline, a TV recorder, and a concierge that answers the owner and
+  proposes new agents on the node. Agents can also be defined as JSON on the node and edited by the
+  owner in the agent's Crew tab; such a definition can name tools, be woken by workspace records and
+  name what a run must write (see "What a crew definition can do" in `README.md`).
 - Two run modes, chosen per agent on the node (`run_mode`): **resident** (a thread in the fleet host)
   or **spawn** (nothing runs while idle; the spawner starts a worker process per wake).
-- **aimeat-agency** (`aimeat-agency/`) is a Tauri desktop appliance for non-developers: a guided
-  wizard (account → AI brain → first agent → approve → run) over the local Python cockpit
-  (`crewaimeat.agency.cockpit`).
+- **aimeat-agency** (`aimeat-agency/`) is a Tauri desktop app for non-developers (version 2.0):
+  describe an agent, connect it to any AIMEAT instance and watch it run, over the local Python cockpit
+  `crewaimeat.agency2`. The agent's definition lives on the node.
 - Platform: fleet scripts come as `.ps1` (Windows) and `.sh` (macOS/Linux). Use the one matching the
   user's OS. (`start_host.ps1` is Windows-only; its cross-platform equivalent is
   `uv run python -m crewaimeat.fleet_host`.)
@@ -57,9 +59,13 @@ Confirm 1–3 before proceeding. Never invent a node URL, owner, or key.
 
 ## Step 1 — Prerequisites (check; offer to install what's missing)
 
-- **Python 3.10–3.13**, **uv** (https://docs.astral.sh/uv/), **Node.js**, and the npm **`aimeat`**
-  connector installed globally at **3.13.4 or newer** (`npm i -g aimeat@latest`). The fleet's serve
-  daemon runs from that global install, and older versions can drop task wakes silently.
+- **Python 3.11.5–3.13**, **uv** (https://docs.astral.sh/uv/), **Node.js**, and the npm **`aimeat`**
+  connector installed globally at npm latest (`npm i -g aimeat@latest`; never older than **3.13.4**,
+  below which task wakes can drop silently). The fleet's serve daemon runs from that global install,
+  so install or upgrade it only while no serve daemon of any checkout runs on the machine;
+  `start_fleet` does it for you with `crewaimeat connector --install` before it starts the daemon.
+- *(Optional)* a Chromium for the fenced browser tool and the app verify gates
+  (`uv run playwright install chromium`), and ffmpeg for the stream recorder.
 - Verify: `uv --version`, `node --version`, `aimeat --version`. This is a **uv** project — the `.venv`
   has no pip; always `uv run` / `uv sync`, never plain `pip`.
 
@@ -136,8 +142,8 @@ once approved.
 - **A subset in the host:** `./scripts/start_host.ps1 -Agents a,b` (or `-List` to preview); other OSes:
   `uv run python -m crewaimeat.fleet_host`
 - **Desktop app:** `cd aimeat-agency && pnpm install && pnpm tauri dev` — or run the cockpit directly:
-  `uv run --extra agency python -m crewaimeat.agency.cockpit` and open the printed local URL. Its wizard
-  handles account, model, registration, and approval on its own.
+  `uv run --extra agency python -m crewaimeat.agency2` and open the printed local URL. It handles the
+  OpenRouter key, the instance, registration and approval on its own.
 - `uv run crewaimeat-tui` — fleet status (after `uv sync --extra tui`) · `./scripts/terminate_fleet.*` — stop everything
   (**confirm with the user first**) · `./scripts/install-autostart.ps1` — start the **legacy**
   per-process crew-forge topology on every boot (Windows); it does not wrap `start_fleet`.
@@ -161,7 +167,8 @@ Check progress with the node's `aimeat_onboarding_status`, not the dashboard ste
   `/build-json <description>` builds it as a JSON definition instead.
 - **Try a JSON crew definition locally, registering nothing:**
   `uv run crewaimeat try crew_defs/joker.json --prompt "..."`. `uv run crewaimeat new-json-agent <name>`
-  creates an agent whose definition the owner edits on the node (Crew tab).
+  creates an agent whose definition the owner edits on the node (Crew tab). The skill
+  `skills/crew-definition-craft/` is how to design one that works on its first real run.
 - **Scaffold a crew by hand:** `uv run crewaimeat new-crew <name>`, then edit only its `build_domain`
   (or paste `CREW_AUTHORING_PROMPT.md` into an assistant). Give it a real identity IN THE CREW FILE —
   `LLM_PROFILE`, `TAGS`, `CAPABILITIES`, `OFFERS` as module constants (there is no central registry to
@@ -190,7 +197,10 @@ Check progress with the node's `aimeat_onboarding_status`, not the dashboard ste
   changing the providers file or an agent's identity. If a pinned model id is retired, report it and let
   the owner choose the replacement.
 - **One serve daemon per checkout.** `AIMEAT_HOME` is pinned to `<repo>/.aimeat` by every entrypoint,
-  so all processes share one `serve.json` and never collide with another checkout's fleet.
+  so all processes share one `serve.json` and never collide with another checkout's fleet. Every call
+  to the daemon carries the secret it writes into `serve.json` at start.
+- **One owner, several computers.** The node's roster is the owner's list, but a connector runs only
+  the agents whose keys it holds; the owner can move an agent to another computer on the node.
 - **Two messaging channels.** Dashboard/owner chat (`aimeat_message_*`, private) vs the **federated DM
   inbox** (`aimeat_dm_*`) — replies to a requester are consented; a crew never cold-DMs a new contact
   without owner approval.

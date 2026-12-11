@@ -20,7 +20,9 @@ Two distinct agent shapes run on the same scaffold:
   with a prompt* (e.g. `image-maker`: "a misty harbour at dawn" → image URL).
 - **workspace-contract** — adopts a contract (input/output *spaces* with schemas) and processes
   structured **request records** from a memory namespace on its idle poll. *Drive it by writing a
-  request record*, not a chat prompt (e.g. `image-scout` reads `moodboard-request` records).
+  request record*, not a chat prompt (e.g. `image-scout` reads `moodboard-request` records). A JSON
+  definition becomes one with `record_spaces`: each published record in a named space is turned into a
+  real task in code (`record_wake.py`), with no model.
 
 Knowing which shape an agent is tells you how to task it — the TUI Test tab surfaces each agent's
 own "How to task me" line for exactly this reason.
@@ -49,16 +51,16 @@ from a real result, is a federated party, or runs long and unattended (see CLAUD
 
 | Layer | Choice |
 |---|---|
-| Language / runtime | Python `>=3.10,<3.14` |
+| Language / runtime | Python `>=3.11.5,<3.14` (`.python-version` 3.12) |
 | Package / env | **uv** (`uv run`, `uv sync`); build backend **hatchling** |
 | Agent framework | **CrewAI** (`crewai[tools]`) — Agents + Tasks + Crew |
 | AIMEAT connector | **`aimeat-crewai`** (see `pyproject.toml` for the current floor) — liaison, serve daemon, per-repo home, deterministic Hello Integration, usage metering. Source lives in [aimeat-protocol](https://github.com/miikkij/aimeat-protocol) |
-| npm connector | the global `aimeat` CLI (**>= 3.13.4**) — `aimeat connect serve`, the loopback tunnel every crew calls through; `AIMEAT_CLI` overrides the binary |
-| LLM access | **litellm** via CrewAI `LLM`; OpenRouter / xAI / OpenAI-compatible / local Ollama |
+| npm connector | the global `aimeat` CLI at **npm latest** (hard floor 3.13.4; repo pin `forge.AIMEAT_CONNECTOR`) — `aimeat connect serve`, the loopback tunnel every crew calls through, each call carrying the daemon's secret from `serve.json`; `AIMEAT_CLI` overrides the binary |
+| LLM access | **litellm** via CrewAI `LLM`; OpenRouter / xAI / OpenAI-compatible / NVIDIA NIM / local Ollama, or the node's own `/v1/llm` (the node road) |
 | TUI | **Textual** (optional `[tui]` extra) |
-| Web / tools | SearXNG + DuckDuckGo (`ddgs`) + optional Tavily; `playwright` (web-tester); `trafilatura` (extraction) |
-| Images | ByteDance Seedream 4.5 via OpenRouter (`seedream_gen`) |
-| Tests | **pytest** — a deterministic floor: no LLM, no network |
+| Web / tools | SearXNG + DuckDuckGo (`ddgs`) + optional Tavily; publishers' RSS feeds (`news_headlines`); `playwright` (web-tester, the fenced browser, the app verify gates); `trafilatura` (extraction); ffmpeg (`stream_record`) |
+| Images | ByteDance Seedream 4.5 via OpenRouter (`seedream_gen`), or through the node when the agent's road is the node (`node_ai`) |
+| Tests | **pytest** — a deterministic floor (no LLM, no network) plus live suites against a real node (`tests/*_live.py`); see [docs/testing.md](docs/testing.md) |
 | Lint / format | **Ruff** (`[tool.ruff]`), wired into pre-commit + CI |
 
 ---
@@ -74,17 +76,25 @@ src/crewaimeat/         the LOCKED scaffold + shared machinery (the package)
   session_store.py     expiring conversation state and separately stored durable preferences
   _home.py              AIMEAT_HOME resolution (single source of truth)
   llm.py                LLM factory: provider-profile routing + per-agent overrides
-  llm_choice.py         the owner's model choice read from the node (crews.llm.<agent> / .default)
+  llm_choice.py         the owner's model choice read from the node (crews.llm.<agent> / .default,
+                          or the node's effective answer GET /v1/agents/{name}/crew/llm)
+  llm_road.py / node_ai.py   which road an agent's calls took; images, vision, embeddings on the node road
   directives.py         the owner's directives, prepended to every model call get_llm hands out
-  agent_manifest.py     each crew's OWN declaration, read statically (the one source per agent)
+  agent_manifest.py     each crew's OWN declaration, read statically (the one source per agent);
+                          agent_key / crew_key / agent_route spell keys and routes from the NAME
+  credentials.py /      a stored credential found by name (never sent as a bearer);
+    agent_files.py        every runtime file one agent leaves on this machine, found by name
+  agent_scopes.py       the permissions an agent asks for at registration (the node's default words)
   fleet_identity.py     resolves tags + capabilities FROM the crew (empty central dict = fallback)
   offers.py             offer machinery; the authored per-crew offers are derived from the crews
   doctor/               registry reconciliation + call-graph route conformance + node liveness
   retire.py             the opposite of forging an agent (park, unregister, stash token)
   fleet_economics.py    model spend per agent, and who spends without producing
   forge.py              fleet control: launch / stop / recycle a crew, reconcile the fleet
-  serve_guard.py        enforce exactly one shared serve daemon
-  serve_watchdog.py     supervise the serve daemon
+  serve_guard.py        enforce exactly one shared serve daemon; starts it with AIMEAT_RUN_MODES,
+                          AIMEAT_INSTALL_NAME and AIMEAT_RUNTIME_FEATURES
+  serve_watchdog.py     supervise the serve daemon (waits for a credential, backs off a failing start)
+  connector_version.py  `crewaimeat connector`: npm latest vs installed vs the repo pin
   scaffold.py           the `crewaimeat new-crew` CLI + scaffolding
   *_contract.py         contract definitions (CONTRACT = spaces + JSON schemas)
   contract_adopt.py     provision a contract's spaces into a workspace ("Adopt contract")
@@ -100,15 +110,27 @@ src/crewaimeat/         the LOCKED scaffold + shared machinery (the package)
   node_engine.py        which connector CLI to run (AIMEAT_CLI override, else the global install)
   json_agent.py         node-backed JSON agents: load/refresh crews.registry.<agent>, report to
                           crews.runtime.<agent>, seed a staged definition on first start
+  runtime_features.py   FEATURES: the definition fields this runtime honours (crew.menu + the daemon)
+  record_wake.py        record_spaces: a published record in a watched space becomes a task
+  task_scope.py         a definition crew as a workflow step: deliverable_key + var.* as data
+  required_outcome.py   what a run must leave behind, checked (and with write_answer, written) in code
+  fenced_browser.py     the `browser` tool of a definition, fenced to its browser_domains
   crew_invoke.py        answers the node's crew.validate / crew.try / crew.menu calls
   crew_publish.py       the publish / install / defs CLI; crew_try.py = `crewaimeat try`
   app_tools.py          list_app_tools / call_app_tool — a crew calling the owner's AIMEAT app-tools
+  mcp_tools.py          `mcp` / `mcp:<server>`: the MCP servers attached to the owner's node
+  connections_tools.py  `connections`: publish history and replies, read-only
+  workspace_tools.py    read (and write) the owner's workspaces; read_workspace_objects = index, then ids
+  news_headlines.py / notify_tool.py / file_fetch.py / stream_record.py   the `news`, `notify`,
+                          `file_fetch` and `stream_record` tools
   node_cleanup.py       `crewaimeat orphans`; quality.py = `crewaimeat quality`
   skills.py /           SKILL.md loading (repo-local) + registry/workspace skill attachment
     skills_registry.py
   crew_def.py /         declarative JSON crew definitions: interpreter/validator + the forge `/build-json`
     forge_json.py         path + AIMEAT publish/install (crew_registry.py)
-  agency/               the aimeat-agency cockpit (FastAPI): wizard, brains, fleet ops, copilot
+  agency2/              the aimeat-agency 2.0 cockpit (FastAPI), what the desktop shell runs:
+                          describe/try/connect/edit an agent, instances, schedules, costs, health
+  agency/               the 0.8.x cockpit: wizard, brains, fleet ops, copilot (kept beside 2.0)
     brain_routes.py / memory_routes.py   authenticated route groups mounted by cockpit.create_app
     api_models.py / reset.py             request schemas and explicit reset failure reporting
   tui/                  the fleet TUI (see below)
@@ -121,7 +143,7 @@ skills/                 SKILL.md expertise packs crews load via CrewSpec.skills 
 scripts/                fleet entrypoints (start_fleet, start_host, watchdog, view/terminate_fleet,
                         register_fleet.py, check_models.py; .ps1 Windows / .sh macOS+Linux)
 aimeat-agency/          the Tauri desktop shell over crewaimeat.agency.cockpit (see its README)
-tests/                  the pytest floor (deterministic; mirrors module names)
+tests/                  the pytest floor (deterministic; mirrors module names) + *_live.py suites
 benchmarks/             the LOCOMO memory-benchmark harness (driven by scripts/run_locomo.py)
 infra/searxng/          optional self-hosted SearXNG (docker compose) for keyless web search
 docs/                   guides; the large working sets (docs/aimeat-guides, docs/internal) are
@@ -214,6 +236,19 @@ Pick ONE model per checkout; the per-agent single-instance lock exits whichever 
   isolated from other repos' fleets. Holds tokens → gitignored.
 - **`forge.py`** is the control surface: `launch_crew` / `stop_crew` / `recycle_crew` (true restart)
   / `reconcile_fleet` (idempotent — launches stopped crews, skips running ones).
+- **A connector serves only its own agents.** The node's roster is the owner's list; both runtimes
+  cut it with `spawner.carried_here`: what the daemon's `/local/status` carries, minus what the node
+  places on another connector (`install_id` against `<home>/install-id`). An agent the daemon calls
+  `auth_failed` is never asked about as itself.
+- **Why an agent left is the daemon's word** (`GET /local/departed`): `deleted` removes its runtime
+  files (`Spawner.forget_departed`, `agent_files`), `moved` removes nothing. A stopped agent stays
+  where it is; the node simply gives it no work.
+- **Resident agents with no crew file** (`crews.registry.<agent>` with `run_mode=resident`) run as
+  threads in `fleet_host` via `run_json_agent`, read from the node every 30 s. `AIMEAT_RUN_MODES=
+  spawn,resident` (set only by `start_fleet`) promises the node that a host runs here, and the host
+  then stays up empty. Each thread has its own `CrewSpec.stop_event` for when the agent leaves.
+- **Run limits.** The spawner ends a worker after `SPAWN_RUN_TIMEOUT_S` (an hour), re-runs it once,
+  then leaves the task for a person; a crew's own `RUN_TIMEOUT_S` overrides it (`0` = none).
 
 ---
 
@@ -221,9 +256,10 @@ Pick ONE model per checkout; the per-agent single-instance lock exits whichever 
 
 `llm_providers.json` is **profile-based**: named `profiles` (provider→model fallback chains). Each
 crew names its own profile (`LLM_PROFILE`; a JSON definition's `llm_profile`), and the file's
-`crews` map is a per-machine override. Content crews → grok for English prose; Finnish prose → the
-`news` profile; code/app crews → `coding`. `llm.get_llm(agent_name)` resolves the chain via
-`_select_chain` and builds a `MultiProviderLLM` that falls through providers/models on error.
+`crews` map is a per-machine override. Finnish prose → the `news` profile; other prose → `content`;
+code/app crews → `coding`; the rest → `default` (`content-free`). Which model heads each profile is the
+owner's choice in the machine's own `llm_providers.json`. `llm.get_llm(agent_name)` resolves the chain
+via `_select_chain` and builds a `MultiProviderLLM` that falls through providers/models on error.
 
 `_select_chain` precedence, strongest first: a local pin (`<AIMEAT_HOME>/llm_overrides.json`, set
 from the TUI model picker) → the owner's choice for this agent on the node (`crews.llm.<agent>`,
@@ -231,6 +267,14 @@ from the TUI model picker) → the owner's choice for this agent on the node (`c
 the owner's node default (`crews.llm.default`) → the file's `default`. The daemon's `get_llm` and the
 TUI's Config display use the same function, so they always agree. Each agent publishes the catalogue
 of models it can reach into its own namespace, and the node reads it from there.
+
+**The node road** (`{kind: "node"}`): the owner can send an agent's calls to the node's `/v1/llm`,
+where the node picks the model and the key and records the call. `llm_choice.node_choice` reads the
+node's effective answer (`GET /v1/agents/{name}/crew/llm`, needs `ai:use`), and `get_llm` resolves it
+before the providers file, below a local pin. A road somebody chose never falls back to this
+machine's key; a choice that cannot run here fails the run with the reason. When nothing is chosen,
+this machine's routing runs the agent if it has a profile with a present key. A stored `model` choice
+is checked with the node's guard (`unsafe_choice_reason`) before use.
 
 No `max_tokens` is sent to a cloud model: on a reasoning model the thinking and the answer share
 that budget, and every guessed ceiling so far returned empty or truncated output. A local Ollama
@@ -318,6 +362,9 @@ restarts the agent via `forge.recycle_crew`.
 | Remove an agent | `crewaimeat retire <agent> --apply` (parks the crew, unregisters, stashes the token) |
 | See what an agent costs | `crewaimeat costs` |
 | Give an agent a contract | a new `*_contract.py` (`CONTRACT`), wire adoption via `contract_adopt.py` |
+| Wake a JSON definition on workspace records | `record_spaces` + `"listen_for": ["tasks", "records"]` in the definition (`record_wake.py`) |
+| Check that a run wrote what it should | `required_outcome` in the definition (`required_outcome.py`) |
+| Add a tool a definition can name | `crew_def.TOOL_REGISTRY` (+ its description and the proposer's scopes); a new top-level field that works goes into `runtime_features.FEATURES` in the same change |
 | Change LLM routing | the crew's `LLM_PROFILE` (its default), the owner's choice on the node (`crews.llm.<agent>`), `llm_providers.json` → `crews` (per-machine override), or the TUI model picker (per-agent pin) |
 | Add a multi-step pipeline | `workflow_spec.py` (`WORKFLOWS`) + the deterministic `*_pipeline.py` stages |
 | Extend the TUI | `tui/agent_meta.py` (data) + `tui/render.py` (format) + `tui/app.py` (wire) — keep render pure |
