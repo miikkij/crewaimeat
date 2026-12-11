@@ -45,6 +45,18 @@ status cells, append decisions), so the two sides stay synced without drifting p
 
 ## Conventions
 - Package management: use **uv** (`uv run`, `uv sync`).
+- **A change to `uv.lock` that reaches main is also told to the Security register (2026-12-11).** The
+  CVE-vahti agent's daily round (`cve_scan` in the tietoturvakartta app) matches advisories against the
+  register component `crewaimeat`, NOT against this lock, and nothing updates that component but a hand
+  run of `aimeat-apps/tietoturvakartta/deps-inventory.mjs`. Last run 2026-10-23, it kept filelock, mcp,
+  litellm and pypdf at their old versions for seven weeks, and the vahti reopened the same wishes every
+  morning (the filelock wish was at version 40) until 28 of them were closed by hand. So, in the same
+  session that pushes the lock change: `component_set` on `crewaimeat` with every `name = version` of
+  the lock (names lowercased, several versions comma-joined) and each key the lock no longer has set to
+  `""`, then `cve_scan` with `dry` first, which marks the fixed rows resolved. A CVE wish for a package
+  this lock already has at a fixed version is closed with that version and the scan's line, never
+  "fixed" by changing the lock again. The lasting fix (the app reads the locks itself on each round) is
+  wish `wish-tietoturvakartta-komponenttien-versiot-luetaan-lukkotiedosto` in aimeat-apps.
 - **The npm `aimeat` connector is ALWAYS npm latest** (owner's rule, 2026-09-18 — releases land almost
   daily). `uv run crewaimeat connector` shows npm latest / installed / repo pin. The repo pin
   (`forge.AIMEAT_CONNECTOR`) is bumped with `--bump-pin` in the same session that notices it is behind;
