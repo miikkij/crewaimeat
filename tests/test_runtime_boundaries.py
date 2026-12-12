@@ -164,9 +164,7 @@ def test_child_inherits_offline_guard():
     assert "Offline child blocked socket.getaddrinfo" in result.stderr
 
 
-@pytest.mark.parametrize(
-    "module", ["session_store", "local_memory", "brains", "agency.chat_store", "agency.events", "agency.apps"]
-)
+@pytest.mark.parametrize("module", ["session_store", "local_memory", "brains"])
 def test_each_store_closes_its_database_handle(module):
     import importlib
     import sqlite3
@@ -193,48 +191,6 @@ def test_schema_failure_also_closes_connection(tmp_path):
         pytest.fail("bad schema must not yield")
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         seen[0].execute("SELECT 1")
-
-
-def test_reset_aborts_before_deletion_when_shutdown_fails(tmp_path, monkeypatch):
-    from crewaimeat.agency.reset import reset_agency
-    from crewaimeat.tui import actions
-
-    monkeypatch.setenv("AIMEAT_HOME", str(tmp_path))
-    saved = tmp_path / "agency_account.json"
-    saved.write_text("{}")
-    stop = Mock(side_effect=RuntimeError("shutdown failed"))
-    monkeypatch.setattr(actions, "stop_fleet", stop)
-    with pytest.raises(RuntimeError, match="Cannot reset"):
-        reset_agency(Mock())
-    stop.assert_called_once_with(strict=True)
-    assert saved.exists()
-
-
-def test_reset_reports_partial_cleanup(tmp_path, monkeypatch):
-    from pathlib import Path
-
-    from crewaimeat import forge
-    from crewaimeat.agency.reset import reset_agency
-    from crewaimeat.tui import actions
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("AIMEAT_HOME", str(tmp_path))
-    monkeypatch.setattr(forge, "_project_root", lambda: tmp_path)
-    monkeypatch.setattr(actions, "stop_fleet", Mock(return_value="stopped"))
-    saved = tmp_path / "agency_account.json"
-    saved.write_text("{}")
-    unlink = Path.unlink
-
-    def locked(path, *args, **kwargs):
-        if path == saved:
-            raise PermissionError("account file locked")
-        return unlink(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "unlink", locked)
-    result = reset_agency(Mock())
-    assert result["ok"] is False
-    assert any("account file locked" in error for error in result["errors"])
-    assert saved.exists()
 
 
 def _published_run(lc, task_id="task", *, crew_ran=True, ectx=None):

@@ -151,11 +151,11 @@ fn spawn_cockpit(uv: &str, repo: &Path, token: &str, engine: &(PathBuf, PathBuf)
     let venv_py = repo.join(".venv").join("Scripts").join("python.exe");
     let mut c = if venv_py.exists() {
         let mut c = Command::new(&venv_py);
-        c.args(["-m", "crewaimeat.agency2"]);
+        c.args(["-m", "crewaimeat.aimeatagency"]);
         c
     } else {
         let mut c = Command::new(uv);
-        c.args(["run", "--extra", "agency", "python", "-m", "crewaimeat.agency2"]);
+        c.args(["run", "--extra", "agency", "python", "-m", "crewaimeat.aimeatagency"]);
         c
     };
     c.current_dir(repo)

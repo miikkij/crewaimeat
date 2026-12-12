@@ -11,12 +11,11 @@ with its answer attached. Two things are pinned here:
   * every example this repository ships inside a definition template is a request only.
 """
 
-import json
 import pathlib
 
 import pytest
 
-from crewaimeat import brain_json, brain_templates, forge, forge_catalog, forge_json
+from crewaimeat import brain_templates, forge, forge_catalog, forge_json
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RULE = forge_catalog.OFFER_EXAMPLE_RULE
@@ -37,12 +36,6 @@ def test_the_crew_definition_prompt_tells_the_model_what_to_write_as_the_example
     brief = forge_json.render_schema_brief()
     assert f'"example": "<{RULE}>"' in brief
     assert '"example": "..."' not in brief
-
-
-def test_the_brain_template_prompt_tells_the_model_what_to_write_as_the_example():
-    brief = brain_json.render_template_schema_brief()
-    assert f'"example":"<{RULE}>"' in brief
-    assert '"example":"..."' not in brief
 
 
 def test_the_architects_output_format_tells_the_model_what_to_write_as_the_example():
@@ -80,14 +73,12 @@ def _shipped_examples() -> dict[str, str]:
         value = getattr(brain_templates, name)
         if name.endswith("_OFFER") and isinstance(value, dict):
             found[f"brain_templates.{name}"] = value.get("example", "")
-    for path in sorted((ROOT / "src" / "crewaimeat" / "agency" / "templates").glob("*.json")):
-        offer = (json.loads(path.read_text(encoding="utf-8")).get("template") or {}).get("offer") or {}
-        found[f"agency/templates/{path.name}"] = offer.get("example", "")
     return found
 
 
 def test_there_are_shipped_examples_to_check():
-    assert len(_shipped_examples()) >= 9, sorted(_shipped_examples())
+    # Six brain templates; the three JSON templates of the 0.8.x agency cockpit went with it (2026-12-12).
+    assert len(_shipped_examples()) >= 6, sorted(_shipped_examples())
 
 
 @pytest.mark.parametrize("where,example", sorted(_shipped_examples().items()))

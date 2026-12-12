@@ -1,6 +1,6 @@
 """The processes agency 2.0 owns: ONE spawner for all local agents, and this home's serve daemon.
 
-An agent costs nothing while it waits. `crewaimeat.agency2.spawn` parks on every local agent's wake and
+An agent costs nothing while it waits. `crewaimeat.aimeatagency.spawn` parks on every local agent's wake and
 starts a worker (`crewaimeat.run_once <agent>`) only when a task arrives; the worker exits when the task
 is done. "Running" for an agent therefore means ON DUTY: the spawner is alive and the agent is on its
 roster (connected here, not stopped). The roster is re-read every 30 s; a change restarts the spawner
@@ -23,9 +23,9 @@ import sys
 import time
 from pathlib import Path
 
-from crewaimeat.agency2 import engine, paths
+from crewaimeat.aimeatagency import engine, paths
 
-SPAWN = "crewaimeat.agency2.spawn"
+SPAWN = "crewaimeat.aimeatagency.spawn"
 RUN_ONCE = "crewaimeat.run_once"
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -37,7 +37,7 @@ def _pid_path(key: str) -> Path:
 
 
 def _known(name: str) -> str:
-    from crewaimeat.agency2 import store
+    from crewaimeat.aimeatagency import store
 
     n = store.known(name)
     if n is None:
@@ -142,7 +142,7 @@ def restart_spawner() -> dict:
 
 def running(name: str) -> dict | None:
     """On duty: the spawner is alive and this agent is on its roster."""
-    from crewaimeat.agency2 import spawn, store
+    from crewaimeat.aimeatagency import spawn, store
 
     rec = spawner()
     if rec and name in spawn.roster() and store.agent(name):
@@ -207,7 +207,7 @@ def _serve_guard(action: str) -> dict:
     code = "\n".join(
         [
             "import json",
-            "from crewaimeat.agency2 import engine",
+            "from crewaimeat.aimeatagency import engine",
             "engine.quiet_env(); engine.apply_to_process()",
             "from crewaimeat import serve_guard",
             f"doc = serve_guard.{action}()",

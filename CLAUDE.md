@@ -125,8 +125,8 @@ status cells, append decisions), so the two sides stay synced without drifting p
   Every crew's LIAISON is shown the package's 25 tools plus `LIAISON_EXTRA_TOOLS` (`aimeat_discover`,
   `aimeat_invoke`, the three `aimeat_mcp_*`): `aimeat_invoke` runs any node tool by name, so the
   agent's PERMISSIONS are the only limit on what the LIAISON's model can do on the node. That model
-  acts in three places: the plan of a task that waits for a person, the close of a run that came as a
-  message, and where a crew's agents delegate to it; the agents that do a crew's WORK take their tools
+  acts in two places: the plan of a task that waits for a person, and where a crew's agents delegate
+  to it (a run that came as a message is answered in code since 2026-12-12); the agents that do a crew's WORK take their tools
   from the crew, so for them an attached server is the tool id. Add a tool to the list only with its
   measured size: it is sent on every liaison call (about 18 500 tokens for the 25, 2 400 more for the
   five).
@@ -333,8 +333,10 @@ status cells, append decisions), so the two sides stay synced without drifting p
   trap the connector's own `runner.command` falls into. A crew that is ONE call of ONE tool takes its
   `on_task` from `crewaimeat.direct` (the eleven wrappers did, 2026-12-12): the parameters come from
   the task's scope, then from the text by the prompt's own rule, and what that rule cannot settle
-  answers None, which hands the task to the model as before. A run that came as a MESSAGE is never
-  offered to `on_task` (its sender waits for a reply). **Every run is measured**: one line per run in
+  answers None, which hands the task to the model as before. A run that came as an owner-chat MESSAGE
+  is answered in code too (Jouni 2026-12-12): the reply in the message's own thread IS the deliverable
+  (`_message_reply_cb`), cut only at the node's own 200 000-character limit, and an undelivered reply
+  fails the run. **Every run is measured**: one line per run in
   `<AIMEAT_HOME>/stats/` and the agent's rollup at `agents.<agent>.statistics.custom.runs`
   (`crewaimeat.run_stats`, `crewaimeat stats`); usage is counted once per LLM object and as the
   difference across the kickoff, because crewai's counters live for the LLM's whole life and agents
@@ -464,7 +466,7 @@ edition shipped with 21 articles and no front page. `write-a`/`write-b`/`editori
   node every 30 s like the spawner's half. **`AIMEAT_RUN_MODES=spawn,resident` is a PROMISE** to the
   node that a fleet host runs beside the connector — only `scripts/start_fleet.*` sets it, and with
   it set the host stays up empty (no crewai imported) to take the next agent. Never set it where no
-  host runs (agency2, the TUI's start, a lone crew): the node then accepts an always-on agent that
+  host runs (aimeat-agency, the TUI's start, a lone crew): the node then accepts an always-on agent that
   nobody runs. The computer's NAME (`AIMEAT_INSTALL_NAME`) defaults in `serve_guard`, the one place
   every daemon start ends. Each resident thread has its own `CrewSpec.stop_event` (`aimeat-crewai>=0.33.0`):
   the host sets it when the agent leaves this connector's resident roster (moved, or changed to

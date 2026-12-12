@@ -72,13 +72,13 @@ def author(
     `errors` is for the PERSON: sentences with a `[ref:…]` to the whole cause (problems.py). The
     validator's own lines are for the model — they go back into the next attempt's prompt and into
     the problems log, never straight into what this returns."""
-    from crewaimeat.agency2 import problems
+    from crewaimeat.aimeatagency import problems
     from crewaimeat.crew_def import validate_crew_doc
     from crewaimeat.forge_json import coerce_doc
 
     if call is None:
         if llm is None:
-            from crewaimeat.agency2.engine import openrouter_only
+            from crewaimeat.aimeatagency.engine import openrouter_only
             from crewaimeat.llm import get_llm
 
             openrouter_only()
@@ -127,7 +127,7 @@ def _model_of(llm: Any) -> str:
 
 def _log(name: str, attempt: int, model: str, t0: float, outcome: str) -> None:
     """One line per model call — the duration and what came back are MEASURED, never guessed later."""
-    print(f"[agency2] author {name} #{attempt} {model} {time.monotonic() - t0:.0f}s: {outcome}", flush=True)
+    print(f"[aimeatagency] author {name} #{attempt} {model} {time.monotonic() - t0:.0f}s: {outcome}", flush=True)
 
 
 _TOOL_WORDS = {

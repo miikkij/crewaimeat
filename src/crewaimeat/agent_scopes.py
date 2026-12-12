@@ -66,7 +66,7 @@ NODE_DEFAULT_SCOPES: tuple[str, ...] = (
 #   wallet:read     GET /v1/ledger/usage -- `crewaimeat costs`, pulse and agency 2.0's costs view, all
 #                   read by a probe or a product, not by a crew's run.
 # A crew's EXTRA needs come from the tools it wired (forge_catalog.required_scopes); agency 2.0 names what
-# its own features call as every agent it manages (agency2.connect.REQUIRED_SCOPES).
+# its own features call as every agent it manages (aimeatagency.connect.REQUIRED_SCOPES).
 REQUIRED_SCOPES: tuple[str, ...] = ()
 
 # What EVERY agent this runtime runs writes with, whatever its job: the deliverable goes to memory.

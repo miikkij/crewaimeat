@@ -22,7 +22,7 @@ try {
     $uv = @(Get-ChildItem -LiteralPath $installRoot -File -Recurse -Filter 'uv.exe')
     if ($runtime.Count -ne 1 -or $uv.Count -ne 1) { throw 'Expected one packaged runtime and one uv sidecar' }
     $runtimePath = $runtime[0].FullName
-    foreach ($file in @('pyproject.toml','uv.lock','src/crewaimeat/agency2/static/index.html')) {
+    foreach ($file in @('pyproject.toml','uv.lock','src/crewaimeat/aimeatagency/static/index.html')) {
         if (-not (Test-Path -LiteralPath (Join-Path $runtimePath $file))) { throw "Packaged resource missing: $file" }
     }
     # agency 2.0 ships its own engine: a portable Node and the AIMEAT connector, never the machine's.
@@ -50,7 +50,7 @@ try {
     $env:OTEL_SDK_DISABLED = 'true'
     $env:CREWAI_TELEMETRY_DISABLED = 'true'
     $python = Join-Path $runtimePath '.venv/Scripts/python.exe'
-    $cockpit = Start-Process -FilePath $python -ArgumentList @('-m','crewaimeat.agency2') -WorkingDirectory $runtimePath -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $smokeRoot 'cockpit.log') -RedirectStandardError (Join-Path $smokeRoot 'cockpit.err.log')
+    $cockpit = Start-Process -FilePath $python -ArgumentList @('-m','crewaimeat.aimeatagency') -WorkingDirectory $runtimePath -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $smokeRoot 'cockpit.log') -RedirectStandardError (Join-Path $smokeRoot 'cockpit.err.log')
     $base = "http://127.0.0.1:$port"
     $ready = $false
     for ($attempt = 0; $attempt -lt 90; $attempt++) {

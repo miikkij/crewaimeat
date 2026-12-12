@@ -12,7 +12,7 @@ from typing import Any
 
 import requests
 
-from crewaimeat.agency2 import connect, engine, node, paths, problems, procs, store
+from crewaimeat.aimeatagency import connect, engine, node, paths, problems, procs, store
 
 OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/key"
 

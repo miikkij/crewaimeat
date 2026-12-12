@@ -73,7 +73,7 @@ def test_a_run_of_every_agent_needs_nothing_beyond_the_defaults():
 
 
 def test_the_agency_builds_on_the_runtimes_list_and_names_what_its_features_call():
-    from crewaimeat.agency2 import connect
+    from crewaimeat.aimeatagency import connect
 
     assert set(agent_scopes.REQUIRED_SCOPES) <= set(connect.REQUIRED_SCOPES)
     # schedules (POST/GET /v1/schedules) and costs (GET /v1/ledger/usage), made as every agent it manages
@@ -84,7 +84,7 @@ def test_the_agency_builds_on_the_runtimes_list_and_names_what_its_features_call
 def test_an_old_bundled_connector_is_not_handed_an_option_it_would_refuse(monkeypatch):
     # An older CLI refuses an undeclared option, and then the whole registration fails. So the flow runs
     # as before and the state row tells the person to tick the scopes themselves.
-    from crewaimeat.agency2 import connect, engine
+    from crewaimeat.aimeatagency import connect, engine
 
     monkeypatch.setattr(engine, "bundled", lambda: True)
     monkeypatch.setattr(engine, "connector_version", lambda: "3.20.0")
@@ -94,7 +94,7 @@ def test_an_old_bundled_connector_is_not_handed_an_option_it_would_refuse(monkey
 
 
 def test_a_current_bundled_connector_asks_for_the_scopes(monkeypatch):
-    from crewaimeat.agency2 import connect, engine
+    from crewaimeat.aimeatagency import connect, engine
 
     monkeypatch.setattr(engine, "bundled", lambda: True)
     monkeypatch.setattr(engine, "connector_version", lambda: "3.21.0")
@@ -103,7 +103,7 @@ def test_a_current_bundled_connector_asks_for_the_scopes(monkeypatch):
 
 
 def test_the_machines_own_connector_asks_for_the_scopes(monkeypatch):
-    from crewaimeat.agency2 import connect, engine
+    from crewaimeat.aimeatagency import connect, engine
 
     monkeypatch.setattr(engine, "bundled", lambda: False)
     args, _note = connect._scopes_argv()

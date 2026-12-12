@@ -16,8 +16,8 @@ from typing import Any
 
 import requests
 
-from crewaimeat.agency2 import paths
 from crewaimeat.agent_manifest import agent_local_name
+from crewaimeat.aimeatagency import paths
 from crewaimeat.spawn_state import serve_auth_headers
 
 
@@ -97,7 +97,7 @@ def health(url: str, *, timeout: float = 8) -> dict:
             "detail": body.get("data"),
         }
     except (requests.RequestException, ValueError) as exc:
-        from crewaimeat.agency2 import problems
+        from crewaimeat.aimeatagency import problems
 
         return {"ok": False, "node_id": None, "detail": problems.say(exc, "instance.health", kind="unreachable")}
 
@@ -136,7 +136,7 @@ def deliverable_text(agent: str, key: str, *, limit: int = 6000) -> str | None:
     try:
         data = call(agent, "aimeat_memory_read", {"key": key})
     except (Refused, NoDaemon) as exc:
-        from crewaimeat.agency2 import problems
+        from crewaimeat.aimeatagency import problems
 
         return "(" + problems.say(exc, "deliverable", kind="read") + ")"
     v = data.get("value", data) if isinstance(data, dict) else data

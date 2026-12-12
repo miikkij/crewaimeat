@@ -17,7 +17,7 @@ import json
 import time
 import uuid
 
-from crewaimeat.agency2 import paths
+from crewaimeat.aimeatagency import paths
 
 _LOG_NAME = "problems.log"
 _REF_CHARS = frozenset("0123456789abcdef")
@@ -79,7 +79,7 @@ def say_invalid(errors: list[str], where: str, lang: str = "fi") -> str:
 
 def kind_of(exc: BaseException) -> str:
     """Which sentence fits — decided by the failure's type and status, not by its text."""
-    from crewaimeat.agency2 import node
+    from crewaimeat.aimeatagency import node
 
     if isinstance(exc, node.NoDaemon):
         return "no_daemon"

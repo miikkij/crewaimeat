@@ -92,8 +92,8 @@ def test_the_spawner_reads_the_current_secret_on_every_call(tmp_path, monkeypatc
     assert sp._daemon_headers("postman")["Authorization"] == "Bearer after-restart"
 
 
-def test_agency2_sends_the_secret(tmp_path, monkeypatch):
-    from crewaimeat.agency2 import node
+def test_aimeatagency_sends_the_secret(tmp_path, monkeypatch):
+    from crewaimeat.aimeatagency import node
 
     _write_serve(tmp_path, monkeypatch, {"port": 40999, "secret": "s3"})
     assert node.daemon_headers("uutiset#teemu@n") == {

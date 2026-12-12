@@ -130,11 +130,9 @@ src/crewaimeat/         the LOCKED scaffold + shared machinery (the package)
     skills_registry.py
   crew_def.py /         declarative JSON crew definitions: interpreter/validator + the forge `/build-json`
     forge_json.py         path + AIMEAT publish/install (crew_registry.py)
-  agency2/              the aimeat-agency 2.0 cockpit (FastAPI), what the desktop shell runs:
+  aimeatagency/         the aimeat-agency 2.0 cockpit (FastAPI), what the desktop shell runs:
                           describe/try/connect/edit an agent, instances, schedules, costs, health
-  agency/               the 0.8.x cockpit: wizard, brains, fleet ops, copilot (kept beside 2.0)
-    brain_routes.py / memory_routes.py   authenticated route groups mounted by cockpit.create_app
-    api_models.py / reset.py             request schemas and explicit reset failure reporting
+                          (was agency2/; the 0.8.x cockpit agency/ was removed on 2026-12-12)
   tui/                  the fleet TUI (see below)
   <tools>               searxng_search, ddg_search, browser_tool, seedream_gen, librarian, …
 
@@ -144,7 +142,7 @@ crew_defs/              declarative JSON crew definitions (data for crew_def.py 
 skills/                 SKILL.md expertise packs crews load via CrewSpec.skills (see skills/README.md)
 scripts/                fleet entrypoints (start_fleet, start_host, watchdog, view/terminate_fleet,
                         register_fleet.py, check_models.py; .ps1 Windows / .sh macOS+Linux)
-aimeat-agency/          the Tauri desktop shell over crewaimeat.agency.cockpit (see its README)
+aimeat-agency/          the Tauri desktop shell over crewaimeat.aimeatagency (see its README)
 tests/                  the pytest floor (deterministic; mirrors module names) + *_live.py suites
 benchmarks/             the LOCOMO memory-benchmark harness (driven by scripts/run_locomo.py)
 infra/searxng/          optional self-hosted SearXNG (docker compose) for keyless web search
@@ -187,8 +185,8 @@ run_crew(CrewSpec(agent_name=AGENT_NAME, build_domain=build_domain, readme_md=RE
    kickoff — or `CrewSpec.on_task` when the work is deterministic — and the publish and complete
    callbacks write the deliverable (`crews.<agent>.<slug>.latest_output`), mark the todos done, and
    run any verify gate. The task is closed IN CODE when the kickoff returns (`_ClosingCrew`): the
-   liaison is one of the crew's agents but has no task, except in a run that came as a message, where
-   it writes the reply. A crew whose whole job is one tool call answers through `crewaimeat.direct`
+   liaison is one of the crew's agents but has no task; a run that came as a message is answered in
+   its thread with the deliverable, in code. A crew whose whole job is one tool call answers through `crewaimeat.direct`
    (parameters from the task's scope, then from its text; anything the rule cannot settle goes to
    the model). Every run appends one line to `<AIMEAT_HOME>/stats/` (`crewaimeat.run_stats`: path,
    model calls, tokens, time) and writes the agent's rollup to `agents.<agent>.statistics.custom.runs`;

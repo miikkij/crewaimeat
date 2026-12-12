@@ -11,7 +11,7 @@ import sqlite3
 
 import pytest
 
-from crewaimeat.agency2 import author, connect, health, migrate, node, paths, store
+from crewaimeat.aimeatagency import author, connect, health, migrate, node, paths, store
 
 
 @pytest.fixture(autouse=True)
@@ -137,7 +137,7 @@ def test_author_reports_a_model_failure():
 
     res = author.author("uutiset", "x", call=boom)
     assert not res["ok"] and "TimeoutError" not in res["errors"][0]  # the cause is behind the reference
-    from crewaimeat.agency2 import problems
+    from crewaimeat.aimeatagency import problems
 
     ref = res["errors"][0].split("[ref:")[1].rstrip("]")
     assert problems.detail(ref)["type"] == "TimeoutError"
@@ -262,7 +262,7 @@ def test_no_old_install_means_no_notice():
 def _client():
     from fastapi.testclient import TestClient
 
-    from crewaimeat.agency2.app import create_app
+    from crewaimeat.aimeatagency.app import create_app
 
     return TestClient(create_app("tok"))
 
@@ -277,7 +277,7 @@ def test_every_api_call_needs_the_token():
 
 
 def test_a_bad_key_is_refused_before_it_is_saved(monkeypatch):
-    from crewaimeat.agency2 import app as app_mod
+    from crewaimeat.aimeatagency import app as app_mod
 
     monkeypatch.setattr(
         app_mod.health, "openrouter", lambda key, **kw: {"ok": False, "detail": "OpenRouter refused the key"}
@@ -289,7 +289,7 @@ def test_a_bad_key_is_refused_before_it_is_saved(monkeypatch):
 
 
 def test_an_instance_that_does_not_answer_is_not_added(monkeypatch):
-    from crewaimeat.agency2 import app as app_mod
+    from crewaimeat.aimeatagency import app as app_mod
 
     monkeypatch.setattr(app_mod.node, "health", lambda url: {"ok": False, "node_id": None, "detail": "ConnectionError"})
     c = _client()
@@ -303,7 +303,7 @@ def test_an_instance_that_does_not_answer_is_not_added(monkeypatch):
 def test_a_stray_dotenv_found_by_a_library_is_taken_back_out(tmp_path, monkeypatch):
     """litellm/crewai call a bare load_dotenv() that walks up from the LIBRARY's folder; in a dev
     checkout that is the checkout's .env (measured: NVIDIA_KEY, then a free OPENROUTER_MODEL)."""
-    from crewaimeat.agency2 import engine
+    from crewaimeat.aimeatagency import engine
 
     lib = tmp_path / "checkout" / ".venv" / "site-packages" / "crewai"
     lib.mkdir(parents=True)
@@ -315,7 +315,7 @@ def test_a_stray_dotenv_found_by_a_library_is_taken_back_out(tmp_path, monkeypat
 
     monkeypatch.setattr(engine, "_stray_dotenv", lambda start: stray)
     launch = (set(__import__("os").environ) - {"NVIDIA_KEY", "OPENROUTER_MODEL"}) | {"KEEP_ME"}
-    monkeypatch.setattr("crewaimeat.agency2.LAUNCH_ENV", frozenset(launch))
+    monkeypatch.setattr("crewaimeat.aimeatagency.LAUNCH_ENV", frozenset(launch))
     monkeypatch.setenv("NVIDIA_KEY", "x")
     monkeypatch.setenv("OPENROUTER_MODEL", "some/free:model")
     monkeypatch.setenv("KEEP_ME", "launch")
@@ -329,7 +329,7 @@ def test_a_stray_dotenv_found_by_a_library_is_taken_back_out(tmp_path, monkeypat
 
 
 def test_children_never_get_the_other_providers(monkeypatch):
-    from crewaimeat.agency2 import engine
+    from crewaimeat.aimeatagency import engine
 
     monkeypatch.setenv("NVIDIA_KEY", "x")
     monkeypatch.setenv("USE_XAI", "1")
@@ -346,7 +346,7 @@ def test_the_cockpit_says_the_version_the_installer_is_built_as():
     """The installer's version (the release tag must match tauri.conf.json) and the cockpit's are one number."""
     from pathlib import Path
 
-    from crewaimeat.agency2 import app
+    from crewaimeat.aimeatagency import app
 
     shell = Path(__file__).parents[1] / "aimeat-agency"
     tauri = json.loads((shell / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))["version"]
@@ -416,14 +416,14 @@ def test_health_says_a_refused_definition_is_a_permission_not_a_page(_isolated):
     ],
 )
 def test_the_cron_is_built_by_code_and_read_back_in_words(preset, time, day, cron, fi):
-    from crewaimeat.agency2 import schedule
+    from crewaimeat.aimeatagency import schedule
 
     assert schedule.build_cron(preset, time, day) == cron
     assert schedule.describe(cron, "fi") == fi
 
 
 def test_bad_schedule_input_is_refused():
-    from crewaimeat.agency2 import schedule
+    from crewaimeat.aimeatagency import schedule
 
     with pytest.raises(schedule.ScheduleError):
         schedule.build_cron("daily", "25:00")
@@ -433,7 +433,7 @@ def test_bad_schedule_input_is_refused():
 
 
 def test_the_list_shows_only_this_agents_task_schedules(monkeypatch):
-    from crewaimeat.agency2 import schedule
+    from crewaimeat.aimeatagency import schedule
 
     rows = {
         "schedules": [
@@ -494,7 +494,7 @@ def test_the_single_model_path_asks_openrouter_for_the_real_cost(monkeypatch, tm
 
 
 def test_costs_come_from_the_ledger_and_unpriced_is_not_free(monkeypatch):
-    from crewaimeat.agency2 import costs
+    from crewaimeat.aimeatagency import costs
 
     def fake(agent, path, params=None, **kw):
         assert path == "/v1/ledger/usage"
@@ -541,7 +541,7 @@ def test_every_ui_string_exists_in_finnish_and_english():
     import re
     from pathlib import Path
 
-    html = (Path(__file__).parent.parent / "src/crewaimeat/agency2/static/index.html").read_text(encoding="utf-8")
+    html = (Path(__file__).parent.parent / "src/crewaimeat/aimeatagency/static/index.html").read_text(encoding="utf-8")
     used = set(re.findall(r'\bt\("([a-z0-9_]+)"\)', html)) | set(re.findall(r'data-t="([a-z0-9_]+)"', html))
     used |= {f"day{d}" for d in range(1, 8)}  # built as t("day"+d)
     fi = html[html.index(" fi:{") : html.index(" en:{")]
@@ -552,9 +552,9 @@ def test_every_ui_string_exists_in_finnish_and_english():
 
 
 def test_children_carry_the_environment_hook():
-    """The spawner's run_once workers are not agency2 code; the sitecustomize on their PYTHONPATH is
+    """The spawner's run_once workers are not aimeatagency code; the sitecustomize on their PYTHONPATH is
     what keeps a stray .env out of them."""
-    from crewaimeat.agency2 import engine
+    from crewaimeat.aimeatagency import engine
 
     env = engine.child_env()
     hook = env["PYTHONPATH"].split(__import__("os").pathsep)[0]
@@ -563,7 +563,7 @@ def test_children_carry_the_environment_hook():
 
 
 def test_the_spawn_roster_is_this_apps_connected_agents_only():
-    from crewaimeat.agency2 import spawn
+    from crewaimeat.aimeatagency import spawn
 
     store.add_instance("http://localhost:40561", "teemu")
     store.add_agent("uutiset", "http://localhost:40561")
@@ -584,7 +584,7 @@ def test_no_path_leaves_the_apps_folders(bad):
 
 
 def test_a_name_the_app_does_not_know_never_reaches_a_command_line():
-    from crewaimeat.agency2 import procs
+    from crewaimeat.aimeatagency import procs
 
     with pytest.raises(ValueError):
         procs.log_path("../../etc")
@@ -594,7 +594,7 @@ def test_a_name_the_app_does_not_know_never_reaches_a_command_line():
 
 
 def test_logs_are_selected_from_the_folder_not_built_from_the_name(_isolated):
-    from crewaimeat.agency2 import procs
+    from crewaimeat.aimeatagency import procs
 
     (paths.logs_dir() / "uutiset.log").write_text("oma", encoding="utf-8")
     runs = _isolated / "home" / "spawn" / "logs"
@@ -624,7 +624,7 @@ def test_a_url_name_the_app_does_not_know_is_404_everywhere():
 
 
 def test_a_failure_is_a_sentence_and_a_reference_never_the_exception_text():
-    from crewaimeat.agency2 import problems
+    from crewaimeat.aimeatagency import problems
 
     exc = node.Refused(401, "UNAUTHORIZED", "secret-looking internals")
     said = problems.say(exc, "test", "fi")
@@ -636,7 +636,7 @@ def test_a_failure_is_a_sentence_and_a_reference_never_the_exception_text():
 
 
 def test_the_problems_route_gives_the_logged_cause():
-    from crewaimeat.agency2 import problems
+    from crewaimeat.aimeatagency import problems
 
     ref = problems.say(node.NoDaemon("port 1 does not answer"), "t").split("[ref:")[1].rstrip("]")
     c = _client()
@@ -646,7 +646,7 @@ def test_the_problems_route_gives_the_logged_cause():
 
 
 def test_validator_lines_reach_the_person_as_a_sentence_and_a_reference():
-    from crewaimeat.agency2 import problems
+    from crewaimeat.aimeatagency import problems
 
     bad = json.dumps({**_VALID, "tasks": []})
     res = author.author("uutiset", "x", lang="fi", call=lambda p: bad)

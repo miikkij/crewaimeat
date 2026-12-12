@@ -1,6 +1,6 @@
 """Try a definition once, locally, before it is anything — in its own process.
 
-    python -m crewaimeat.agency2.trial <job-dir>      # reads job.json, writes result.json
+    python -m crewaimeat.aimeatagency.trial <job-dir>      # reads job.json, writes result.json
 
 The cockpit never imports crewai: a trial is a real kickoff (the same interpreter the runtime uses,
 `crew_def.build_domain_from_json`, like `crewaimeat try`), and it runs here, in a child. Nothing is
@@ -19,7 +19,7 @@ import time
 import uuid
 from pathlib import Path
 
-from crewaimeat.agency2 import engine, paths
+from crewaimeat.aimeatagency import engine, paths
 
 _JOBS: dict[str, dict] = {}
 _LOCK = threading.Lock()
@@ -44,7 +44,7 @@ def start(doc: dict, prompt: str, *, as_agent: str | None = None) -> str:
     def _run() -> None:
         with open(d / "trial.log", "wb") as log:
             rc = subprocess.run(
-                [engine.python_exe(), "-m", "crewaimeat.agency2.trial", str(d)],
+                [engine.python_exe(), "-m", "crewaimeat.aimeatagency.trial", str(d)],
                 cwd=str(paths.data_dir()),
                 env=engine.child_env(),
                 stdout=log,

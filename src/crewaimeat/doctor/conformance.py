@@ -51,7 +51,7 @@ DISPATCHER_MODULES = {
     # (measured 2026-09-18). The one call that reaches a node over the network is the anonymous
     # GET /v1/health that checks an instance BEFORE any agent exists on it — there is no identity
     # to route that through, and `health()` returns the failure as text, never as an empty result.
-    "src/crewaimeat/agency2/node.py",
+    "src/crewaimeat/aimeatagency/node.py",
 }
 HTTP_VERBS = {"get", "post", "put", "patch", "delete", "request", "head", "stream"}
 HTTP_LIBS = {"requests", "httpx", "urllib"}

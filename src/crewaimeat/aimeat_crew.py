@@ -2250,32 +2250,65 @@ def _make_complete_cb(
     )
 
 
-def _finalize_message_task(agent_name: str, mem_key: str, sender: str | None, liaison: Agent) -> Task:
-    """Finalize for a run triggered by an inbox MESSAGE (no real task to complete).
+# The node's own limit on one owner-chat message (aimeat_message_send `content`, maxLength 200000).
+MESSAGE_MAX_CHARS = 200_000
+_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
-    A message arrives as a synthetic task (id 'msg-...'), so there are no todos and
-    nothing to aimeat_task_complete. Instead: publish the result to memory and, if the
-    sender is known, reply to them with a short summary.
-    """
-    reply_step = (
-        f"2. Reply to the sender '{sender}' with aimeat_message_send: a short summary of what "
-        "was done (one or two sentences)."
-        if sender
-        else "2. No sender to reply to; skip messaging."
-    )
-    return Task(
-        description=(
-            "The crew has handled a request that arrived as an AIMEAT inbox message (NOT a task), "
-            "so there are no todos and no task to complete. Work in order, one tool call at a time.\n"
-            f"1. Write the previous agent's final result to AIMEAT memory under the EXACT key "
-            f"'{mem_key}' with visibility owner (aimeat_memory_write).\n"
-            f"{reply_step}\n"
-            "Do NOT call aimeat_task_complete or aimeat_task_todo — this was a message, not a task."
-        ),
-        expected_output=f"Result written to memory '{mem_key}'"
-        + (f" and a reply sent to '{sender}'." if sender else "."),
-        agent=liaison,
-    )
+
+def _reply_text(out: Any, last_task: Any = None) -> str:
+    """The text of a run's deliverable as the reader gets it: the last domain task's output after its
+    callbacks ran (which keeps the verify report out of it), else what the run returned."""
+    output = getattr(last_task, "output", None) if last_task is not None else None
+    text = getattr(output, "raw", None) if output is not None else None
+    if not text:
+        text = getattr(out, "raw", None) if not isinstance(out, str) else out
+    return str(text if text is not None else (out or ""))
+
+
+def _message_reply(text: str, mem_key: str) -> str:
+    """The reply to a message: the deliverable itself. Only one longer than the node takes in a message
+    is cut, at the node's own limit, and then it says where the whole of it is."""
+    text = text.strip()
+    if not text:
+        return f"The run finished without a result, so nothing was written to `{mem_key}`."
+    if len(text) <= MESSAGE_MAX_CHARS:
+        return text
+    tail = f"\n\n…the whole result is in memory under `{mem_key}`."
+    return text[: MESSAGE_MAX_CHARS - len(tail)] + tail
+
+
+def _message_reply_cb(
+    agent_name: str, mem_key: str, original: dict, last_task: Any, model: str | None
+) -> Callable[[Any], None]:
+    """The close of a run that came as an owner-chat MESSAGE: reply in the message's own thread with the
+    deliverable, in code.
+
+    It used to be the liaison's task, "reply with a short summary of what was done", which was one model
+    call carrying the liaison's whole tool list to restate a result already in hand (Jouni's decision
+    2026-12-12, spec doc-mxjmoayizfx0 Q3). The deliverable is already in memory under `mem_key` (the last
+    task's publish callback), so only the reply is left. A reply the node does not take fails the run
+    loudly: an unanswered message and an answered one must not look alike."""
+
+    def _cb(out: Any) -> None:
+        text = _reply_text(out, last_task)
+        payload: dict = {"content": _message_reply(text, mem_key)}
+        thread = str((original or {}).get("thread_id") or "")
+        if _UUID.match(thread):
+            payload["thread_id"] = thread
+        written_by_model = not isinstance(out, str)
+        payload["ai_provenance"] = (
+            {"level": "ai-generated", **({"model": model} if model else {})}
+            if written_by_model
+            else {"level": "machine", "notes": "answered in code (CrewSpec.on_task), no model call"}
+        )
+        if _aimeat_call(agent_name, "aimeat_message_send", payload) is None:
+            raise RuntimeError(f"the reply to message {(original or {}).get('id')} was not delivered")
+        print(
+            f"[{agent_name}] replied to message {(original or {}).get('id')} in code ({len(text)} chars)",
+            file=sys.stderr,
+        )
+
+    return _cb
 
 
 # README directives, expanded at publish time:
@@ -2695,7 +2728,7 @@ def run_crew(spec: CrewSpec) -> None:
 
     The daemon polls the AIMEAT queue; for each active task it builds a crew of
     [liaison, *your domain agents] with your domain tasks, runs it, and closes the
-    task in code (a run that came as a message ends with the liaison's reply task).
+    task in code (a run that came as a message is answered in its thread, in code).
     `CrewSpec.on_task` answers a task with no crew at all. Stop with Ctrl+C.
     """
     # .env + shadowing report. Idempotent, so the fleet host (which already called it) pays nothing;
@@ -3218,15 +3251,18 @@ def run_crew(spec: CrewSpec) -> None:
                 _keep_verify_report_out(spec.agent_name, tid, tasks[-1])
 
         is_message = task.get("_source") == "message"
-        finalize: Any
+        finalize = _CloseStep()
         if is_message:
-            # A run that came as a message still ends with the liaison: it writes the result and REPLIES
-            # to the sender in words, which is model work (spec doc-mxjmoayizfx0, phase 1b).
-            original = task.get("_original") or {}
-            sender = original.get("from") or original.get("sender") or original.get("from_agent")
-            finalize = _finalize_message_task(spec.agent_name, mem_key, sender, liaison)
+            # A run that came as a message is closed by replying in its thread with the deliverable, in
+            # code (spec doc-mxjmoayizfx0 Q3): no task to complete, and no model call to restate a result.
+            finalize.callback = _message_reply_cb(
+                spec.agent_name,
+                mem_key,
+                task.get("_original") or {},
+                tasks[-1] if tasks else None,
+                getattr(llm, "model", None),
+            )
         else:
-            finalize = _CloseStep()
             # Guarantee the task is closed even if the liaison never calls aimeat_task_complete; when
             # require_verify_pass is set, the close is GATED on the app verify gates' outcome (SYS-1).
             finalize.callback = _make_complete_cb(
@@ -3276,10 +3312,10 @@ def run_crew(spec: CrewSpec) -> None:
                         pass
 
         # The liaison stays among the agents (a domain agent may delegate to it, and a hierarchical
-        # manager may choose it) but has a task only for a message run; a task run is closed in code.
+        # manager may choose it) but has no task of its own: every run is closed in code.
         crew_kwargs: dict[str, Any] = {
             "agents": [liaison, *agents],
-            "tasks": [*tasks, finalize] if is_message else list(tasks),
+            "tasks": list(tasks),
             "process": spec.process,
             "verbose": True,
             "cache": False,
@@ -3298,9 +3334,8 @@ def run_crew(spec: CrewSpec) -> None:
         # A None answer means "this one needs the model": nothing deterministic to say, so the crew
         # below runs exactly as it would with no handler. That is how a crew pays for the model only
         # when there is something for it to do (feedback-wisdom: only for new statistics).
-        # A run that came as a MESSAGE is not offered to on_task: its sender waits for a reply, which the
-        # liaison's finalize writes, and a code answer had no completion to call there.
-        answer = spec.on_task(task) if spec.on_task is not None and not is_message else None
+        # A run that came as a MESSAGE is offered too: its close replies with the answer, in code.
+        answer = spec.on_task(task) if spec.on_task is not None else None
         if answer is not None or not crew_kwargs["tasks"]:
             result = str(answer) if answer is not None else ""
             outcome, error = "ok", None
@@ -3335,7 +3370,7 @@ def run_crew(spec: CrewSpec) -> None:
         _crew_holder["crew"] = crew  # so the publish callback can read usage_metrics after kickoff
         return _ClosingCrew(
             crew,
-            None if is_message else finalize.callback,
+            finalize.callback,
             agent_name=spec.agent_name,
             task_id=tid,
             timer=run_timer,

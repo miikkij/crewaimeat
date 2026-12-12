@@ -67,15 +67,25 @@ def _ollama_base() -> str:
     return (os.getenv("OLLAMA_HOST") or "http://localhost:11434").rstrip("/")
 
 
-def _ollama_reachable(model: str) -> tuple[bool, str]:
-    """True iff the ollama daemon is up AND `model` (an embedding model) is pulled. Fail-soft probe.
+def _ollama_probe() -> tuple[bool, list[str]]:
+    """(running, model-names). `running` = Ollama answered (a 2 s GET /api/tags); the model list may be
+    empty (not yet pulled). The one Ollama probe in the repo (it lived in the 0.8.x agency cockpit until
+    that was removed on 2026-12-12)."""
+    import requests
 
-    Reuses agency.cockpit._ollama_probe (a 2s GET /api/tags) so there is ONE ollama probe in the repo;
-    additionally requires the embed model to be present (a running daemon without the model can't embed)."""
     try:
-        from crewaimeat.agency.cockpit import _ollama_probe
-    except Exception as exc:  # noqa: BLE001 — cockpit unimportable -> treat ollama as unavailable
-        return False, f"ollama probe unavailable ({type(exc).__name__})"
+        r = requests.get(f"{_ollama_base()}/api/tags", timeout=2)
+        if r.status_code != 200:
+            return False, []
+        tags = r.json().get("models") or []
+        return True, [n for m in tags if (n := (m.get("name") or m.get("model")))]
+    except Exception:  # noqa: BLE001 — Ollama not running / unreachable is normal
+        return False, []
+
+
+def _ollama_reachable(model: str) -> tuple[bool, str]:
+    """True iff the ollama daemon is up AND `model` (an embedding model) is pulled. Fail-soft probe:
+    a running daemon without the model can't embed."""
     try:
         running, names = _ollama_probe()
     except Exception as exc:  # noqa: BLE001

@@ -23,7 +23,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from crewaimeat.agency2 import paths
+from crewaimeat.aimeatagency import paths
 
 NODE_DIR_ENV = "AIMEAT_AGENCY_NODE_DIR"
 CONNECTOR_DIR_ENV = "AIMEAT_AGENCY_CONNECTOR_DIR"
@@ -135,7 +135,7 @@ def openrouter_only() -> list[str]:
     So the imports run here, and every variable they ADDED is taken back out. The other providers'
     switches go too: 2.0 thinks through OpenRouter only (owner, 2026-09-18).
     """
-    from crewaimeat.agency2 import LAUNCH_ENV, paths
+    from crewaimeat.aimeatagency import LAUNCH_ENV, paths
 
     os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
     removed: list[str] = []
@@ -156,7 +156,7 @@ def openrouter_only() -> list[str]:
     _silence_bare_load_dotenv()
     paths.load_env_into_process()
     if removed:
-        print(f"[agency2] ignored {', '.join(sorted(set(removed)))} (not from this app's .env)", flush=True)
+        print(f"[aimeatagency] ignored {', '.join(sorted(set(removed)))} (not from this app's .env)", flush=True)
     return removed
 
 
@@ -188,7 +188,7 @@ def _silence_bare_load_dotenv() -> None:
 def _stray_dotenv(start: Path) -> Path | None:
     """The `.env` a bare `load_dotenv()` in a library at `start` finds (python-dotenv walks UP from the
     caller's folder) — when it is not this app's own. None when there is none, or it is ours."""
-    from crewaimeat.agency2 import paths
+    from crewaimeat.aimeatagency import paths
 
     ours = (paths.data_dir() / ".env").resolve()
     for d in [start, *start.parents]:
@@ -198,14 +198,14 @@ def _stray_dotenv(start: Path) -> Path | None:
     return None
 
 
-_HOOK = """# Written by crewaimeat.agency2.engine: every Python process the app starts uses ONLY the app's own
+_HOOK = """# Written by crewaimeat.aimeatagency.engine: every Python process the app starts uses ONLY the app's own
 # environment. A bare load_dotenv() in a library (litellm, crewai) would otherwise read a .env found
 # above the library's folder (see engine.openrouter_only). Light on purpose: no crewai import here —
 # the spawner's whole point is an idle process that has not paid for it.
 try:
     import os as _os
 
-    from crewaimeat.agency2.engine import FOREIGN_PROVIDER_VARS as _F, _silence_bare_load_dotenv as _s
+    from crewaimeat.aimeatagency.engine import FOREIGN_PROVIDER_VARS as _F, _silence_bare_load_dotenv as _s
 
     for _v in _F:
         _os.environ.pop(_v, None)

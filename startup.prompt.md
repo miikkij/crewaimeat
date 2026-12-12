@@ -31,7 +31,7 @@ serve tunnel every crew calls through.
   or **spawn** (nothing runs while idle; the spawner starts a worker process per wake).
 - **aimeat-agency** (`aimeat-agency/`) is a Tauri desktop app for non-developers (version 2.0):
   describe an agent, connect it to any AIMEAT instance and watch it run, over the local Python cockpit
-  `crewaimeat.agency2`. The agent's definition lives on the node.
+  `crewaimeat.aimeatagency`. The agent's definition lives on the node.
 - Platform: fleet scripts come as `.ps1` (Windows) and `.sh` (macOS/Linux). Use the one matching the
   user's OS. (`start_host.ps1` is Windows-only; its cross-platform equivalent is
   `uv run python -m crewaimeat.fleet_host`.)
@@ -142,7 +142,7 @@ once approved.
 - **A subset in the host:** `./scripts/start_host.ps1 -Agents a,b` (or `-List` to preview); other OSes:
   `uv run python -m crewaimeat.fleet_host`
 - **Desktop app:** `cd aimeat-agency && pnpm install && pnpm tauri dev` — or run the cockpit directly:
-  `uv run --extra agency python -m crewaimeat.agency2` and open the printed local URL. It handles the
+  `uv run --extra agency python -m crewaimeat.aimeatagency` and open the printed local URL. It handles the
   OpenRouter key, the instance, registration and approval on its own.
 - `uv run crewaimeat-tui` — fleet status (after `uv sync --extra tui`) · `./scripts/terminate_fleet.*` — stop everything
   (**confirm with the user first**) · `./scripts/install-autostart.ps1` — start the **legacy**

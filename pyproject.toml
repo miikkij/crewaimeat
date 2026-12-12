@@ -39,7 +39,7 @@ dependencies = [
 tui = ["textual>=0.60"]  # the fleet TUI (crewaimeat-tui); optional so the core install stays lean
 # The appliance's watchdog runs crews via a bare `uv run` and today only finds uv.exe in the venv
 # because crewai-cli HAPPENS to depend on the `uv` package — pin that lifeline explicitly.
-agency = ["fastapi>=0.110", "uvicorn>=0.27", "uv>=0.7"]  # the aimeat-agency cockpit server (crewaimeat.agency.cockpit)
+agency = ["fastapi>=0.110", "uvicorn>=0.27", "uv>=0.7"]  # the aimeat-agency cockpit server (crewaimeat.aimeatagency)
 
 [project.scripts]
 crewaimeat = "crewaimeat.scaffold:main"
@@ -57,12 +57,10 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/crewaimeat"]
 
-# Ship the cockpit's web UI (HTML/CSS/JS) + the built-in JSON brain templates with the package so a
-# packaged aimeat-agency serves the UI and loads its data-driven templates at the same module-relative path.
+# Ship the cockpit's web UI (HTML/CSS/JS) with the package so a packaged aimeat-agency serves it at the
+# same module-relative path as in dev.
 [tool.hatch.build.targets.wheel.force-include]
-"src/crewaimeat/agency/static" = "crewaimeat/agency/static"
-"src/crewaimeat/agency/templates" = "crewaimeat/agency/templates"
-"src/crewaimeat/agency2/static" = "crewaimeat/agency2/static"
+"src/crewaimeat/aimeatagency/static" = "crewaimeat/aimeatagency/static"
 
 [tool.uv]
 # crewai 1.15.26 caps uv below 0.12 (for its own command line, which nothing here runs), and 0.13.4 is the

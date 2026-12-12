@@ -1,7 +1,7 @@
 """agency 2.0's local server (127.0.0.1 only), behind the same per-launch token as 0.8.x.
 
 The Tauri shell mints the token, passes it as AIMEAT_AGENCY_TOKEN and opens `/?boot=<token>`; every
-`/api/*` call carries it as a bearer. Standalone: `python -m crewaimeat.agency2` prints the boot URL.
+`/api/*` call carries it as a bearer. Standalone: `python -m crewaimeat.aimeatagency` prints the boot URL.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from crewaimeat.agency2 import (
+from crewaimeat.aimeatagency import (
     author,
     connect,
     costs,
@@ -134,14 +134,16 @@ def _after_approval(name: str, st: dict | None) -> None:
 
 def _autostart() -> None:
     if not paths.get_env_key():
-        print("[agency2] autostart waits for the OpenRouter key (a runtime cannot start without a model)", flush=True)
+        print(
+            "[aimeatagency] autostart waits for the OpenRouter key (a runtime cannot start without a model)", flush=True
+        )
         return
     try:
         if any(a.get("connected") for a in store.agents()):
             procs.ensure_serve()
             procs.ensure_spawner()
     except Exception as exc:  # noqa: BLE001 — shown in the health view (serve / not running rows)
-        print(f"[agency2] autostart: {type(exc).__name__}: {exc}", flush=True)
+        print(f"[aimeatagency] autostart: {type(exc).__name__}: {exc}", flush=True)
 
 
 def _agent_view(a: dict, served: dict) -> dict:

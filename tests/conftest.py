@@ -209,11 +209,10 @@ def offline_runtime(tmp_path, monkeypatch, request):
 @pytest.fixture(autouse=True)
 def offline_search_discovery(monkeypatch):
     """Crew construction chooses a deterministic search backend without probing a local service."""
-    from crewaimeat import crew
-    from crewaimeat.agency import cockpit
+    from crewaimeat import crew, embedder_cascade
 
     monkeypatch.setattr(crew, "_searxng_reachable", lambda: False)
-    monkeypatch.setattr(cockpit, "_ollama_probe", lambda: (False, []))
+    monkeypatch.setattr(embedder_cascade, "_ollama_probe", lambda: (False, []))
 
 
 @pytest.fixture(autouse=True)

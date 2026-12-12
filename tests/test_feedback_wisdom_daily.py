@@ -40,9 +40,9 @@ def crew_mod():
 def test_on_task_none_means_run_the_crew():
     """The seam: a handler answering None hands the task to the crew; any string is the deliverable.
     `_build` is a closure inside run_crew, so the contract is pinned on its source (the behaviour, with
-    a real kickoff, is tests/test_run_close.py). A run that came as a message is not offered to on_task."""
+    a real kickoff, is tests/test_run_close.py). A run that came as a message is offered too."""
     src = inspect.getsource(ac.run_crew)
-    assert "answer = spec.on_task(task) if spec.on_task is not None and not is_message else None" in src
+    assert "answer = spec.on_task(task) if spec.on_task is not None else None" in src
     assert 'if answer is not None or not crew_kwargs["tasks"]:' in src
 
 

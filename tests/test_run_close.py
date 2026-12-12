@@ -129,15 +129,65 @@ def test_a_run_answered_in_code_asks_no_model_and_is_counted(monkeypatch, tmp_pa
     assert line["path"] == "deterministic" and line["llm_requests"] == 0
 
 
-def test_a_message_run_keeps_its_reply_and_is_not_offered_to_on_task(monkeypatch, tmp_path):
-    seen: list = []
-    h = _Harness(monkeypatch, tmp_path, on_task=lambda task: seen.append(task) or "code")
-    msg = {"id": "msg-1", "description": "hei", "_source": "message", "_original": {"from": "jouni"}}
-    phase, _ = h.run(msg)
-    assert seen == [], "a sender waits for a reply in words; on_task is not asked"
-    assert any(t.agent.role == "liaison" for t in phase.tasks), "the liaison writes the reply"
-    assert len(h.prompts) == 2
+THREAD = "0b5c9f5e-2f4d-4c8a-9a1e-3d2b1c0a9f8e"
+
+
+def _message(**original):
+    return {
+        "id": "msg-1",
+        "description": "hei",
+        "_source": "message",
+        "_original": {"id": "m1", "from": "jouni", **original},
+    }
+
+
+def _replies(h):
+    return [p for t, p in h.calls if t == "aimeat_message_send"]
+
+
+def test_a_message_run_is_answered_in_its_thread_in_code(monkeypatch, tmp_path):
+    """Jouni 2026-12-12 (Q3): the reply is the deliverable, sent in code; the liaison writes nothing."""
+    h = _Harness(monkeypatch, tmp_path)
+    phase, _ = h.run(_message(thread_id=THREAD))
+    assert len(h.prompts) == 1, "the work's one call, and no liaison summary"
+    assert all(t.agent.role != "liaison" for t in phase.tasks)
+    [reply] = _replies(h)
+    assert reply["content"] == "the work" and reply["thread_id"] == THREAD
+    assert reply["ai_provenance"]["level"] == "ai-generated"
+    assert h.tools("aimeat_task_complete") == [], "a message is no task to complete"
     assert h.lines()[0]["source"] == "message"
+
+
+def test_a_message_answered_in_code_says_no_model_wrote_it(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch, tmp_path, on_task=lambda task: "done in code")
+    h.run(_message())
+    assert h.prompts == []
+    [reply] = _replies(h)
+    assert reply["content"] == "done in code" and "thread_id" not in reply
+    assert reply["ai_provenance"]["level"] == "machine"
+
+
+def test_an_undelivered_reply_fails_the_run(monkeypatch, tmp_path):
+    from crewaimeat import aimeat_crew as ac
+
+    h = _Harness(monkeypatch, tmp_path, on_task=lambda task: "x")
+    real = ac._aimeat_call
+    monkeypatch.setattr(
+        ac, "_aimeat_call", lambda a, t, p, **k: None if t == "aimeat_message_send" else real(a, t, p, **k)
+    )
+    with pytest.raises(RuntimeError, match="not delivered"):
+        h.run(_message())
+    assert h.lines()[-1]["outcome"] == "error"
+
+
+def test_a_reply_longer_than_the_node_takes_says_where_the_rest_is():
+    from crewaimeat import aimeat_crew as ac
+
+    long = "x" * (ac.MESSAGE_MAX_CHARS + 10)
+    out = ac._message_reply(long, "crews.a.k.latest_output")
+    assert len(out) == ac.MESSAGE_MAX_CHARS and out.endswith("`crews.a.k.latest_output`.")
+    assert ac._message_reply("short", "k") == "short"
+    assert "nothing was written" in ac._message_reply("  ", "k")
 
 
 def test_a_failed_close_fails_the_run_and_is_counted(monkeypatch, tmp_path):

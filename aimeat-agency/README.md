@@ -4,7 +4,7 @@ A downloadable desktop app for people who **describe agents instead of coding th
 in your own words, connect it to any AIMEAT instance, and watch it run. No terminal and no JSON.
 Current version **2.0.1**.
 
-It is a **thin Tauri shell over a local Python cockpit**, `crewaimeat.agency2` (FastAPI). The agent's
+It is a **thin Tauri shell over a local Python cockpit**, `crewaimeat.aimeatagency` (FastAPI). The agent's
 definition lives on the AIMEAT node (`crews.registry.<agent>`); the app does only what needs the
 person's own machine: it runs the agents, keeps the OpenRouter key, connects to one or more AIMEAT
 instances, and shows whether everything is healthy. (Contrast aimeat-desktop, which runs a full local
@@ -18,7 +18,7 @@ instances, and shows whether everything is healthy. (Contrast aimeat-desktop, wh
 │  • opens a webview window at the cockpit; "Shut down" stops everything   │
 └────────────────────────────────────────────────────────────────────────┘
          │ http (127.0.0.1, token-gated)
-┌────────▼──────────── cockpit  (crewaimeat.agency2, FastAPI) ────────────┐
+┌────────▼──────────── cockpit  (crewaimeat.aimeatagency, FastAPI) ────────────┐
 │  create · try · connect · edit · run here · schedules · costs · health  │
 └────────────────────────────────────────────────────────────────────────┘
          │ runs
@@ -50,8 +50,8 @@ instances, and shows whether everything is healthy. (Contrast aimeat-desktop, wh
 - **Its own environment.** OpenRouter only. A stray `.env` that a library loads is taken back out, so
   a developer checkout's keys never reach the app.
 - **From 0.8.x.** A one-time notice lists the old brains and prefills "make again" with the person's
-  own words; the old `brains.db` is only read. The 0.8.x cockpit (`crewaimeat.agency.cockpit`) is
-  still in the package.
+  own words; the old `brains.db` is only read. The 0.8.x cockpit (`crewaimeat.agency`) was removed from the
+  package on 2026-12-12, and the cockpit package was renamed `crewaimeat.aimeatagency` (was `agency2`).
 
 ## Run / build
 
@@ -59,7 +59,7 @@ instances, and shows whether everything is healthy. (Contrast aimeat-desktop, wh
 
 ```powershell
 # from the crewaimeat repo root
-uv run --extra agency python -m crewaimeat.agency2
+uv run --extra agency python -m crewaimeat.aimeatagency
 # open the printed http://127.0.0.1:8753/?boot=<token>
 ```
 
@@ -87,7 +87,7 @@ version, `src-tauri/src/main.rs`:
    `.venv`),
 2. runs `uv sync --extra agency` with the bundled `uv` (uv fetches Python and the dependencies, so that
    run needs the internet),
-3. spawns the cockpit from that checkout's virtual environment (`python -m crewaimeat.agency2`) and
+3. spawns the cockpit from that checkout's virtual environment (`python -m crewaimeat.aimeatagency`) and
    points the window at it.
 
 The splash shows progress.

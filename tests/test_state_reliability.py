@@ -12,7 +12,6 @@ import pytest
 from crewaimeat import hitl
 from crewaimeat import session_store as state
 from crewaimeat._sqlite import database
-from crewaimeat.agency import chat_store
 
 
 @pytest.fixture(autouse=True)
@@ -108,17 +107,6 @@ def test_legacy_uncorrelated_approval_requires_new_question(capsys):
     state.session_set("agent", "conversation", "hitl", {"kind": "approval", "qid": "hitl_approve"})
     assert hitl.resolve("agent", answer({"id": "hitl_approve"})) is None
     assert "ask again" in capsys.readouterr().err
-
-
-def test_recent_chat_window_and_reload_with_timestamp_ties(monkeypatch):
-    monkeypatch.setattr(chat_store.time, "time", lambda: 100)
-    for n in range(10):
-        chat_store.append("s", "user", str(n))
-    importlib.reload(chat_store)
-    assert [r["text"] for r in chat_store.window("s", 3)] == ["7", "8", "9"]
-    assert [r["text"] for r in chat_store.history("s", 2)] == ["8", "9"]
-    assert chat_store.window("s", 0) == []
-    assert chat_store.history("other") == []
 
 
 def test_expiry_does_not_delete_durable_or_legacy_preferences(monkeypatch):

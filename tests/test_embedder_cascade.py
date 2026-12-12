@@ -90,16 +90,14 @@ def test_cloud_tiers_need_their_key(monkeypatch):
 
 
 def test_ollama_reachable_requires_daemon_up_AND_model_pulled(monkeypatch):
-    import crewaimeat.agency.cockpit as cockpit
-
-    monkeypatch.setattr(cockpit, "_ollama_probe", lambda: (True, ["nomic-embed-text:latest", "gemma3:latest"]))
+    monkeypatch.setattr(ec, "_ollama_probe", lambda: (True, ["nomic-embed-text:latest", "gemma3:latest"]))
     assert ec._ollama_reachable("nomic-embed-text")[0]
     # daemon up but the embed model not pulled -> unavailable, with an actionable reason
-    monkeypatch.setattr(cockpit, "_ollama_probe", lambda: (True, ["gemma3:latest"]))
+    monkeypatch.setattr(ec, "_ollama_probe", lambda: (True, ["gemma3:latest"]))
     ok, why = ec._ollama_reachable("nomic-embed-text")
     assert not ok and "ollama pull nomic-embed-text" in why
     # daemon down -> unavailable
-    monkeypatch.setattr(cockpit, "_ollama_probe", lambda: (False, []))
+    monkeypatch.setattr(ec, "_ollama_probe", lambda: (False, []))
     assert not ec._ollama_reachable("nomic-embed-text")[0]
 
 

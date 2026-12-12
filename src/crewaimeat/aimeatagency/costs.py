@@ -9,7 +9,7 @@ unpriced, not shown as free.
 
 from __future__ import annotations
 
-from crewaimeat.agency2 import node
+from crewaimeat.aimeatagency import node
 
 DAYS = 30
 

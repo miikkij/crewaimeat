@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 
-from crewaimeat.agency2 import node
+from crewaimeat.aimeatagency import node
 
 PRESETS = ("daily", "weekdays", "weekly", "hourly")
 _TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")

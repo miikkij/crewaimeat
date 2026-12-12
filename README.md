@@ -68,7 +68,7 @@ scripts/            fleet entrypoints: start_fleet, start_host, serve/spawner wa
                     view/terminate_fleet, register_fleet.py, check_models.py
                     (.ps1 = Windows, .sh = macOS/Linux)
 examples/           a worked agent-bundled app (an app manifest that deploys its own agent)
-aimeat-agency/      the Tauri desktop appliance (a shell over crewaimeat.agency.cockpit)
+aimeat-agency/      the Tauri desktop appliance (a shell over crewaimeat.aimeatagency)
 tests/              the deterministic pytest floor (no LLM, no network)
 benchmarks/         the LOCOMO memory benchmark harness
 infra/searxng/      optional self-hosted SearXNG (docker compose) for free web search
@@ -695,12 +695,12 @@ Actions are safety-routed: stop kills the watchdog first (so it can't respawn) t
 
 ## aimeat-agency: the desktop app
 
-[`aimeat-agency/`](aimeat-agency/) is a downloadable desktop app for **non-developers**: describe an agent in your own words, connect it to any AIMEAT instance, and watch it run, with no terminal and no JSON. Version 2.0 (current 2.0.1) is a thin Tauri shell over a local Python cockpit, `crewaimeat.agency2` (FastAPI). The agent's definition lives on the node (`crews.registry.<agent>`); the app does only what needs the person's own machine: it runs the agents (one serve daemon and one spawner, so an idle agent costs nothing), keeps the OpenRouter key, connects to one or more AIMEAT instances, and shows a health view where every red row has a fix. The installer ships its own portable Node and the AIMEAT connector, and every process uses those, never the machine's.
+[`aimeat-agency/`](aimeat-agency/) is a downloadable desktop app for **non-developers**: describe an agent in your own words, connect it to any AIMEAT instance, and watch it run, with no terminal and no JSON. Version 2.0 (current 2.0.1) is a thin Tauri shell over a local Python cockpit, `crewaimeat.aimeatagency` (FastAPI). The agent's definition lives on the node (`crews.registry.<agent>`); the app does only what needs the person's own machine: it runs the agents (one serve daemon and one spawner, so an idle agent costs nothing), keeps the OpenRouter key, connects to one or more AIMEAT instances, and shows a health view where every red row has a fix. The installer ships its own portable Node and the AIMEAT connector, and every process uses those, never the machine's.
 
 Developers can skip the shell and run the cockpit directly:
 
 ```powershell
-uv run --extra agency python -m crewaimeat.agency2    # then open the printed http://127.0.0.1:8753/?boot=<token>
+uv run --extra agency python -m crewaimeat.aimeatagency    # then open the printed http://127.0.0.1:8753/?boot=<token>
 ```
 
-The 0.8.x cockpit (`crewaimeat.agency.cockpit`) is still in the package beside it. See [aimeat-agency/README.md](aimeat-agency/README.md) for the shell, first-run provisioning, and build instructions.
+See [aimeat-agency/README.md](aimeat-agency/README.md) for the shell, first-run provisioning, and build instructions.

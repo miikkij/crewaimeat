@@ -28,8 +28,8 @@ import threading
 import time
 
 from crewaimeat import agent_scopes  # noqa: E402
-from crewaimeat.agency2 import engine
 from crewaimeat.agent_scopes import SCOPES_FLAG_SINCE, scopes_args  # noqa: E402
+from crewaimeat.aimeatagency import engine
 
 # Beyond the node defaults: what the runtime needs for every run (agent_scopes.REQUIRED_SCOPES, nothing
 # today) PLUS what the agency's own features call AS EVERY AGENT it manages, each word tied to the call:
@@ -96,7 +96,7 @@ def parse(text: str) -> dict:
 def _token_file(name: str, owner: str):
     """The stored credential, SELECTED from the tokens folder by comparison (no path is built from the
     name), or None."""
-    from crewaimeat.agency2 import paths
+    from crewaimeat.aimeatagency import paths
 
     tokens = paths.aimeat_home() / "tokens"
     if not tokens.is_dir():
@@ -111,7 +111,7 @@ def _set_aside(name: str, owner: str):
     reconnect is exactly the case where the old token is valid but carries the wrong scopes (scopes are
     baked into the token at approval). `tokens/.replaced/` is not read — the connector lists only
     `*.token` files directly in `tokens/` (cli/connect/keychain.ts). Returns where it went, or None."""
-    from crewaimeat.agency2 import paths
+    from crewaimeat.aimeatagency import paths
 
     src = _token_file(name, owner)
     if src is None:
@@ -162,7 +162,7 @@ def start(name: str, instance_url: str, owner: str, *, on_done=None, fresh: bool
     )
 
     def _pump() -> None:
-        from crewaimeat.agency2 import paths
+        from crewaimeat.aimeatagency import paths
 
         buf = ""
         t0 = time.time()
@@ -194,7 +194,7 @@ def start(name: str, instance_url: str, owner: str, *, on_done=None, fresh: bool
             try:
                 on_done(name, state(name))
             except Exception as exc:  # noqa: BLE001 — surfaced on the row, never swallowed
-                from crewaimeat.agency2 import problems
+                from crewaimeat.aimeatagency import problems
 
                 _set(name, status="failed", error=problems.say(exc, "connect.after_approval"))
 

@@ -1,4 +1,4 @@
-"""`python -m crewaimeat.agency2.spawn` — run this machine's agents only while they have work.
+"""`python -m crewaimeat.aimeatagency.spawn` — run this machine's agents only while they have work.
 
 One small process (the scaffold's `Spawner`, which never imports crewai: ~25 MB) parks on every
 local agent's wake. When the node pushes a task — a person's, or a schedule's — it starts a worker
@@ -16,18 +16,18 @@ from __future__ import annotations
 
 
 def roster() -> list[str]:
-    from crewaimeat.agency2 import store
+    from crewaimeat.aimeatagency import store
 
     return sorted(a["name"] for a in store.agents() if a.get("connected") and a.get("autostart", True))
 
 
 def main() -> int:
     from crewaimeat import spawner
-    from crewaimeat.agency2 import paths
+    from crewaimeat.aimeatagency import paths
 
     lock = spawner._acquire_singleton()  # one per connector home, released by the OS if we die
     if lock is None:
-        print("[agency2-spawn] another spawner already serves this home — exiting", flush=True)
+        print("[aimeatagency-spawn] another spawner already serves this home — exiting", flush=True)
         return 0
     s = spawner.Spawner(agents=roster(), root=paths.data_dir(), roster_fn=roster)
     return s.serve_forever()

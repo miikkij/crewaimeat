@@ -15,7 +15,7 @@ import re
 import time
 from urllib.parse import urlparse
 
-from crewaimeat.agency2 import paths
+from crewaimeat.aimeatagency import paths
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")  # the connector's rule: 3-64 lowercase + hyphens
 
