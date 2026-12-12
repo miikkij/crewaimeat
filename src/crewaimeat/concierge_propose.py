@@ -43,6 +43,8 @@ from crewaimeat.agent_scopes import runtime_scopes
 from crewaimeat.aimeat_crew import _aimeat_call, _aimeat_rest
 from crewaimeat.connections_tools import READ_AS_OWNER as CONNECTIONS_READ_AS_OWNER
 from crewaimeat.connections_tools import READ_SCOPES as CONNECTIONS_READ_SCOPES
+from crewaimeat.function_tools import FUNCTION_ID_RE
+from crewaimeat.function_tools import USE_SCOPES as FUNCTION_USE_SCOPES
 from crewaimeat.mcp_tools import USE_SCOPES as MCP_USE_SCOPES
 from crewaimeat.notify_tool import SCOPES as NOTIFY_SCOPES
 from crewaimeat.workspace_tools import READ_SCOPES, WRITE_SCOPES
@@ -85,6 +87,10 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9-]{2,39}$")
 #               ticks it on the agent's page. connections_tools.READ_SCOPES is the one source.
 #   notify      the result to its own owner, in the bell   notifications:send (POST /v1/notifications);
 #               and by email                               notify_tool.SCOPES is the one source.
+#   function:aifn:<owner>/<name>  call ONE node AI         work:request (the invoke), ai:use (its model
+#               function, named in the definition          call; without it 403 SCOPE_DENIED and no model
+#                                                          is asked). Measured on aimeat.io 2026-12-12.
+#               function_tools.USE_SCOPES is the one source.
 PROPOSABLE_TOOLS: dict[str, tuple[str, ...]] = {
     "memory": ("memory:read", "memory:write"),
     "workspace": READ_SCOPES,
@@ -104,14 +110,17 @@ def tool_scopes(tool: str) -> tuple[str, ...] | None:
     """The scopes the tool id `tool` needs, or None when it is not one a proposed agent may be given.
 
     `mcp:<server>` (ONE attached server, named in the definition the owner approves) needs what `mcp`
-    needs. It is the only selector form offered: a decision rule is allowed per agent on the node, which
-    a proposal cannot arrange.
+    needs, and `function:aifn:<owner>/<name>` (ONE node AI function) needs `function_tools.USE_SCOPES`.
+    A decision rule (`decide:`) is not offered: it is allowed per agent on the node, which a proposal
+    cannot arrange.
     """
     if tool in PROPOSABLE_TOOLS:
         return PROPOSABLE_TOOLS[tool]
     head, sep, selector = tool.partition(":")
     if head == "mcp" and sep and selector:
         return PROPOSABLE_TOOLS["mcp"]
+    if head == "function" and sep and FUNCTION_ID_RE.match(selector):
+        return FUNCTION_USE_SCOPES
     return None
 
 
@@ -336,13 +345,14 @@ def propose(
     from crewaimeat.crew_def import TOOL_REGISTRY, resolve_tool
 
     offered = sorted(t for t in PROPOSABLE_TOOLS if t in TOOL_REGISTRY)
-    # The runtime's own resolver decides what builds, so `mcp:<server>` is accepted here exactly when
+    # The runtime's own resolver decides what builds, so `mcp:<server>` and `function:<id>` are accepted here exactly when
     # the definition it lands in will validate.
     unknown = [t for t in chosen if tool_scopes(t) is None or resolve_tool(t) is None]
     if unknown:
         return (
             f"I cannot give an agent {', '.join(unknown)}. The tools I can give: {', '.join(offered)}; "
-            "and mcp:<server> for one attached MCP server by its name."
+            "mcp:<server> for one attached MCP server by its name; and function:aifn:<owner>/<name> for "
+            "one AI function of the node by its id."
         )
     if schedule_cron and "schedule" in chosen:
         # ASK ONLY FOR WHAT ITS RUNS CALL. "Every morning" is a clock the CONCIERGE sets once the agent

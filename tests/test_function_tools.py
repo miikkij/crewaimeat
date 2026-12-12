@@ -136,6 +136,61 @@ def test_the_tool_is_one_function_and_says_its_input(node):
     assert tool.run(input_json="[1]").startswith(ft.FUNCTION_SAID_NO)
 
 
+# The capability row as aimeat.io answered aimeat_capabilities_get on 2026-12-12 (trimmed): what the
+# function does is in `summary` and `whenToUse`, and the row has no `description`.
+_REAL_ROW = {
+    "id": "aifn:happydude500001/sanity-checker",
+    "name": "Tarkista idea",
+    "summary": "Checks an idea from three sides: the holes in it, what it takes, and a verdict.",
+    "source": {"type": "ai-function", "ref": "aifn:happydude500001/sanity-checker", "version": "1.0.0"},
+    "inputSchema": {"type": "object", "required": ["idea"], "properties": {"idea": {"type": "string"}}},
+    "whenToUse": "Someone wants a quick, honest second opinion on an idea.",
+    "function": {"current": "1.0.0", "definition": {"name": "sanity-checker", "title": "Tarkista idea"}},
+}
+
+
+def test_the_description_is_the_rows_summary_as_the_node_answers(node):
+    node.answers = [_REAL_ROW]
+    text, schema = ft.describe("checker", "aifn:happydude500001/sanity-checker")
+    assert text.startswith("Checks an idea from three sides") and "second opinion" in text
+    assert schema == _REAL_ROW["inputSchema"]
+
+
+def test_a_cached_answer_is_a_result_too(node):
+    # aimeat.io 2026-12-12, the second call of the same input: no model ran, and the answer has
+    # `cached_at` and no `key_source` or `provenance_id`.
+    node.answers = [
+        {
+            "capability": FID,
+            "result": {"score": 4},
+            "duration_ms": 3,
+            "source": {"type": "ai-function", "ref": FID},
+            "mode": "normal",
+            "function": {
+                "version": "1.0.0",
+                "model": "qwen/qwen4-35b-a3b",
+                "cached": True,
+                "cached_at": "2026-12-12T04:24:22.789Z",
+                "model_calls": 0,
+                "cost_usd": 0,
+            },
+        }
+    ]
+    timer = run_stats.Timer()
+    assert ft.invoke("rater", FID, {}) == ({"score": 4}, "")
+    assert timer.functions() == (1, 3)
+
+
+def test_the_proposer_asks_both_words_for_a_function():
+    from crewaimeat import concierge_propose
+    from crewaimeat.runtime_features import FEATURES
+
+    assert concierge_propose.tool_scopes(f"function:{FID}") == ft.USE_SCOPES == ("work:request", "ai:use")
+    assert concierge_propose.tool_scopes("function:rate-offer") is None, "not a function id"
+    assert concierge_propose.tool_scopes("function:") is None
+    assert "ai_functions" in FEATURES
+
+
 def test_a_definition_names_one_function_by_its_id():
     from crewaimeat.crew_def import resolve_tool, validate_crew_doc
 

@@ -26,8 +26,8 @@ THREE ENDINGS, as with an attached MCP server, and the answer starts with which 
   `NOT ALLOWED, NOTHING RAN.` (no permission, or no function of that id that this agent may call: the
   node does not tell the two apart on purpose).
 
-The permissions are `work:request` and `ai:use` (`USE_SCOPES`, the one source for the proposer once the
-feature is announced): a run makes model calls in the owner's name, and every model call on the node needs
+The permissions are `work:request` and `ai:use` (`USE_SCOPES`, the one source for the proposer, which asks
+for them for a `function:<id>` tool; the feature `ai_functions` is announced since 2026-12-12): a run makes model calls in the owner's name, and every model call on the node needs
 `ai:use` (contract change of 2026-12-12; without it 403 SCOPE_DENIED, details.required "ai:use", and no
 model is asked). One invoke takes one turn of the account's AI call limit (a cache hit none); over it the
 node answers 429 RATE_LIMITED with details.retry_after_seconds, which is THE FUNCTION SAID NO.
@@ -138,8 +138,14 @@ def describe(agent_name: str, fid: str) -> tuple[str, dict | None]:
     row = got.get("capability") if isinstance(got, dict) and isinstance(got.get("capability"), dict) else got
     if not isinstance(row, dict):
         return "", None
-    schema = row.get("inputSchema") or (row.get("function") or {}).get("definition", {}).get("input")
-    return str(row.get("description") or row.get("title") or "").strip(), schema if isinstance(schema, dict) else None
+    # The row says what the function does in `summary` and `whenToUse`; it has no `description`. Read on
+    # aimeat.io 2026-12-12: a description taken from `description` was empty for every function.
+    definition = (row.get("function") or {}).get("definition") or {}
+    schema = row.get("inputSchema") or definition.get("input")
+    what = str(row.get("summary") or definition.get("summary") or row.get("description") or "").strip()
+    when = str(row.get("whenToUse") or definition.get("situation") or "").strip()
+    text = f"{what} Use it when: {when}" if what and when and when not in what else what or when
+    return text, schema if isinstance(schema, dict) else None
 
 
 def tool_name(fid: str) -> str:

@@ -31,6 +31,9 @@ FEATURES = (
     "required_outcome",
     # ... and code writes the last task's {key, value} list under that prefix: `"write_answer"`.
     "required_outcome_write",
+    # A definition names a node AI function as a tool, `function:aifn:<owner>/<name>`, and the agent calls it
+    # once (crewaimeat.function_tools). Announced after the first real calls on aimeat.io, 2026-12-12.
+    "ai_functions",
 )
 
 # The `browser` tool opens only the hostnames the definition names in `browser_domains`
