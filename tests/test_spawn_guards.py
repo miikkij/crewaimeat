@@ -19,11 +19,10 @@ def test_serve_guard_refuses_to_run_under_pytest():
         sg.restart_serve()
 
 
-def test_launch_crew_skips_under_pytest():
-    from crewaimeat import forge
+def test_start_fleet_skips_under_pytest():
+    from crewaimeat.tui import actions
 
-    pid, log = forge.launch_crew("crews/whatever_crew.py")
-    assert pid is None and "pytest" in log
+    assert "pytest" in actions.start_fleet()
 
 
 def test_stop_fleet_skips_under_pytest():

@@ -181,17 +181,15 @@ def run_order(order: Order, build_domain, llm, root: Path) -> Path | None:
     ctx = BuildContext(task={"id": f"eval-{order.id}"}, prompt=order.request, llm=llm, today="Today is 2026-07-01.")
     agents, tasks = build_domain(ctx)
 
-    # Sandbox: redirect all writes to `root` and turn register/launch into no-ops so nothing touches
-    # aimeat.io or spawns a process. The forge @tools look these names up on the module at call time.
+    # Sandbox: redirect all writes to `root` and turn registration into a no-op so nothing touches
+    # aimeat.io. The forge @tools look these names up on the module at call time.
     saved = {
         "_project_root": forge._project_root,
         "register_agent": forge.register_agent,
-        "launch_crew": forge.launch_crew,
         "is_crew_running": forge.is_crew_running,
     }
     forge._project_root = lambda: root
     forge.register_agent = lambda *a, **k: (True, "dry-run: not registered")
-    forge.launch_crew = lambda *a, **k: (None, "dry-run: not launched")
     forge.is_crew_running = lambda *a, **k: False
     try:
         Crew(agents=agents, tasks=tasks, process=Process.sequential, verbose=False).kickoff()

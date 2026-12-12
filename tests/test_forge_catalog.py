@@ -186,7 +186,7 @@ def test_dry_run_build_validates_without_registering(tmp_path, monkeypatch):
 
 
 # ── the launch guard: an invalid crew must NEVER be registered or launched ─────
-def test_register_and_launch_refuses_invalid_crew(tmp_path, monkeypatch):
+def test_register_crew_refuses_invalid_crew(tmp_path, monkeypatch):
     monkeypatch.setattr(forge, "_project_root", lambda: tmp_path)
     (tmp_path / "crews").mkdir()
     # build_domain returns an empty task list → the validator rejects it (a stand-in for the real
@@ -202,13 +202,12 @@ def test_register_and_launch_refuses_invalid_crew(tmp_path, monkeypatch):
     )
     calls: list = []
     monkeypatch.setattr(forge, "register_agent", lambda *a, **k: calls.append("register") or (True, "x"))
-    monkeypatch.setattr(forge, "launch_crew", lambda *a, **k: calls.append("launch") or (1, "log"))
-    out = forge.register_and_launch("bad-agent")
+    out = forge.register_crew("bad-agent")
     assert "REFUSED" in out
-    assert calls == []  # neither registered nor launched
+    assert calls == []  # not registered
 
 
-def test_register_and_launch_proceeds_on_valid_crew(tmp_path, monkeypatch):
+def test_register_crew_proceeds_on_valid_crew(tmp_path, monkeypatch):
     monkeypatch.setattr(forge, "_project_root", lambda: tmp_path)
     bd = (
         "def build_domain(ctx):\n"
@@ -216,11 +215,12 @@ def test_register_and_launch_proceeds_on_valid_crew(tmp_path, monkeypatch):
         "    return [a], [Task(description='d', expected_output='o', agent=a)]\n"
     )
     forge.write_crew_file("good-agent", bd)
-    launched: list = []
-    monkeypatch.setattr(forge, "is_crew_running", lambda name: False)
-    monkeypatch.setattr(forge, "launch_crew", lambda rel: launched.append(rel) or (999, "log/path"))
-    out = forge.register_and_launch("good-agent")
-    assert "NEW AGENT" in out and launched  # validated, then launched
+    registered: list = []
+    monkeypatch.setenv("AIMEAT_OWNER", "o")
+    monkeypatch.setattr(forge, "register_agent", lambda name, owner: registered.append(name) or (True, "approve it"))
+    out = forge.register_crew("good-agent")
+    assert "NEW AGENT" in out and registered == ["good-agent"]  # validated, then registered
+    assert "spawner" in out, "and it says how the agent comes online, since nothing is launched"
 
 
 # ── Slice 3: identity (tags/capabilities) + discover emission ──────────────────

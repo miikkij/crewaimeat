@@ -442,16 +442,17 @@ class FleetApp(App):
 
     @work(thread=True, group="action")
     def _do_model_change(self, agent: str, model: dict | None) -> None:
-        """Persist the override (or clear it) then restart the crew so it rebuilds its LLM."""
+        """Persist the override (or clear it), then end a running worker so the next wake builds its LLM
+        with it (every spawned run builds its model anew)."""
         try:
             from crewaimeat import llm
-            from crewaimeat.forge import recycle_crew
+            from crewaimeat.forge import restart
 
             if model is None:
                 llm.clear_override(agent)
             else:
                 llm.save_override(agent, {"kind": "model", "label": model["label"], "provider": model["provider"]})
-            msg = recycle_crew(agent)
+            msg = restart(agent)
         except Exception as exc:  # noqa: BLE001 — surface, never crash
             msg = f"model change failed: {exc!r}"
         self.call_from_thread(self._after_action, str(msg))

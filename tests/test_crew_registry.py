@@ -190,11 +190,11 @@ def test_install_materialize_only(tmp_root, monkeypatch):
     assert (tmp_root / "crews" / "release_notes_writer_crew.py").is_file()
 
 
-def test_install_registers_and_launches_when_requested(tmp_root, monkeypatch):
+def test_install_registers_when_requested(tmp_root, monkeypatch):
     monkeypatch.setattr(reg, "_aimeat_call", _FakeCall({}))
-    monkeypatch.setattr(forge, "register_and_launch", lambda name: f"REGISTERED+LAUNCHED {name}")
+    monkeypatch.setattr(forge, "register_crew", lambda name: f"REGISTERED {name}")
     out = reg.install_crew_def(_good_doc(), agent="crew-forge", register=True)
-    assert "REGISTERED+LAUNCHED release-notes-writer" in out
+    assert "REGISTERED release-notes-writer" in out
     assert (tmp_root / "crews" / "release_notes_writer_crew.py").is_file()
 
 

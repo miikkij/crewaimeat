@@ -6,8 +6,8 @@ Resolution (mirrors the connector's own precedence):
      from the package (AIMEAT_HOME env wins, else <cwd>/.aimeat).
   2. Fallback for 0.5.0 (no paths module): AIMEAT_HOME env wins, else ~/.aimeat (the 0.5.0 default).
 
-The fleet PINS AIMEAT_HOME in every entrypoint (start_fleet / serve_watchdog / watchdog → inherited by
-crew-forge → reconcile_fleet → every detached crew), so the env is set and BOTH branches agree on the
+The fleet PINS AIMEAT_HOME in every entrypoint (start_fleet / serve_watchdog / spawner_watchdog → inherited
+by the spawner's workers and the host), so the env is set and BOTH branches agree on the
 pinned path regardless of the process's cwd. The fallback's base only matters for a bare standalone run
 with no env set. Use this everywhere instead of duplicating `os.environ.get("AIMEAT_HOME") or ~/.aimeat`.
 """

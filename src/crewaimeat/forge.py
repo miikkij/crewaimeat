@@ -1,4 +1,4 @@
-"""Forge: build, register, and launch a NEW AIMEAT crew from generated code.
+"""Forge: build and register a NEW AIMEAT crew from generated code.
 
 This is the machinery behind the "agent that makes agents" (crews/crew_forge_crew.py).
 A builder agent calls the two tools from `make_forge_tools()`:
@@ -6,9 +6,11 @@ A builder agent calls the two tools from `make_forge_tools()`:
   1. write_and_validate_crew(agent_name, build_domain_code, extra_imports)
      -> writes crews/<name>_crew.py on the locked scaffold and validates it in a
         subprocess; returns VALID or the error to fix (call again until VALID).
-  2. register_and_launch_crew(agent_name)
-     -> `aimeat connect` for the new agent, then launches it under the watchdog
-        as a detached background process; returns the report (incl. the approve step).
+  2. register_crew(agent_name)
+     -> `aimeat connect` for the new agent; returns the report (incl. the approve step).
+        Nothing is launched here: the fleet on this computer serves the agent once it is
+        approved (the spawner for a spawn agent, the fleet host for a resident one). The
+        per-process model that launched one watchdog per crew was removed on 2026-12-12.
 
 The generated crew reuses crewaimeat.aimeat_crew.run_crew, so only build_domain is ever
 written by the LLM — the AIMEAT wiring stays the validated scaffold.
@@ -124,7 +126,7 @@ def write_crew_file(
     (creative ~0.7, factual ~0.25) instead of the cool .env default. Overwrites freely so the
     validate-fix-retry loop can rewrite the same file.
     """
-    # subdir (e.g. ".candidates") writes to a staging area NOT scanned by reconcile_fleet, so an
+    # subdir (e.g. ".candidates") writes to a staging area the fleet does not discover, so an
     # unapproved evolution candidate is never auto-launched until it's promoted into crews/.
     crews_dir = (_project_root() / "crews" / subdir) if subdir else (_project_root() / "crews")
     crews_dir.mkdir(parents=True, exist_ok=True)
@@ -225,7 +227,7 @@ def dry_run_build(
 ) -> tuple[bool, str, Path]:
     """Write a candidate crew to crews/<subdir>/ and validate it — WITHOUT registering or launching.
 
-    The staging subdir (default ``.candidates``) is not scanned by reconcile_fleet, so a dry-run crew
+    The staging subdir (default ``.candidates``) is not discovered by the fleet, so a dry-run crew
     is never auto-started, and nothing touches aimeat.io. Returns (ok, detail, path). This is the safe
     way to prove a generated crew compiles + wires its tools + emits its identity; the eval harness and
     tests use it.
@@ -500,7 +502,7 @@ def _is_running_file(fname: str) -> bool:
 
     REPO-SCOPED: the match also requires this repo's root path (the daemon's cmdline carries it via
     the venv python / absolute watchdog path), so a SIBLING clone running the SAME crew filename — e.g.
-    a separate dev fleet — is never mistaken for ours and reconcile relaunches correctly per checkout.
+    a separate dev fleet — is never mistaken for ours.
     The root carries a trailing separator boundary so 'crewfive' can't match 'crewfive-dev'.
     """
     root = str(_project_root()).rstrip("\\/")
@@ -535,69 +537,6 @@ def is_crew_running(agent_name: str) -> bool:
     return _is_running_file(_fname(agent_name))
 
 
-def launch_crew(rel_path: str) -> tuple[int | None, str]:
-    """Launch the crew under the watchdog as a detached background process.
-
-    Returns (pid, log_path). The process outlives this crew's task and keeps the new
-    crew alive across restarts.
-    """
-    # A detached watchdog outlives the test run and keeps a REAL crew daemon alive on the machine.
-    # Tests exercise launch flows by mocking launch_crew itself; this backstop catches a forgotten mock.
-    if os.environ.get("PYTEST_CURRENT_TEST"):
-        return None, "launch skipped (pytest — mock forge.launch_crew in the test)"
-    root = _project_root()
-    logs = root / "logs"
-    logs.mkdir(exist_ok=True)
-    log_path = logs / (Path(rel_path).stem + ".watchdog.log")
-    logf = open(log_path, "ab")
-    # Put the venv's Scripts/bin dir (where uv.exe lives next to this python.exe) first on
-    # PATH so the watchdog's `uv run` resolves even if the parent's PATH lacks it.
-    env = os.environ.copy()
-    env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
-    try:
-        if os.name == "nt":
-            script = root / "scripts" / "watchdog.ps1"
-            cmd = [
-                "powershell",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                str(script),
-                rel_path,
-            ]
-            # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP: runs hidden and outlives the parent.
-            # NOT DETACHED_PROCESS — with that flag PowerShell never executes the script and the
-            # log stays empty (verified); CREATE_NO_WINDOW runs it and captures its output.
-            flags = 0x08000000 | 0x00000200
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(root),
-                env=env,
-                stdout=logf,
-                stderr=logf,
-                stdin=subprocess.DEVNULL,
-                creationflags=flags,
-                close_fds=True,
-            )
-        else:
-            script = root / "scripts" / "watchdog.sh"
-            proc = subprocess.Popen(
-                ["bash", str(script), rel_path],
-                cwd=str(root),
-                env=env,
-                stdout=logf,
-                stderr=logf,
-                stdin=subprocess.DEVNULL,
-                start_new_session=True,
-                close_fds=True,
-            )
-        return proc.pid, _rel(log_path)
-    except Exception as exc:  # noqa: BLE001
-        logf.close()
-        return None, f"launch failed: {exc}"
-
-
 def _agent_name_of(path: Path) -> str | None:
     """Read AGENT_NAME from a crew file (without importing it)."""
     try:
@@ -613,78 +552,6 @@ def _crew_files() -> list[Path]:
     if not crews.is_dir():
         return []
     return [p for p in sorted(crews.glob("*_crew.py")) if not p.name.startswith("_")]
-
-
-def reconcile_fleet() -> str:
-    """Ensure every approved crew in crews/ is running: launch the stopped ones, skip the
-    running ones. Idempotent and reboot-safe — liveness is a live process scan (not stored
-    PIDs), so after a restart every crew reads as down and is relaunched exactly once. Only
-    crews that are registered AND approved (have a token) are auto-started; others are reported.
-    """
-    # Host mode: the fleet host runs every agent as a THREAD in one process, so it must NOT also
-    # spawn a per-process daemon per crew — that's exactly the duplication the host exists to avoid
-    # (and it double-dispatches + fights the per-agent locks). crew-forge calls this on startup, so
-    # when it runs inside the host this guard makes reconcile a no-op.
-    managed = (
-        "AIMEAT_FLEET_HOST"
-        if os.getenv("AIMEAT_FLEET_HOST")
-        else ("AIMEAT_SPAWN_WORKER" if os.getenv("AIMEAT_SPAWN_WORKER") else "")
-    )
-    if managed:
-        return (
-            f"Managed runtime ({managed} set): agents are already run by the host or the spawner; "
-            "skipping per-process reconcile so neither is shadowed by a duplicate per-crew fleet."
-        )
-
-    from crewaimeat.aimeat_crew import _token_exists  # local import avoids any import cycle
-
-    root = _project_root()
-    owner = os.getenv("AIMEAT_OWNER", "").strip() or None
-    files = _crew_files()
-    if not files:
-        return "No crews in crews/ to reconcile."
-
-    # Crude lock so two overlapping reconciles can't double-launch the same crew.
-    logs = root / "logs"
-    logs.mkdir(exist_ok=True)
-    lock = logs / ".fleet.lock"
-    try:
-        if lock.is_file() and (time.time() - lock.stat().st_mtime) < 90:
-            return "A fleet reconcile is already in progress; try again shortly."
-        lock.write_text(str(time.time()), encoding="utf-8")
-    except OSError as exc:
-        return f"Fleet reconcile refused: cannot write its coordination lock ({exc})."
-
-    launched, already, needs_approval = [], [], []
-    try:
-        for path in files:
-            name = path.name
-            if _is_running_file(name):
-                already.append(name)
-                continue
-            agent = _agent_name_of(path)
-            if agent and not _token_exists(agent, owner):
-                needs_approval.append(agent)
-                continue
-            pid, log = launch_crew(f"crews/{name}")
-            launched.append(f"{agent or name} (pid {pid})" if pid else f"{name} (FAILED: {log})")
-    finally:
-        try:
-            lock.unlink()
-        except OSError:
-            pass
-
-    out = [
-        f"Fleet reconcile: {len(launched)} launched, {len(already)} already running, "
-        f"{len(needs_approval)} need approval."
-    ]
-    if launched:
-        out.append("Launched: " + ", ".join(launched))
-    if already:
-        out.append("Already running: " + ", ".join(already))
-    if needs_approval:
-        out.append("Need registration/approval (not started): " + ", ".join(needs_approval))
-    return "\n".join(out)
 
 
 # --------------------------------------------------------------------------- #
@@ -916,23 +783,31 @@ def write_and_validate_crew(
     return f"INVALID ({rel}): {detail}{note}\nFix the build_domain code and call write_and_validate_crew again."
 
 
-def register_and_launch(agent_name: str) -> str:
-    """Validate, register, and launch a built crew. PLAIN function (callable from code/tests); the
-    @tool wrapper below is what the builder agent calls. REFUSES to register/launch a crew that does
-    not validate, so a broken crew never reaches the watchdog / crash-loops.
-    """
+def _how_it_comes_online(agent_name: str) -> str:
+    return (
+        f"Once you approve '{agent_name}', the fleet on the computer that runs it serves it: the spawner "
+        "starts a worker on each wake when its run mode on the node is spawn (set it on the agent's page), "
+        "and otherwise the fleet host takes the crew file at its next start (scripts/start_fleet). "
+        "Nothing is launched by hand any more."
+    )
+
+
+def register_crew(agent_name: str) -> str:
+    """Validate and register a built crew. PLAIN function (callable from code/tests); the @tool wrapper
+    below is what the builder agent calls. REFUSES to register a crew that does not validate, so a
+    broken crew never reaches the fleet."""
     rel = f"crews/{_fname(agent_name)}"
     path = _project_root() / rel
     if not path.exists():
         return f"ERROR: {rel} does not exist. Call write_and_validate_crew first."
 
-    # Guard: NEVER register/launch a crew that does not validate. write_and_validate_crew is meant to
-    # loop to VALID first, but if the builder skipped ahead (or gave up mid-retry), a broken crew would
-    # otherwise get registered + crash-loop under the watchdog. Re-validate here and refuse loudly.
+    # Guard: NEVER register a crew that does not validate. write_and_validate_crew is meant to loop to
+    # VALID first, but if the builder skipped ahead (or gave up mid-retry), a broken crew would otherwise
+    # be registered and fail on every wake. Re-validate here and refuse loudly.
     ok, detail = validate_crew_file(path)
     if not ok:
         return (
-            f"REFUSED to register/launch '{agent_name}': {rel} does not validate.\n{detail}\n"
+            f"REFUSED to register '{agent_name}': {rel} does not validate.\n{detail}\n"
             "Fix the build_domain with write_and_validate_crew until it returns VALID, then call this again."
         )
 
@@ -944,20 +819,10 @@ def register_and_launch(agent_name: str) -> str:
             f"AIMEAT_OWNER is not set — register manually: npx {AIMEAT_CONNECTOR} connect "
             f"--url https://aimeat.io --owner <your-aimeat-account> --agent {agent_name}"
         )
-
-    if is_crew_running(agent_name):
-        launch_line = f"'{agent_name}' is already running; did not launch a duplicate."
-    else:
-        pid, log = launch_crew(rel)
-        launch_line = (
-            f"Launched under the watchdog (pid {pid}); it comes online the moment you approve. Log: {log}"
-            if pid is not None
-            else f"Launch problem: {log}"
-        )
     return (
         f"NEW AGENT: {agent_name}  (file: {rel})\n"
         f"ACTION REQUIRED -> {reg_line}\n"
-        f"{launch_line}\n"
+        f"{_how_it_comes_online(agent_name)}\n"
         f"Once approved, queue a task for '{agent_name}' from its Tasks tab."
     )
 
@@ -988,7 +853,7 @@ def write_and_validate_crew_json(crew_json: str, request: str = "", node_backed:
     the crew is ready to register. On INVALID it returns the EXACT list of problems (unknown tool, a task
     pointing at a missing agent, a non-DAG context edge, a missing {{ctx.prompt}}, a bad field, ...) and
     writes NOTHING — fix the JSON and call again until VALID. Pass `request` as the user's original order
-    so a VALID build is remembered as forge experience. Then call register_and_launch_crew with the
+    so a VALID build is remembered as forge experience. Then call register_crew with the
     agent_name (it appears in the VALID message)."""
     doc = forge_json.coerce_doc(crew_json)
     if doc is None:
@@ -1014,47 +879,35 @@ def write_and_validate_crew_json(crew_json: str, request: str = "", node_backed:
             detail=detail,
         )
     if ok:
-        return f"{detail}\nNow call register_and_launch_crew with agent_name='{doc.get('agent_name', '')}'."
+        return f"{detail}\nNow call register_crew with agent_name='{doc.get('agent_name', '')}'."
     return detail
 
 
-@tool("register_and_launch_crew")
-def register_and_launch_crew(agent_name: str) -> str:
-    """Register the new agent on AIMEAT and launch its crew under the watchdog.
+@tool("register_crew")
+def register_crew_tool(agent_name: str) -> str:
+    """Register the new agent on AIMEAT.
 
     Call this ONCE, only after write_and_validate_crew returned VALID. It RE-VALIDATES first and refuses
-    an invalid crew; on success it runs device-auth (owner from the AIMEAT_OWNER env var) and launches
-    the crew as a detached background process. Returns a report including the approve step the human must
-    complete on the AIMEAT dashboard and the watchdog log path.
+    an invalid crew; on success it runs device-auth (owner from the AIMEAT_OWNER env var). Returns a report
+    including the approve step the human must complete on the AIMEAT dashboard and how the agent comes
+    online (the fleet serves it once it is approved; nothing is launched by hand).
     """
-    return register_and_launch(agent_name)
+    return register_crew(agent_name)
 
 
-def start_crew(agent_name: str) -> str:
-    """Launch a built crew under the watchdog if it is down; if already running, leave it. PLAIN
-    function so code/the TUI can call it directly — the @tool wrapper below is for agents (a @tool
-    object is not callable, which is why programmatic callers must use this)."""
-    rel = f"crews/{_fname(agent_name)}"
-    if not (_project_root() / rel).exists():
-        return f"ERROR: {rel} does not exist. Build the crew first, then start it."
-    if is_crew_running(agent_name):
-        return f"'{agent_name}' is already running ({rel}); left it as is."
-    pid, log = launch_crew(rel)
-    if pid is None:
-        return f"Tried to start '{agent_name}' but the launch failed: {log}"
-    return (
-        f"Started '{agent_name}' under the watchdog (pid {pid}). Log: {log}. "
-        "If its token still needs approval it will wait until you approve it on AIMEAT, "
-        "then come online by itself."
-    )
+def restart(agent_name: str) -> str:
+    """End a crew's running worker, if one runs, so its next wake starts from a clean process (a changed
+    crew file, an LLM override). PLAIN function for code and the TUI; `restart_crew` is the agents' tool."""
+    stopped = stop_crew(agent_name)
+    return f"{stopped}  The spawner starts a fresh worker on its next wake; there is nothing to launch by hand."
 
 
 @tool("restart_crew")
 def restart_crew(agent_name: str) -> str:
-    """Bring an already-built crew back online: if its process is down, launch it under the
-    watchdog; if it is already running, leave it. Use this for 'restart' / 'relaunch' / 'bring back'
-    requests. The crew file crews/<agent_name>_crew.py must already exist."""
-    return start_crew(agent_name)
+    """Restart a crew: end its running worker so the next wake starts a fresh one. Use this for
+    'restart' / 'relaunch' / 'reload' requests. The fleet's spawner serves every agent, so a crew that
+    is not running needs nothing: it runs when it is woken."""
+    return restart(agent_name)
 
 
 def _crew_proc_entries(fname: str) -> list[tuple[int, str]]:
@@ -1113,23 +966,13 @@ def stop_crew(agent_name: str) -> str:
     if not entries:
         return f"'{agent_name}' is not running (nothing to stop)."
     watchdogs, daemons = _classify_crew_pids(entries)
-    for pid in watchdogs:  # watchdog FIRST — otherwise it relaunches the daemon we are about to kill
+    # A watchdog per crew is the per-process model removed on 2026-12-12; one left running on a machine
+    # that has not restarted its fleet since is still killed FIRST, or it relaunches the daemon.
+    for pid in watchdogs:
         _kill_pid_tree(pid)
     for pid in daemons:
         _kill_pid_tree(pid)
     return f"Stopped '{agent_name}': killed {len(watchdogs)} watchdog + {len(daemons)} daemon process(es)."
-
-
-def recycle_crew(agent_name: str) -> str:
-    """A true restart: stop the crew (kill watchdog+daemon) then relaunch it under a fresh watchdog."""
-    rel = f"crews/{_fname(agent_name)}"
-    if not (_project_root() / rel).exists():
-        return f"ERROR: {rel} does not exist. Build the crew first."
-    stopped = stop_crew(agent_name)
-    pid, log = launch_crew(rel)
-    if pid is None:
-        return f"{stopped}  Relaunch FAILED: {log}"
-    return f"{stopped}  Relaunched (pid {pid}). Log: {log}."
 
 
 @tool("list_crews")
@@ -1169,30 +1012,21 @@ def reauth_crew(agent_name: str) -> str:
     return reauth(agent_name)
 
 
-@tool("start_all_crews")
-def start_all_crews() -> str:
-    """Ensure every approved crew in crews/ is running: launch the stopped ones and skip the
-    ones already running. Idempotent and safe to call any time (never double-launches), including
-    right after a machine restart to bring the whole fleet back online. Use for /startall, /up.
-    """
-    return reconcile_fleet()
-
-
 def make_forge_tools() -> list:
     """The tools the crew-forge builder agent uses to materialize a new crew (Python build_domain path)."""
-    return [write_and_validate_crew, register_and_launch_crew]
+    return [write_and_validate_crew, register_crew_tool]
 
 
 def make_forge_json_tools() -> list:
     """The tools for the DECLARATIVE builder: validate + write a JSON crew def (exec-free), then the same
-    register/launch as the Python path (the emitted loader is an ordinary crews/*_crew.py)."""
-    return [write_and_validate_crew_json, register_and_launch_crew]
+    registration as the Python path (the emitted loader is an ordinary crews/*_crew.py)."""
+    return [write_and_validate_crew_json, register_crew_tool]
 
 
 def make_manage_tools() -> list:
-    """The tools crew-forge uses to operate the fleet: restart, re-auth, list, and start-all.
+    """The tools crew-forge uses to operate the fleet: restart (end a worker), re-auth and list.
 
     (Self-evolution lives ON each agent now — the agent self-diagnoses and proposes in its own thread,
     via crewaimeat.evolve; crew-forge's only future role is the mechanical crew-file build, which will
     be a dedicated handler, not these reverted /evolve detour commands.)"""
-    return [restart_crew, list_crews, reauth_crew, start_all_crews]
+    return [restart_crew, list_crews, reauth_crew]

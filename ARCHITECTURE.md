@@ -92,7 +92,7 @@ src/crewaimeat/         the LOCKED scaffold + shared machinery (the package)
   fleet_economics.py    model spend per agent, and who spends without producing
   run_stats.py          one line per run (model or in code, calls, tokens, time); `crewaimeat stats`
   direct.py             EXECUTE in code for a crew that is one tool call (date/edition, window, limit)
-  forge.py              fleet control: launch / stop / recycle a crew, reconcile the fleet
+  forge.py              build + register a new crew (crew-forge); stop / restart a running worker
   serve_guard.py        enforce exactly one shared serve daemon; starts it with AIMEAT_RUN_MODES,
                           AIMEAT_INSTALL_NAME and AIMEAT_RUNTIME_FEATURES
   serve_watchdog.py     supervise the serve daemon (waits for a credential, backs off a failing start)
@@ -235,15 +235,16 @@ start_fleet.ps1 ─ pins AIMEAT_HOME=<repo>/.aimeat and starts the shared servic
 `terminate_fleet` stops the spawner first, because it would revive the workers, and stops only this
 repo's processes and this home's serve daemon.
 
-Legacy per-process model (still available, for per-crew process isolation): start crew-forge under
-`watchdog.ps1` and it reconciles the fleet — one watchdog + one crew daemon (python) per agent.
-Pick ONE model per checkout; the per-agent single-instance lock exits whichever starts second.
+`start_fleet` is the one way to run the fleet. The per-process model (crew-forge under `watchdog.ps1`
+reconciling one watchdog + one crew daemon per agent) was removed on 2026-12-12: the whole fleet ran
+in spawn mode, and the two models were kept apart only by a lock. `install-autostart.ps1` registers
+`start_fleet.ps1` at logon.
 
 - **One connector home per repo**: `AIMEAT_HOME` (env wins, else `<cwd>/.aimeat`), resolved *only*
   via `_home.aimeat_home()`. Pinned in every entrypoint so all processes share one `serve.json`,
   isolated from other repos' fleets. Holds tokens → gitignored.
-- **`forge.py`** is the control surface: `launch_crew` / `stop_crew` / `recycle_crew` (true restart)
-  / `reconcile_fleet` (idempotent — launches stopped crews, skips running ones).
+- **`forge.py`** builds and registers a new crew (`register_crew`; the fleet serves it once it is
+  approved) and stops a running worker (`stop_crew`, `restart`: the next wake starts a fresh one).
 - **A connector serves only its own agents.** The node's roster is the owner's list; both runtimes
   cut it with `spawner.carried_here`: what the daemon's `/local/status` carries, minus what the node
   places on another connector (`install_id` against `<home>/install-id`). An agent the daemon calls
@@ -334,7 +335,7 @@ the logic unit-tests without a terminal:
 **Test tab** exercises the live daemon: it creates a real AIMEAT task and polls the agent's
 `latest_output` (real model, real tunnel). **Config tab** shows the LLM chain + override + offers +
 contract schemas + capabilities + workflow membership. **Model picker** (`m`) pins a model and
-restarts the agent via `forge.recycle_crew`.
+ends its running worker (`forge.restart`), so the next wake builds the model anew.
 
 ---
 

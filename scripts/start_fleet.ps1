@@ -10,8 +10,8 @@
 # MEMORY-LIGHT BY DEFAULT (since 0.5.0): this no longer launches one OS process per crew (which
 # imported crewai ~N times and cost several GB). It runs the **fleet host** — every approved agent
 # as a thread in ONE Python process, crewai imported once — ~20x less RAM for I/O-bound work.
-# Ctrl+C stops the WHOLE fleet. To run the legacy per-process model instead (one watchdog per crew),
-# start crew-forge directly: ./scripts/watchdog.ps1 crews/crew_forge_crew.py
+# Ctrl+C stops the WHOLE fleet. This is the one way to run the fleet: the per-process model (one
+# watchdog per crew, started by crew-forge) was removed on 2026-12-12.
 #
 # Note: only APPROVED agents (with a token) come online; an unapproved one waits for its one-time
 # device-flow approval and joins by itself once approved.
@@ -22,8 +22,8 @@ Set-Location $root
 
 # Pin the AIMEAT connector home to THIS repo (isolated from other projects' fleets on the machine, so
 # two `aimeat connect serve` daemons can never collide on one global ~/.aimeat/serve.json). Every child
-# inherits it — ensure_serve's daemon, the serve-watchdog, and crew-forge -> reconcile_fleet -> each
-# detached crew — so all fleet processes resolve the SAME serve.json/tokens regardless of cwd. An
+# inherits it — ensure_serve's daemon, the serve-watchdog, the spawner and its workers, and the host —
+# so all fleet processes resolve the SAME serve.json/tokens regardless of cwd. An
 # explicitly preset AIMEAT_HOME wins (same precedence as the connector).
 if (-not $env:AIMEAT_HOME) { $env:AIMEAT_HOME = Join-Path $root '.aimeat' }
 Write-Host "[start_fleet] AIMEAT_HOME = $env:AIMEAT_HOME"
@@ -84,9 +84,7 @@ Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass',
 
 # Run the fleet HOST: every crew the node has NOT marked run_mode=spawn, as a thread in ONE Python
 # process (crewai imported once) instead of one OS process per crew. ~20x less RAM for I/O-bound
-# work; see scripts/start_host.ps1 / README "Fleet host". Resident crew-forge runs here too,
-# and reconcile_fleet no-ops under
-# AIMEAT_FLEET_HOST, so nothing spawns a shadow per-process fleet.
+# work; see scripts/start_host.ps1 / README "Fleet host".
 #
 # THE HOST MAY HAVE NOTHING TO RUN, AND THAT IS A CORRECT STATE, NOT A FAILURE. The spawner above
 # serves every agent the node marks `spawn`, and the host skips exactly those — so when the whole

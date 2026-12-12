@@ -4,7 +4,7 @@ A crew def (``crewaimeat.crew_def`` / ``forge_json``) is now a self-contained, v
 so the AIMEAT analog of the direct-build pattern (author -> install via AIMEAT, no generator) is a
 REGISTRY in AIMEAT memory: publish a validated def to ``crews.registry.<agent_name>`` so it is
 discoverable and portable, then install it elsewhere (fetch -> RE-VALIDATE -> materialize locally via
-``forge_json`` -> register + launch). It reuses the same memory primitives ``offers.py`` / ``discover``
+``forge_json`` -> register). It reuses the same memory primitives ``offers.py`` / ``discover``
 use (``aimeat_memory_write`` / ``_read`` / ``_list`` / ``_read_public``) — no new node artifact type.
 
 Fail loud both ways: a broken def is NEVER published, and a stored def is RE-VALIDATED before it is ever
@@ -212,9 +212,9 @@ def list_crew_defs(*, agent: str) -> list[dict]:
 
 def install_crew_def(name_or_doc: str | dict, *, agent: str, gaii: str | None = None, register: bool = True) -> str:
     """Materialize a crew def LOCALLY (``crew_defs/<name>.json`` + a thin loader) and, by default,
-    register + launch it under the watchdog. Pass a crew-def dict, or an ``agent_name`` to FETCH it from
+    register it (the fleet serves it once approved). Pass a crew-def dict, or an ``agent_name`` to FETCH it from
     the registry first (``gaii`` for a public def from another owner). ``register=False`` stops after
-    materializing (the owner runs register/launch). Returns a human report. Raises ``CrewDocError`` if a
+    materializing (the owner registers it). Returns a human report. Raises ``CrewDocError`` if a
     fetched def is missing/invalid."""
     from crewaimeat import forge, forge_json
 
@@ -224,14 +224,14 @@ def install_crew_def(name_or_doc: str | dict, *, agent: str, gaii: str | None = 
         return f"INSTALL FAILED: {detail}"
     name = doc["agent_name"]
     if not register:
-        return f"INSTALLED (materialized only): {detail}\nRegister + launch it with /restart {name} (or register=True)."
-    report = forge.register_and_launch(name)  # device-auth + watchdog launch (pytest-guarded)
+        return f"INSTALLED (materialized only): {detail}\nRegister it with register=True, or run: npx aimeat@latest connect --agent {name}."
+    report = forge.register_crew(name)  # device-auth; the fleet serves it once approved
     return f"INSTALLED '{name}': {detail}\n{report}"
 
 
 def make_registry_tools(agent_name: str) -> list:
     """Registry tools for crew-forge's Fleet Operator: publish a locally-built crew def to the AIMEAT
-    registry, and install one from it (materialize + register + launch). ``agent_name`` is the AIMEAT
+    registry, and install one from it (materialize + register). ``agent_name`` is the AIMEAT
     identity whose token does the memory I/O (crew-forge)."""
     from crewai.tools import tool
 
@@ -289,7 +289,7 @@ def make_registry_tools(agent_name: str) -> list:
     @tool("install_crew")
     def install_crew(target_agent: str, gaii: str = "") -> str:
         """Fetch a crew def from the AIMEAT registry and install it on THIS machine: materialize its files,
-        then register + launch it under the watchdog (approve the device code in the dashboard). Pass
+        then register it (approve the device code in the dashboard; the fleet serves it once approved). Pass
         `gaii` to install a PUBLIC crew def published by another owner (their GAII). Returns the install
         report, or the reason it failed (missing/invalid registry entry)."""
         try:

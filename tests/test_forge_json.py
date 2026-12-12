@@ -96,7 +96,7 @@ def test_emitted_loader_passes_subprocess_validator(tmp_root):
     ok, _detail, _ = forge_json.write_json_crew(_good_doc())
     assert ok
     # crewaimeat._validate_crew imports the loader and calls build_domain(ctx) with llm=None, then checks
-    # it returns non-empty (Agent, Task) lists — the SAME gate register_and_launch_crew re-runs.
+    # it returns non-empty (Agent, Task) lists — the SAME gate register_crew re-runs.
     proc = subprocess.run(
         [sys.executable, "-m", "crewaimeat._validate_crew", "crews/release_notes_writer_crew.py"],
         capture_output=True,
@@ -131,7 +131,7 @@ def test_tool_accepts_fenced_json(tmp_root, no_pipeline_memory):
 
     fenced = "```json\n" + json.dumps(_good_doc()) + "\n```"
     out = _run_tool(fenced, request="notes")
-    assert "VALID" in out and "register_and_launch_crew" in out
+    assert "VALID" in out and "register_crew" in out
     assert (tmp_root / "crew_defs" / "release_notes_writer.json").is_file()
 
 

@@ -5,9 +5,10 @@ from crewaimeat.tui import actions
 
 
 # ── single crew ───────────────────────────────────────────────────────────────
-def test_start_crew_delegates_to_forge_start(monkeypatch):
-    monkeypatch.setattr("crewaimeat.forge.start_crew", lambda a: f"started {a}")
-    assert actions.start_crew("news-fetcher") == "started news-fetcher"
+def test_start_crew_says_the_spawner_runs_it():
+    """There is no per-crew start since the per-process model went (2026-12-12)."""
+    out = actions.start_crew("news-fetcher")
+    assert "news-fetcher" in out and "spawner" in out
 
 
 def test_stop_crew_delegates_to_forge_stop(monkeypatch):
@@ -15,9 +16,9 @@ def test_stop_crew_delegates_to_forge_stop(monkeypatch):
     assert actions.stop_crew("news-fetcher") == "stopped news-fetcher"
 
 
-def test_restart_crew_delegates_to_forge_recycle(monkeypatch):
-    monkeypatch.setattr("crewaimeat.forge.recycle_crew", lambda a: f"recycled {a}")
-    assert actions.restart_crew("news-fetcher") == "recycled news-fetcher"
+def test_restart_crew_ends_the_running_worker(monkeypatch):
+    monkeypatch.setattr("crewaimeat.forge.restart", lambda a: f"restarted {a}")
+    assert actions.restart_crew("news-fetcher") == "restarted news-fetcher"
 
 
 def test_reauth_delegates_to_forge(monkeypatch):
@@ -26,13 +27,25 @@ def test_reauth_delegates_to_forge(monkeypatch):
 
 
 # ── whole fleet ─────────────────────────────────────────────────────────────────
-def test_start_fleet_ensures_daemon_then_reconciles(monkeypatch):
-    monkeypatch.setattr(
-        "crewaimeat.serve_guard.ensure_single_serve", lambda: {"pid": 99648, "port": 52813, "agents": [{}]}
-    )
-    monkeypatch.setattr("crewaimeat.forge.reconcile_fleet", lambda: "launched 3 crews")
+def test_start_fleet_runs_the_one_entrypoint(monkeypatch, tmp_path):
+    """Fleet start is scripts/start_fleet (serve daemon + spawner + host), detached; under pytest the
+    guard refuses, so the test lifts it and records the command instead of starting a fleet."""
+    import subprocess
+
+    started: list = []
+
+    class _Proc:
+        pid = 4242
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setattr("crewaimeat.forge._project_root", lambda: tmp_path)
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: started.append(cmd) or _Proc())
     s = actions.start_fleet()
-    assert "pid 99648 port 52813" in s and "launched 3 crews" in s
+    assert "pid 4242" in s and started and "start_fleet" in " ".join(started[0])
+
+
+def test_start_fleet_refuses_under_pytest():
+    assert "pytest" in actions.start_fleet()
 
 
 def test_restart_fleet_stops_then_starts(monkeypatch):

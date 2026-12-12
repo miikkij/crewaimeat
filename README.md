@@ -440,7 +440,7 @@ It's driven by slash commands. Send them as a **task** (messages need the inbox 
 | `/restart <agent>` | bring a stopped crew back online |
 | `/reauth <agent>` | re-run authorization so you can approve it again |
 | `/list` (or `/status`) | show your crews and which are running |
-| `/startall` | launch any stopped crews; skip the running ones (also after a reboot) |
+| `/startall` | how the fleet comes back after a reboot (`start_fleet`; crew-forge launches nothing) |
 | `/help` | list the commands |
 
 Plain text with no leading `/` is treated as a `/build`. Bring crew-forge online like any crew:
@@ -448,24 +448,20 @@ Plain text with no leading `/` is treated as a `/build`. Bring crew-forge online
 ```bash
 npx aimeat@latest connect --url https://aimeat.io --owner <you> --agent crew-forge
 # approve it in the dashboard, then:
-uv run python crews/crew_forge_crew.py        # or: ./scripts/watchdog.ps1 crews/crew_forge_crew.py
+uv run python crews/crew_forge_crew.py        # or let the fleet serve it: ./scripts/start_fleet.ps1
 ```
 
 Set `AIMEAT_OWNER=<you>` in `.env` so crew-forge can register the agents it builds under your account.
 
-### Surviving a reboot (the fleet supervisor)
+### Surviving a reboot
 
-> This is the **legacy per-process topology**. With `start_fleet` (host + spawner), crew-forge runs as an ordinary agent and its reconciliation is a no-op; see [Running the fleet](#running-the-fleet-scripts).
-
-crew-forge doubles as a fleet supervisor. On startup it **reconciles the fleet**: it scans the live processes and launches any crew in `crews/` that is registered, approved, and *not* already running — skipping the ones that are. This is idempotent (it never double-launches) and reboot-safe (liveness is a live process scan, not stored PIDs). You can also trigger it any time with `/startall`.
-
-That handles everything except the first link: after a reboot, something has to start crew-forge itself. Register it to start at logon:
+crew-forge registers the agents it builds; it no longer launches or supervises anything (the per-process model, one watchdog per crew, was removed on 2026-12-12). The fleet comes back after a reboot through `start_fleet`, which you can register to run at logon:
 
 ```powershell
-./scripts/install-autostart.ps1     # one-time; creates a Scheduled Task "crewaimeat-forge"
+./scripts/install-autostart.ps1     # one-time; creates a Scheduled Task "crewaimeat-fleet" (and removes the old "crewaimeat-forge")
 ```
 
-Then on every boot, crew-forge starts under the watchdog and brings the rest of the fleet back up on its own. (Remove with `Unregister-ScheduledTask -TaskName crewaimeat-forge -Confirm:$false`.) To start crew-forge **manually** instead (or right now), use `./scripts/start_fleet.ps1` — see below.
+Remove with `Unregister-ScheduledTask -TaskName crewaimeat-fleet -Confirm:$false`.
 
 ## Keeping the fleet honest: doctor, retire, costs
 
@@ -570,22 +566,18 @@ Run one crew at a time, or manage the whole fleet with the scripts in `scripts/`
 | I want to… | Use | What it does |
 |---|---|---|
 | Run / develop a single crew | `uv run python crews/<x>_crew.py` | Runs one crew in the foreground (Ctrl+C stops it). |
-| Keep one crew alive (auto-restart) | `./scripts/watchdog.ps1 crews/<x>_crew.py` | Re-launches that crew if it ever exits. The building block the others use. |
 | Start the **whole fleet** now | `./scripts/start_fleet.ps1` | Syncs dependencies and starts the shared serve daemon, its supervisor and the spawner (under `spawner_watchdog.ps1`). The host runs resident agents; the spawner handles agents whose node `run_mode` is `spawn`. With an all-spawn roster the host exits at once while the detached services keep running, and the window then follows the spawner log (Ctrl+C stops watching, not the fleet). |
 | The same on macOS/Linux | `./scripts/start_fleet.sh` | The same sequence: serve daemon + supervisor, the spawner under `spawner_watchdog.sh`, the host, then the spawner log. |
 | Run a **subset** in the host (or preview) | `./scripts/start_host.ps1 -Agents a,b` | The same host, but lets you pick a subset (`-Agents`) or preview (`-List`). |
-| Start the fleet **per-process** (legacy) | `./scripts/watchdog.ps1 crews/crew_forge_crew.py` | The old model: crew-forge reconciles and launches one watchdog+daemon per crew. Heavier; use only if you need per-crew process isolation. |
-| Start the legacy fleet at **logon** | `./scripts/install-autostart.ps1` | Registers crew-forge under its watchdog. This is the legacy per-process topology, not an autostart wrapper for `start_fleet.ps1`. |
+| Start the fleet at **logon** | `./scripts/install-autostart.ps1` | Registers `start_fleet.ps1` as a Scheduled Task that runs at logon. |
 | See **what's running** | `uv run crewaimeat-tui` | The fleet TUI (one-time `uv sync --extra tui`): every agent's state — running, parked under the spawner, host thread, down — plus logs, test runs and the model picker. Same on Windows, macOS and Linux. |
 | **Stop everything** | `./scripts/terminate_fleet.ps1` / `.sh` | Stops the spawner first (it would revive workers), then the watchdogs, host, crew daemons and this home's serve daemon. Only this checkout's processes; another checkout's or the desktop app's fleet is left alone. `-DryRun` / `--dry-run` lists first. |
-| Re-reconcile while crew-forge is up | crew-forge `/startall` (send as a task) | Brings stopped crews back without restarting crew-forge. |
 
 For day-to-day development, run one crew with `uv run python crews/<x>_crew.py`. Use `start_fleet`
 for the host and spawner topology, `crewaimeat-tui` to inspect it, and `terminate_fleet` to stop it.
-`install-autostart` applies only to the legacy crew-forge topology.
+`install-autostart` runs `start_fleet` at logon.
 
-The host and spawner own their respective rosters and use per-agent locks. Legacy crew-forge uses
-idempotent reconciliation to launch missing per-process crews. These are separate launch paths.
+The host and spawner own their respective rosters and use per-agent locks.
 
 ### Spawn mode (idle costs nothing)
 
@@ -649,8 +641,8 @@ resident roster, that one loop ends after any kickoff in flight finishes.
 
 ### Fleet host (one process, memory-light)
 
-The host shares one CrewAI import across resident agent threads, reducing the repeated memory cost
-of the legacy per-process fleet. `start_host.ps1` (or `uv run python -m crewaimeat.fleet_host`) runs
+The host shares one CrewAI import across resident agent threads, so resident agents do not each pay
+for their own import. `start_host.ps1` (or `uv run python -m crewaimeat.fleet_host`) runs
 just that host, with subset and preview options. It does not launch spawn-mode workers; use
 `start_fleet.ps1` for those too. Memory use depends on the active agents and their workloads.
 
@@ -661,13 +653,12 @@ just that host, with subset and preview options. It does not launch spawn-mode w
 ```
 
 `start_fleet` starts the host alongside the spawner. The node's `run_mode=spawn` agents are excluded
-from the host so one runtime owns each agent. Resident `crew-forge` runs in the host too; its fleet
-reconciliation becomes a no-op there to prevent duplicate processes. Ctrl+C stops resident host
+from the host so one runtime owns each agent. Ctrl+C stops resident host
 threads, while detached services and spawn workers can remain. Use `terminate_fleet.ps1` to stop
-the whole checkout's fleet. Avoid combining the legacy per-process launcher with this topology.
+the whole checkout's fleet.
 The TUI identifies host threads with `host` in the wd/dae column.
 
-**Two fleets at once (e.g. dev + prod).** Run a second checkout (a `git clone`) against a different node: each clone has its own `AIMEAT_HOME`, serve daemon, logs and locks, so process detection (reconcile, the TUI, `terminate_fleet`) is scoped per-checkout and the two never collide. Mass-register the second node's agents with `uv run python scripts/register_fleet.py --owner <owner> --url http://localhost:40050`, then `start_host` there.
+**Two fleets at once (e.g. dev + prod).** Run a second checkout (a `git clone`) against a different node: each clone has its own `AIMEAT_HOME`, serve daemon, logs and locks, so process detection (the TUI, `terminate_fleet`) is scoped per-checkout and the two never collide. Mass-register the second node's agents with `uv run python scripts/register_fleet.py --owner <owner> --url http://localhost:40050`, then `start_host` there.
 
 ## Fleet TUI (crewaimeat-tui)
 

@@ -42,11 +42,9 @@ def test_action_targets_are_plain_callables():
     import crewaimeat.serve_guard as sg
 
     for fn in (
-        forge.start_crew,
         forge.stop_crew,
-        forge.recycle_crew,
+        forge.restart,
         forge.reauth,
-        forge.reconcile_fleet,
         sg.ensure_single_serve,
     ):
         assert callable(fn), f"{fn!r} is not callable (a @tool object leaked into the action path?)"

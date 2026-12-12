@@ -13,8 +13,8 @@
 # The same sequence as start_fleet.ps1. Which runtime serves an agent is the NODE's run_mode, read by
 # both halves from the same source. Ctrl+C in the host stops resident threads only; the serve daemon,
 # its supervisor and the spawner are detached and keep running — stop everything with
-# ./scripts/terminate_fleet.sh. Legacy per-process model: start crew-forge directly
-# (bash scripts/watchdog.sh crews/crew_forge_crew.py).
+# ./scripts/terminate_fleet.sh. This is the one way to run the fleet: the per-process model (one
+# watchdog per crew, started by crew-forge) was removed on 2026-12-12.
 # (Only APPROVED agents come online; an unapproved one waits for its device-flow approval.)
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,8 +22,8 @@ cd "$root"
 
 # Pin the AIMEAT connector home to THIS repo (isolated from other projects' fleets on the machine, so
 # two `aimeat connect serve` daemons can never collide on one global ~/.aimeat/serve.json). Every child
-# inherits it — ensure_serve's daemon, the serve-watchdog, and crew-forge -> reconcile_fleet -> each
-# detached crew — so all fleet processes resolve the SAME serve.json/tokens regardless of cwd. An
+# inherits it — ensure_serve's daemon, the serve-watchdog, the spawner and its workers, and the host —
+# so all fleet processes resolve the SAME serve.json/tokens regardless of cwd. An
 # explicitly preset AIMEAT_HOME wins (same precedence as the connector). aimeat-crewai>=0.6.0 resolves
 # the home per-directory, so WITHOUT this pin a fleet started from /opt/... would look for serve.json
 # there instead of where the tokens live, and every crew would crash "No live serve daemon found".
@@ -77,8 +77,7 @@ echo "[start_fleet] starting the spawner (agents the node marks run_mode=spawn) 
 nohup bash "$root/scripts/spawner_watchdog.sh" >"$root/logs/spawner_watchdog.log" 2>&1 &
 
 # Run the fleet HOST for every agent the node has NOT marked spawn: threads in ONE process (crewai
-# imported once). crew-forge's reconcile_fleet no-ops under AIMEAT_FLEET_HOST, so nothing spawns a
-# shadow per-process fleet.
+# imported once).
 #
 # With AIMEAT_RUN_MODES naming `resident` (exported above) the host STAYS even with nothing to run:
 # the node may accept an always-on agent for this computer at any moment, and the host reads the

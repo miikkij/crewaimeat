@@ -614,7 +614,7 @@ class Spawner:
     def _spawn(self, agent: str, run_id: str):
         if self.spawn_fn is not None:
             return self.spawn_fn(agent, run_id)
-        if "pytest" in sys.modules:  # the same refusal forge.launch_crew and tui.actions make
+        if "pytest" in sys.modules:  # the same refusal tui.actions.start_fleet and stop_fleet make
             raise RuntimeError("refusing to spawn a real process under pytest — inject spawn_fn instead")
         env = self._worker_env(agent, run_id)
         # Keep the worker's console. A spawned run is over in seconds and its process is gone; if its

@@ -91,11 +91,11 @@ Next steps
 
 4. Start the crew:
      • One test run:     uv run python {rel}
-     • Keep it running:  ./scripts/watchdog.ps1 {rel}      (Windows)
-                         ./scripts/watchdog.sh  {rel}      (macOS/Linux)
-   The crew completes Hello Integration once, then every ~30s it checks AIMEAT for
-   queued tasks and runs them. The watchdog keeps it alive across restarts and, if the
-   agent can no longer authenticate, points you back to the dashboard to re-approve it.
+     • Let the fleet serve it:  ./scripts/start_fleet.ps1   (Windows)
+                                ./scripts/start_fleet.sh    (macOS/Linux)
+   The one test run completes Hello Integration and the tasks waiting for it. In the fleet,
+   the spawner runs it whenever it is woken (set its run mode to spawn on its page on the
+   node), or the fleet host keeps it running as a resident agent.
 
 5. Queue a task for '{name}' from the AIMEAT dashboard (its Tasks tab → + New Task)
    and watch it run: live status appears under the memory key

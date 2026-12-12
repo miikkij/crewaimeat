@@ -2,15 +2,14 @@
 
 Queue it a plain-language request ("make me an agent that drafts release notes") and it
 designs a new task-runner crew, writes + validates its build_domain on the locked AIMEAT
-scaffold, registers the new agent (device auth), and launches it under the
-watchdog. You approve the new agent once in the dashboard; then it is live — the new crew
+scaffold and registers the new agent (device auth); the fleet serves it once approved. You approve the new agent once in the dashboard; then it is live — the new crew
 waits patiently for that approval, so nothing crash-loops while you get to it.
 
 crew-forge also operates the fleet via slash commands (send as a task OR an inbox message):
-  /build <description>   design, register, and launch a new agent
+  /build <description>   design and register a new agent
   /build-json <desc>     same, but emit the crew as a validated JSON definition (exec-free)
   /publish <agent>       publish a built crew def to the AIMEAT registry
-  /install <agent>       install a crew def from the registry (register + launch)
+  /install <agent>       install a crew def from the registry (register)
   /restart <agent>       bring a stopped crew back online
   /reauth <agent>        re-run authorization so you can approve it again
   /list  (or /status)    show your crews and which are running
@@ -52,7 +51,7 @@ CAPABILITIES = {
     "technical": [{"name": "crew-forge", "type": "skill"}],
     "domain": [
         "builds new CrewAI agents from a description",
-        "fleet reconcile + launch under watchdog",
+        "registers the agent; the fleet's spawner serves it once approved",
         "agent lifecycle management",
     ],
     "languages": ["en"],
@@ -62,7 +61,7 @@ OFFERS = [
         "id": "build-crew",
         "title": "Build a new agent from a description",
         "ask": "Send '/build <description>' as a task and I design the crew, write and validate its build_domain, "
-        "register the agent and launch it under the watchdog. You approve one device code. I don't build "
+        "register the agent; the fleet serves it once approved. You approve one device code. I don't build "
         "AIMEAT apps or extensions — that's aimeat-crew-forge.",
         "example": "/build a crew that summarizes RSS feeds into a weekly digest",
         "cost": "expensive",
@@ -76,11 +75,11 @@ OFFERS = [
                 "requiresApproval": True,
                 "note": "registers a NEW persistent agent; blocks on a device-code approval",
             },
-            {"type": "mutates-host", "note": "launches a watchdog + daemon process on the operator machine"},
+            {"type": "mutates-host", "note": "writes a crew file on the operator machine and registers the agent"},
         ],
         "sample": "✅ Built **rss-digest** — a crew that summarizes RSS feeds into a weekly digest.\n"
         "\n"
-        "- build_domain validated ✓ · agent registered ✓ · launched under watchdog ✓\n"
+        "- build_domain validated ✓ · agent registered ✓ · served by the fleet once approved ✓\n"
         "- one device-code approval consumed\n"
         "- AGENT_NAME: `rss-digest` · profile: content → grok\n"
         "\n"
@@ -114,14 +113,14 @@ OFFERS = [
 # Plain text with no leading "/" is treated as a /build request, so casual asks still work.
 HELP = (
     "crew-forge commands (send as a task or a message):\n"
-    "  /build <description>   design, register, and launch a new agent\n"
+    "  /build <description>   design and register a new agent\n"
     "  /build-json <desc>     same, but emit the crew as a validated JSON definition (exec-free)\n"
     "  /publish <agent> [owner|public]  publish a built crew def to the AIMEAT registry\n"
-    "  /install <agent> [gaii]          install a crew def from the registry (register + launch)\n"
+    "  /install <agent> [gaii]          install a crew def from the registry (register)\n"
     "  /restart <agent>       bring a stopped crew back online\n"
     "  /reauth <agent>        re-run authorization so you can approve it again\n"
     "  /list   (or /status)   show your crews and which are running\n"
-    "  /startall              launch any stopped crews (skip running ones; good after a reboot)\n"
+    "  /startall              how the fleet comes back after a reboot (scripts/start_fleet)\n"
     "  /help                  show this list\n"
     "Plain text with no leading '/' is treated as a /build request."
 )
@@ -130,7 +129,7 @@ HELP = (
 COMMANDS = [
     {
         "name": "/build",
-        "description": "Design, register, and launch a new AIMEAT agent from a description",
+        "description": "Design and register a new AIMEAT agent from a description",
         "category": "fleet",
     },
     {
@@ -145,7 +144,7 @@ COMMANDS = [
     },
     {
         "name": "/install",
-        "description": "Install a crew def from the AIMEAT registry (register + launch): /install <agent> [gaii]",
+        "description": "Install a crew def from the AIMEAT registry (register): /install <agent> [gaii]",
         "category": "registry",
     },
     {"name": "/restart", "description": "Bring a stopped crew back online: /restart <agent>", "category": "fleet"},
@@ -171,7 +170,7 @@ README = """[[FIGLET:slant]["CREW FORGE"]]
 # crew-forge — the agent that makes agents
 
 Tell me the agent you want and I design it, write + validate its crew on the AIMEAT
-scaffold, register it, and launch it under a watchdog. You approve each new agent once.
+scaffold and register it. You approve each new agent once.
 
 ## How to use me
 Send me a **task** with one of these commands:
@@ -190,7 +189,7 @@ _RESTART_CMDS = {"restart", "relaunch", "reboot", "start"}
 _LIST_CMDS = {"list", "ls", "status"}
 _RECONCILE_CMDS = {"startall", "start-all", "reconcile", "up"}
 # Crew registry (AIMEAT): publish a locally-built crew def so it can be discovered + installed elsewhere;
-# install one from the registry (materialize its files, then register + launch it here).
+# install one from the registry (materialize its files, then register it here).
 _PUBLISH_CMDS = {"publish", "push"}
 _INSTALL_CMDS = {"install", "pull"}
 _HELP_CMDS = {"help", "commands", "?"}
@@ -198,7 +197,7 @@ _HELP_CMDS = {"help", "commands", "?"}
 # Declared at onboarding (aimeat_onboarding_declare_services) so other agents and the owner
 # can discover how to drive crew-forge.
 COMMAND_SERVICES = [
-    {"name": "build-agent", "description": "/build <description> — design, register, and launch a new AIMEAT agent"},
+    {"name": "build-agent", "description": "/build <description> — design and register a new AIMEAT agent"},
     {
         "name": "build-agent-json",
         "description": "/build-json <description> — build the agent as a validated JSON crew definition (exec-free)",
@@ -209,14 +208,14 @@ COMMAND_SERVICES = [
     },
     {
         "name": "install-crew",
-        "description": "/install <agent> [gaii] — install a crew def from the AIMEAT registry (register + launch)",
+        "description": "/install <agent> [gaii] — install a crew def from the AIMEAT registry (register)",
     },
     {"name": "restart-agent", "description": "/restart <agent> — bring a stopped crew back online"},
     {"name": "reauth-agent", "description": "/reauth <agent> — re-run authorization so the owner can approve it again"},
     {"name": "list-agents", "description": "/list (or /status) — show the crews and which are running"},
     {
         "name": "start-all-agents",
-        "description": "/startall — launch any stopped crews (skip running ones; good after a reboot)",
+        "description": "/startall — how the fleet comes back after a reboot (scripts/start_fleet)",
     },
     {"name": "help", "description": "/help — show crew-forge's command list"},
 ]
@@ -265,7 +264,12 @@ def _command_domain(ctx: BuildContext, cmd: str, arg: str) -> tuple[list[Agent],
     if cmd in _LIST_CMDS:
         instr = "Call list_crews and report its result verbatim."
     elif cmd in _RECONCILE_CMDS:
-        instr = "Call start_all_crews and report its result verbatim."
+        instr = (
+            "Reply in one short paragraph, with no tool call: the fleet is served by the spawner that "
+            "scripts/start_fleet starts on the computer that runs it, so after a reboot that script (or its "
+            "logon task from scripts/install-autostart.ps1) brings every approved agent back; there is no "
+            "per-crew launch any more."
+        )
     elif cmd in _RESTART_CMDS:
         instr = (
             f"Call restart_crew with agent_name='{arg}' and report the result."
@@ -297,7 +301,7 @@ def _command_domain(ctx: BuildContext, cmd: str, arg: str) -> tuple[list[Agent],
             (
                 f"Call install_crew with target_agent='{_tgt}'"
                 + (f", gaii='{_gaii}'" if _gaii else "")
-                + " and report the result verbatim (it registers + launches the crew)."
+                + " and report the result verbatim (it registers the crew)."
             )
             if _tgt
             else "No agent name was given. Reply asking the user to send '/install <agent> [gaii]'."
@@ -345,10 +349,10 @@ def _build_domain(ctx: BuildContext, request: str | None = None) -> tuple[list[A
     )
     builder = Agent(
         role="Crew Builder",
-        goal="Materialize the designed crew: write and validate its file, register the agent, and launch it",
+        goal="Materialize the designed crew: write and validate its file, then register the agent",
         backstory=(
             "You are careful and methodical. You write the crew file, fix it until the validator is "
-            "happy, then register and launch it exactly once. You never touch the scaffold wiring."
+            "happy, then register it exactly once. You never touch the scaffold wiring."
         ),
         tools=make_forge_tools(),
         llm=llm,
@@ -442,13 +446,13 @@ def _build_domain(ctx: BuildContext, request: str | None = None) -> tuple[list[A
             "request) so this build is remembered as design experience for similar future orders.\n"
             "2. If it returns INVALID, fix the build_domain code from the error and call "
             "write_and_validate_crew again. Repeat until it returns VALID.\n"
-            "3. Once VALID, call register_and_launch_crew ONCE with the same agent_name.\n"
+            "3. Once VALID, call register_crew ONCE with the same agent_name.\n"
             "4. Report as the final answer: the new agent's name and file, whether it registered, the "
-            "exact approve step the user must do on the AIMEAT dashboard, the watchdog log path, and "
+            "exact approve step the user must do on the AIMEAT dashboard, how it comes online, and "
             "how to queue its first task. Keep it short and actionable."
         ),
         expected_output=(
-            "A short report: new agent name + file, registration + launch status, the dashboard "
+            "A short report: new agent name + file, registration status, the dashboard "
             "approve step, and how to queue the first task."
         ),
         agent=builder,
@@ -461,7 +465,7 @@ def _build_domain(ctx: BuildContext, request: str | None = None) -> tuple[list[A
 def _build_json_domain(ctx: BuildContext, request: str | None = None) -> tuple[list[Agent], list[Task]]:
     """Declarative build: design the crew as a validated JSON crew def (crew_defs/<name>.json + a thin
     loader), instead of Python build_domain. The design is DATA the validator checks BEFORE it ever runs
-    live — no exec of generated code. Same registration/launch as the Python path (the loader is an
+    live — no exec of generated code. Same registration as the Python path (the loader is an
     ordinary crews/*_crew.py). Sibling of _build_domain — the proven Python path stays untouched."""
     llm, today = ctx.llm, ctx.today
     request = request if request is not None else ctx.prompt
@@ -484,10 +488,10 @@ def _build_json_domain(ctx: BuildContext, request: str | None = None) -> tuple[l
     )
     builder = Agent(
         role="Crew Builder",
-        goal="Materialize the designed crew: validate + write its JSON def, register the agent, and launch it",
+        goal="Materialize the designed crew: validate + write its JSON def, then register the agent",
         backstory=(
             "You are careful and methodical. You pass the architect's JSON to the validator, fix it from "
-            "the exact errors it returns until it is VALID, then register and launch it exactly once. You "
+            "the exact errors it returns until it is VALID, then register it exactly once. You "
             "never touch the scaffold wiring."
         ),
         tools=make_forge_json_tools(),
@@ -522,13 +526,13 @@ def _build_json_domain(ctx: BuildContext, request: str | None = None) -> tuple[l
             "ORIGINAL USER REQUEST above (as request), so a VALID build is remembered as design experience.\n"
             "2. If it returns INVALID, fix the JSON from the exact problems listed and call "
             "write_and_validate_crew_json again. Repeat until it returns VALID.\n"
-            "3. Once VALID, call register_and_launch_crew ONCE with the agent_name from the VALID message.\n"
+            "3. Once VALID, call register_crew ONCE with the agent_name from the VALID message.\n"
             "4. Report as the final answer: the new agent's name and files (crew_defs/<name>.json + the "
             "loader), whether it registered, the exact approve step the user must do on the AIMEAT "
-            "dashboard, the watchdog log path, and how to queue its first task. Keep it short and actionable."
+            "dashboard, how it comes online, and how to queue its first task. Keep it short and actionable."
         ),
         expected_output=(
-            "A short report: new agent name + files, registration + launch status, the dashboard approve "
+            "A short report: new agent name + files, registration status, the dashboard approve "
             "step, and how to queue the first task."
         ),
         agent=builder,
@@ -539,16 +543,9 @@ def _build_json_domain(ctx: BuildContext, request: str | None = None) -> tuple[l
 
 
 def run() -> None:
-    # On startup (e.g. after a machine reboot, when crew-forge is the one thing the OS
-    # auto-starts) bring the rest of the fleet back: launch any stopped crews, skip the
-    # running ones. Idempotent, so a normal crew-forge restart is a harmless no-op.
-    import sys
-
-    from crewaimeat.forge import reconcile_fleet
-
-    print("[crew-forge] reconciling fleet on startup ...", file=sys.stderr)
-    print(reconcile_fleet(), file=sys.stderr)
-
+    # crew-forge no longer brings the fleet back after a reboot: it ran one watchdog per crew, the
+    # per-process model removed on 2026-12-12. scripts/start_fleet (or its logon task) starts the
+    # spawner, which serves every approved agent.
     run_crew(
         CrewSpec(
             agent_name=AGENT_NAME,

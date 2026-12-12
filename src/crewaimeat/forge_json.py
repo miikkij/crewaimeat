@@ -5,8 +5,8 @@ it's valid, this writes a validated JSON crew def (``crew_defs/<base>.json``) pl
 (``crews/<base>_crew.py``) that runs it through ``crewaimeat.crew_def``. Validation is
 ``validate_crew_doc`` + a construction smoke test — both IN-PROCESS, so generated code is never exec'd
 just to check it. The thin loader is an ordinary ``crews/*_crew.py`` (``AGENT_NAME`` + ``run()`` +
-``build_domain``), so fleet discovery / reconcile / register / launch keep working unchanged — in
-particular ``register_and_launch_crew`` needs no change (it re-validates the loader via the same
+``build_domain``), so fleet discovery and registration keep working unchanged — in
+particular ``register_crew`` needs no change (it re-validates the loader via the same
 subprocess path, which imports it and interprets the doc).
 """
 

@@ -236,21 +236,21 @@ STRINGS: dict[str, dict[str, str]] = {
     # confirm modal
     "cf.yes_no": {"en": "[b]y[/] confirm    [b]n[/] / esc cancel", "fi": "[b]y[/] vahvista    [b]n[/] / esc peruuta"},
     "cf.start": {
-        "en": "Start crew '{agent}'?  (launch under the watchdog)",
-        "fi": "Käynnistä crew '{agent}'?  (watchdogin alle)",
+        "en": "Start crew '{agent}'?  (the spawner runs it when it is woken)",
+        "fi": "Käynnistä crew '{agent}'?  (spawner ajaa sen, kun se herätetään)",
     },
     "cf.stop": {
-        "en": "Stop crew '{agent}'?  (kill its watchdog + daemon)",
-        "fi": "Pysäytä crew '{agent}'?  (tapa watchdog + daemon)",
+        "en": "Stop crew '{agent}'?  (end its running worker)",
+        "fi": "Pysäytä crew '{agent}'?  (lopeta käynnissä oleva worker)",
     },
     "cf.restart": {
-        "en": "Restart crew '{agent}'?  (stop → relaunch)",
-        "fi": "Käynnistä crew '{agent}' uudelleen?  (pysäytä → uudelleen)",
+        "en": "Restart crew '{agent}'?  (end its worker; the next wake starts a fresh one)",
+        "fi": "Käynnistä crew '{agent}' uudelleen?  (lopeta worker; seuraava herätys aloittaa puhtaalta)",
     },
     "cf.reauth": {"en": "Re-auth crew '{agent}'?", "fi": "Re-auth crew '{agent}'?"},
     "cf.start_fleet": {
-        "en": "Start the WHOLE fleet?  (ensure one serve daemon + launch every approved crew)",
-        "fi": "Käynnistä KOKO fleet?  (yksi serve-daemon + kaikki hyväksytyt crewit)",
+        "en": "Start the WHOLE fleet?  (scripts/start_fleet: serve daemon + spawner + host)",
+        "fi": "Käynnistä KOKO fleet?  (scripts/start_fleet: serve-daemon + spawner + host)",
     },
     "cf.stop_fleet": {
         "en": "STOP the whole fleet?  (kills the serve daemon + every crew)",

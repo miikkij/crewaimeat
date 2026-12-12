@@ -53,12 +53,10 @@ from pathlib import Path
 for _var in ("CREWAI_DISABLE_TELEMETRY", "OTEL_SDK_DISABLED", "CREWAI_DISABLE_TRACKING"):
     os.environ.setdefault(_var, "true")
 
-# Tell the rest of the code we're the in-process host. crew-forge's reconcile_fleet() checks this and
-# becomes a no-op, so running crew-forge here never spawns a duplicate PER-PROCESS fleet (the bug that
-# made the host launch 38 separate daemons). Set before any crew module runs. This guard is also why
-# crew-forge RUNS IN the host like any other crew (it used to be excluded, which just left it dead —
-# nothing else started it): its build deliverable (register + launch a NEW crew per-process) still
-# works from a host thread, and the new crew is adopted as a thread at the next fleet restart.
+# Tell the rest of the code we're the in-process host (set before any crew module runs). It used to make
+# crew-forge's reconcile_fleet() a no-op, so running crew-forge here never spawned a duplicate
+# PER-PROCESS fleet (the bug that made the host launch 38 separate daemons); that whole model was
+# removed on 2026-12-12, and crew-forge only registers a new crew, which the fleet serves once approved.
 os.environ["AIMEAT_FLEET_HOST"] = "1"
 
 _ORIG_SIGNAL = signal.signal

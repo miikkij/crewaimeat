@@ -2,9 +2,10 @@
 Each returns a short human result string and is called from a thread worker behind a confirm modal.
 
 Safety (docs/internal/tui-plan.md):
-  - start goes through forge.restart_crew / launch under the watchdog (single-instance lock; never a
-    raw double-spawn). Fleet start goes through serve_guard.ensure_single_serve (one daemon) +
-    forge.reconcile_fleet (idempotent, skips running crews).
+  - every agent is served by the fleet's spawner (run_mode=spawn) or its host, so there is no per-crew
+    start: `start_crew` says so, and `restart_crew` ends a running worker so the next wake starts a fresh
+    one (forge.restart). Fleet start runs scripts/start_fleet, the one entrypoint (serve daemon +
+    spawner + host). The per-process model, one watchdog per crew, was removed on 2026-12-12.
   - stop kills WATCHDOG-then-daemon by crew filename only (forge.stop_crew) — never the serve daemon.
     Fleet stop uses the authoritative scripts/terminate_fleet.ps1 (correct kill order).
 Imports are lazy so importing this module (and the TUI) stays cheap and side-effect-free.
@@ -18,9 +19,12 @@ import subprocess
 
 # ── single crew ───────────────────────────────────────────────────────────────
 def start_crew(agent: str) -> str:
-    from crewaimeat.forge import start_crew as _start  # plain fn (not the @tool wrapper)
-
-    return _start(agent)
+    """There is nothing to start: the spawner runs the agent when the node wakes it (a task, a message,
+    a record), and the fleet host runs a resident one for as long as the fleet runs."""
+    return (
+        f"'{agent}' needs no start: the fleet's spawner runs it when it is woken, and a resident agent runs "
+        "in the fleet host. Start the fleet if it is down (S), or stop the agent on its page on the node."
+    )
 
 
 def stop_crew(agent: str) -> str:
@@ -30,9 +34,9 @@ def stop_crew(agent: str) -> str:
 
 
 def restart_crew(agent: str) -> str:
-    from crewaimeat.forge import recycle_crew  # true restart: stop → relaunch
+    from crewaimeat.forge import restart  # end the running worker; the next wake starts a fresh one
 
-    return recycle_crew(agent)
+    return restart(agent)
 
 
 def reauth_crew(agent: str) -> str:
@@ -42,19 +46,38 @@ def reauth_crew(agent: str) -> str:
 
 
 # ── whole fleet ─────────────────────────────────────────────────────────────────
-def reconcile_fleet() -> str:
-    from crewaimeat.forge import reconcile_fleet as _reconcile
-
-    return _reconcile()
-
-
 def start_fleet() -> str:
-    """Bring the fleet up: ensure exactly one serve daemon, then launch every approved crew."""
-    from crewaimeat.serve_guard import ensure_single_serve
+    """Bring the fleet up through its one entrypoint, scripts/start_fleet (serve daemon, spawner, host),
+    as a hidden background process that outlives the TUI. Its output goes to logs/start_fleet.tui.log."""
+    # A started fleet outlives the test run and serves REAL agents from the machine. Tests mock this.
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return "fleet start skipped (pytest — mock actions.start_fleet in the test)"
+    from pathlib import Path
 
-    doc = ensure_single_serve()
-    recon = reconcile_fleet()
-    return f"serve daemon pid {doc.get('pid')} port {doc.get('port')}. {recon}"
+    from crewaimeat.forge import _project_root
+
+    root = Path(_project_root())
+    logs = root / "logs"
+    logs.mkdir(exist_ok=True)
+    log_path = logs / "start_fleet.tui.log"
+    logf = open(log_path, "ab")  # noqa: SIM115 — handed to the child, which keeps writing after we return
+    if os.name == "nt":
+        cmd = [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(root / "scripts" / "start_fleet.ps1"),
+        ]
+        kwargs: dict = {"creationflags": 0x08000000 | 0x00000200}  # CREATE_NO_WINDOW | NEW_PROCESS_GROUP
+    else:
+        cmd = ["bash", str(root / "scripts" / "start_fleet.sh")]
+        kwargs = {"start_new_session": True}
+    proc = subprocess.Popen(
+        cmd, cwd=str(root), stdout=logf, stderr=logf, stdin=subprocess.DEVNULL, close_fds=True, **kwargs
+    )
+    return f"scripts/start_fleet started (pid {proc.pid}); its log is logs/start_fleet.tui.log."
 
 
 def stop_fleet(*, strict: bool = False) -> str:

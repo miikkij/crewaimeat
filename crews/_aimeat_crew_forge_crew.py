@@ -4,11 +4,11 @@ Like crew-forge, but every agent it makes is an AIMEAT app/extension builder on 
 toolkit (make_author_tools): it reads the live node APIs, authors a cortex (+ optional server-side
 extension) + an app, installs/publishes them, and verifies with verify_render. aimeat-app-conductor
 ORDERS this forge when it needs a specialist for a new domain it has no agent for; the forge designs →
-writes → validates → registers → launches the new specialist (you approve it once in the dashboard).
+writes → validates → registers the new specialist (you approve it once in the dashboard).
 
 It mirrors the public pattern (workflow-manager → crew-forge → new agents) but stays in the
 AIMEAT-prefixed family and reuses crew-forge's proven machinery (forge.write_and_validate_crew +
-register_and_launch_crew). Only the Architect's brief is AIMEAT-SDLC-specific.
+register_crew). Only the Architect's brief is AIMEAT-SDLC-specific.
 
 Prereqs (one time): npx aimeat@latest connect --agent aimeat-crew-forge
   --url https://aimeat.io --owner <you>  then approve it + assign the shared tag "workflow" so the
@@ -153,9 +153,9 @@ def build_domain(ctx: BuildContext) -> tuple[list[Agent], list[Task]]:
             "1. write_and_validate_crew(agent_name=<AGENT_NAME>, build_domain_code=<BUILD_DOMAIN>, "
             "extra_imports=<EXTRA_IMPORTS>, readme_md=<README>, temperature=<TEMPERATURE>).\n"
             "2. If it returns INVALID, fix the build_domain from the error and call it again until VALID.\n"
-            "3. Once VALID, call register_and_launch_crew(agent_name) ONCE.\n"
+            "3. Once VALID, call register_crew(agent_name) ONCE.\n"
             "4. Report: the new agent name + file, register/launch status, the EXACT dashboard approve step "
-            "the owner must do, the watchdog log path, and how to queue its first task. Short + actionable."
+            "the owner must do, how it comes online, and how to queue its first task. Short + actionable."
         ),
         expected_output=(
             "A short report: new agent name + file, registration + launch status, the approve step, and how to task it."

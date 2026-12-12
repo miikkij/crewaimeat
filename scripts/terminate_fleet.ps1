@@ -48,7 +48,8 @@ function Get-ThisHomeServePids() {
 $total = 0
 
 # 1 + 2: serve-watchdog, then the fleet HOST (the 0.5.0 memory-light model — every agent is a thread
-# in ONE process), then crew watchdogs (the legacy per-process model). Repo-scoped, tree-killed (/T
+# in ONE process), then crew watchdogs (the per-process model removed on 2026-12-12; one may still run on a machine
+# that has not restarted its fleet since). Repo-scoped, tree-killed (/T
 # removes the child trees, incl. the host's venv-shim -> c:\python child).
 # The SPAWNER GOES FIRST, before anything it supervises: it restarts a worker whose run ends, so
 # killing workers while it is up just makes more of them. Its own watchdog goes with it for the same

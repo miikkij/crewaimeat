@@ -1,7 +1,7 @@
 # start_host.ps1 — run the whole fleet in ONE Python process (threads), not one process per crew.
 #
 # The memory-light alternative to start_fleet.ps1: imports crewai once and runs every (or a chosen)
-# agent as a thread. Ideal for a dev clone where running the full per-process fleet would eat the RAM.
+# agent as a thread, with no spawner and no serve-watchdog. Ideal for a dev clone.
 # The agents share one serve daemon. Ctrl+C stops the WHOLE host (all agents).
 #
 # Usage:
@@ -10,7 +10,7 @@
 #   ./scripts/start_host.ps1 -List                 # show what would run, then exit
 #
 # NB: do NOT also run start_fleet.ps1 in the same checkout — the per-agent single-instance locks would
-# make whichever starts second exit. Pick ONE model per checkout (host here, per-process there).
+# make whichever starts second exit. Pick ONE per checkout.
 
 param(
     [string]$Agents = "",
