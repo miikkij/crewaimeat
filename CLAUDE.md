@@ -138,8 +138,8 @@ status cells, append decisions), so the two sides stay synced without drifting p
   (no "any function by id" tool), its input schema read once at build; `direct.function(...)` is the
   `on_task` for a crew whose whole job is one call, and a refusal fails that task. A call is made ONCE
   (paid model work). Three endings: the result as JSON, `THE FUNCTION SAID NO.` (INPUT_SHAPE,
-  OUTPUT_SHAPE, a budget or cap...), `NOT ALLOWED, NOTHING RAN.` (no `work:request`, or no such function:
-  the node does not tell them apart). Each call is counted in run_stats (`function_calls`,
+  OUTPUT_SHAPE, RATE_LIMITED, a budget or cap...), `NOT ALLOWED, NOTHING RAN.` (no `work:request` and
+  `ai:use`, both needed, or no such function: the node does not tell them apart). Each call is counted in run_stats (`function_calls`,
   `function_ms`). NOT in the liaison. The feature `ai_functions` goes into `runtime_features.FEATURES`
   (and the proposer's scope list) only once the node's route is on main and measured against it.
 - **What was published, and the replies to it: the tool id `connections` (2026-10-16), READ-ONLY.**

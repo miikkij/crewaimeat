@@ -84,8 +84,30 @@ def test_nothing_ran(node, code):
     node.answers = [_refused(code)]
     timer = run_stats.Timer()
     result, why = ft.invoke("rater", FID, {})
-    assert result is None and why.startswith(ft.NOT_ALLOWED) and "work:request" in why
+    assert result is None and why.startswith(ft.NOT_ALLOWED) and "work:request and ai:use" in why
     assert timer.functions()[0] == 0
+
+
+def test_the_permissions_are_both_words():
+    assert ft.USE_SCOPES == ("work:request", "ai:use")
+
+
+def test_a_missing_ai_use_says_which_word(node):
+    node.answers = [
+        {"ok": False, "error": {"code": "SCOPE_DENIED", "message": "denied", "details": {"required": "ai:use"}}}
+    ]
+    run_stats.Timer()
+    why = ft.invoke("rater", FID, {})[1]
+    assert why.startswith(ft.NOT_ALLOWED) and "needs ai:use" in why
+
+
+def test_the_ai_call_limit_is_the_function_saying_no_with_its_wait(node):
+    node.answers = [
+        {"ok": False, "error": {"code": "RATE_LIMITED", "message": "limit", "details": {"retry_after_seconds": 12}}}
+    ]
+    run_stats.Timer()
+    why = ft.invoke("rater", FID, {})[1]
+    assert why.startswith(ft.FUNCTION_SAID_NO) and "RATE_LIMITED" in why and "12 s" in why
 
 
 def test_the_mcp_text_of_a_failed_call_is_read_too(node):
