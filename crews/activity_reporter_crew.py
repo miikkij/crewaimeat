@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from crewai import Agent, Task
 
+from crewaimeat import direct
 from crewaimeat.activity_contract import CONTRACT, make_activity_tools, process_activity_reports
 from crewaimeat.aimeat_crew import BuildContext, CrewSpec, run_crew
 from crewaimeat.contract_adopt import build_adopt_domain, is_adopt_task
@@ -91,6 +92,16 @@ def build_domain(ctx: BuildContext):
     return ([reporter], [report_task])
 
 
+# EXECUTE in code: this crew's whole job is one call of its own tool with no arguments, and an
+# adopt-contract task is one deterministic call too, so neither needs the model. crewaimeat.direct;
+# spec doc-mxjmoayizfx0, phase 2.
+ON_TASK = direct.with_adopt(
+    AGENT_NAME,
+    CONTRACT,
+    direct.one_tool(lambda: make_activity_tools(AGENT_NAME), "process_activity_reports", direct.no_args),
+)
+
+
 def run() -> None:
     # idle_hook: a DETERMINISTIC poll (~5 min) that generates any DUE activity reports. The CHECK uses NO LLM
     # (read configs + activity feed + delta math); owl-alpha runs only to write a report that is actually due.
@@ -103,6 +114,7 @@ def run() -> None:
         CrewSpec(
             agent_name=AGENT_NAME,
             build_domain=build_domain,
+            on_task=ON_TASK,
             readme_md=README,
             temperature=0.5,
             idle_hook=_poll,

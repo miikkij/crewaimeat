@@ -617,6 +617,20 @@ class MultiProviderLLM(BaseLLM):
     def get_context_window_size(self) -> int:
         return self._context_window
 
+    def get_token_usage_summary(self):
+        """The usage of every endpoint that answered, summed.
+
+        crewai asks the agent's LLM (`Crew.calculate_usage_metrics`), which is this wrapper, and the
+        wrapper makes no request of its own: each endpoint's `LLM` counts its own calls. Without this the
+        sum was the wrapper's empty counter, so a run's token counts read zero (spec doc-mxjmoayizfx0)."""
+        total = super().get_token_usage_summary()
+        for llm in self._llms:
+            try:
+                total.add_usage_metrics(llm.get_token_usage_summary())
+            except Exception:  # noqa: BLE001 — an endpoint without a counter adds nothing
+                continue
+        return total
+
     def supports_function_calling(self) -> bool:
         try:
             return self._llms[0].supports_function_calling()

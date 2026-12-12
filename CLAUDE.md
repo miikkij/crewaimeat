@@ -324,11 +324,21 @@ status cells, append decisions), so the two sides stay synced without drifting p
   NOT the money — it is that a model on top of deterministic work is also slower, less reliable, and
   free to invent a wrong date. The failed front page of 2026-09-04 was exactly that.
   **The deterministic seam:** the daemon's `_dispatch` only ever does `builder(task, liaison).kickoff()`,
-  so ANY object with `kickoff()` satisfies it — `_DeterministicPhase`, no agent, no tokens. Do not use
-  `_make_noop_crew` for this: it builds a real Agent on a real model to say "ok". A deterministic
+  so ANY object with `kickoff()` satisfies it — `_DeterministicPhase`, no agent, no tokens. Never build
+  an Agent on a real model to say "ok" (the old `_make_noop_crew` and the liaison's "done" finalize task
+  did, one model call per run; both are gone since 2026-12-12 and a task run is closed in code by
+  `_ClosingCrew`). A deterministic
   EXECUTE must still go THROUGH `_make_complete_cb` / `_make_publish_cb`, never around them, or the
   deliverable key, the todo completion, the verify gate and the auto-revert vanish silently — the same
-  trap the connector's own `runner.command` falls into.
+  trap the connector's own `runner.command` falls into. A crew that is ONE call of ONE tool takes its
+  `on_task` from `crewaimeat.direct` (the eleven wrappers did, 2026-12-12): the parameters come from
+  the task's scope, then from the text by the prompt's own rule, and what that rule cannot settle
+  answers None, which hands the task to the model as before. A run that came as a MESSAGE is never
+  offered to `on_task` (its sender waits for a reply). **Every run is measured**: one line per run in
+  `<AIMEAT_HOME>/stats/` and the agent's rollup at `agents.<agent>.statistics.custom.runs`
+  (`crewaimeat.run_stats`, `crewaimeat stats`); usage is counted once per LLM object and as the
+  difference across the kickoff, because crewai's counters live for the LLM's whole life and agents
+  share one LLM. Spec: Internal workspace `doc-mxjmoayizfx0`.
 - **`crewaimeat doctor` before you claim anything is fine.** Three lenses: registries (do the crew
   files, serve.json and the node agree), conformance (a call-graph route check — node calls go through
   `_aimeat_call`/`_aimeat_rest`, a crew's model comes from routing not a constructor, a failure on the

@@ -1,0 +1,158 @@
+"""A task run is closed in code: no model call for the liaison's "done", and every run leaves one statistics line.
+
+Through `run_crew`'s real builder and a real crewai kickoff; only the model and the node are stubs. The model
+counts its calls, which is the number this change is about (spec doc-mxjmoayizfx0, phase 1).
+"""
+
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("crewai")
+
+
+class _Harness:
+    def __init__(self, monkeypatch, tmp_path, *, on_task=None):
+        from crewai import Agent, BaseLLM
+        from crewai.events.listeners.tracing.utils import set_suppress_tracing_messages
+
+        from crewaimeat import aimeat_crew as ac
+        from crewaimeat import run_stats
+        from crewaimeat.crew_def import crewspec_from_json
+
+        set_suppress_tracing_messages(True)
+        self.prompts: list[str] = []
+        harness = self
+
+        class _Model(BaseLLM):
+            def call(self, messages, **_kw):
+                harness.prompts.append(str(messages))
+                # Count like a real endpoint does, so the run's statistics have something to read.
+                self._track_token_usage_internal({"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12})
+                return "Thought: done" + chr(10) + "Final Answer: the work"
+
+            def supports_function_calling(self):
+                return False
+
+            def supports_stop_words(self):
+                return False
+
+        self.model = _Model(model="stub")
+        self.calls: list[tuple[str, dict]] = []
+
+        def call(agent, tool, payload, **_kw):
+            self.calls.append((tool, payload))
+            return {"ok": True}
+
+        def rest(agent, method, path, body=None, **_kw):
+            return {"refusals": []} if "/refusals" in path else {}
+
+        self.stats = tmp_path / "stats"
+        monkeypatch.setattr(run_stats, "stats_dir", lambda: self.stats)
+        captured: dict = {}
+        monkeypatch.setattr(ac, "_aimeat_call", call)
+        monkeypatch.setattr(ac, "_aimeat_rest", rest)
+        monkeypatch.setattr(ac, "get_llm", lambda *a, **k: self.model)
+        monkeypatch.setattr(ac, "run_crew_daemon", lambda *a, **k: captured.update(k))
+        monkeypatch.setattr(ac, "_acquire_single_instance", lambda *_a: True)
+        monkeypatch.setattr(ac, "_wait_for_auth", lambda *_a: None)
+        monkeypatch.setattr(ac, "_serve_attach_bridge", lambda *_a: None)
+        monkeypatch.setattr(ac, "ensure_serve", lambda **_k: {"port": 1})
+        monkeypatch.setattr(ac, "_onboarding_state", lambda *_a: (True, 0))
+        doc = {
+            "agent_name": "closer",
+            "agents": [{"name": "E", "role": "r", "goal": "g", "backstory": "b"}],
+            "tasks": [{"id": "t", "agent": "E", "description": "{{ctx.prompt}}", "expected_output": "x"}],
+        }
+        spec = crewspec_from_json(doc, owner="o")
+        if on_task is not None:
+            spec.on_task = on_task
+        ac.run_crew(spec)
+        self.build = captured["build_crew"]
+        self.liaison = Agent(role="liaison", goal="g", backstory="b", llm=self.model)
+
+    def run(self, task: dict):
+        phase = self.build(task, self.liaison)
+        return phase, phase.kickoff()
+
+    def tools(self, *names: str) -> list[str]:
+        return [t for t, _ in self.calls if t in names]
+
+    def lines(self) -> list[dict]:
+        from crewaimeat import run_stats
+
+        return run_stats.read(root=self.stats)
+
+
+TASK = {"id": "t1", "description": "do it", "title": "do it", "status": "active"}
+
+
+def test_a_task_run_asks_the_model_only_for_the_work(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch, tmp_path)
+    phase, _ = h.run(dict(TASK))
+    assert len(h.prompts) == 1, "one domain task, one model call: no liaison 'done'"
+    assert "single word: done" not in " ".join(h.prompts)
+    assert all(t.agent.role != "liaison" for t in phase.tasks), "the liaison has no task in a task run"
+    assert any(a.role == "liaison" for a in phase.agents), "but stays in the crew for delegation"
+    assert h.tools("aimeat_task_complete") == ["aimeat_task_complete"], "and the task is closed in code"
+
+
+def test_the_close_follows_the_deliverable(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch, tmp_path)
+    h.run(dict(TASK))
+    order = [
+        t
+        for t, p in h.calls
+        if t == "aimeat_task_complete" or (t == "aimeat_memory_write" and "latest_output" in p["key"])
+    ]
+    assert order == ["aimeat_memory_write", "aimeat_task_complete"]
+
+
+def test_a_model_run_leaves_one_line_and_the_agents_rollup(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch, tmp_path)
+    h.run(dict(TASK))
+    h.run(dict(TASK, id="t2"))
+    first, second = h.lines()
+    assert first["path"] == "model" and first["task"] == "t1" and first["outcome"] == "ok"
+    assert (first["llm_requests"], first["tokens_total"]) == (1, 12), "one call, and its tokens"
+    assert (second["llm_requests"], second["tokens_total"]) == (1, 12), "a run counts its own, not the LLM's life"
+    rollups = [p for t, p in h.calls if t == "aimeat_memory_write" and p["key"].endswith(".statistics.custom.runs")]
+    assert rollups and rollups[-1]["value"]["runs"] == 2 and rollups[-1]["visibility"] == "owner"
+
+
+def test_a_run_answered_in_code_asks_no_model_and_is_counted(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch, tmp_path, on_task=lambda task: "done in code")
+    phase, result = h.run(dict(TASK))
+    assert result == "done in code" and h.prompts == []
+    assert h.tools("aimeat_task_complete") == ["aimeat_task_complete"]
+    [line] = h.lines()
+    assert line["path"] == "deterministic" and line["llm_requests"] == 0
+
+
+def test_a_message_run_keeps_its_reply_and_is_not_offered_to_on_task(monkeypatch, tmp_path):
+    seen: list = []
+    h = _Harness(monkeypatch, tmp_path, on_task=lambda task: seen.append(task) or "code")
+    msg = {"id": "msg-1", "description": "hei", "_source": "message", "_original": {"from": "jouni"}}
+    phase, _ = h.run(msg)
+    assert seen == [], "a sender waits for a reply in words; on_task is not asked"
+    assert any(t.agent.role == "liaison" for t in phase.tasks), "the liaison writes the reply"
+    assert len(h.prompts) == 2
+    assert h.lines()[0]["source"] == "message"
+
+
+def test_a_failed_close_fails_the_run_and_is_counted(monkeypatch, tmp_path):
+    from crewaimeat import aimeat_crew as ac
+
+    h = _Harness(monkeypatch, tmp_path)
+
+    def boom(*_a, **_k):
+        def _cb(_out):
+            raise RuntimeError("node refused the close")
+
+        return _cb
+
+    monkeypatch.setattr(ac, "_make_complete_cb", boom)
+    with pytest.raises(RuntimeError, match="refused the close"):
+        h.run(dict(TASK))
+    [line] = h.lines()
+    assert line["outcome"] == "error" and "refused the close" in line["error"]

@@ -31,6 +31,10 @@ pytest_plugins = ["run_record"]
 _collection_home = tempfile.TemporaryDirectory(prefix="crewaimeat-collection-")
 os.environ["AIMEAT_HOME"] = _collection_home.name
 os.environ["LLM_PROVIDERS_FILE"] = str(Path(_collection_home.name) / "no-providers.json")
+# A real crewai kickoff asks pypi.org for crewai's newest version whenever its cached answer is older than a
+# day (crewai_core.version, from the crew-started console handler). CI skips it because CI=true; on a
+# workstation the offline guard failed every real-kickoff test once the cache aged (seen 2026-12-12).
+os.environ["CREWAI_DISABLE_VERSION_CHECK"] = "true"
 for _key in list(os.environ):
     if _key.endswith(("_API_KEY", "_API_TOKEN")) or _key in {
         "AIMEAT_TOKEN",

@@ -90,6 +90,8 @@ src/crewaimeat/         the LOCKED scaffold + shared machinery (the package)
   doctor/               registry reconciliation + call-graph route conformance + node liveness
   retire.py             the opposite of forging an agent (park, unregister, stash token)
   fleet_economics.py    model spend per agent, and who spends without producing
+  run_stats.py          one line per run (model or in code, calls, tokens, time); `crewaimeat stats`
+  direct.py             EXECUTE in code for a crew that is one tool call (date/edition, window, limit)
   forge.py              fleet control: launch / stop / recycle a crew, reconcile the fleet
   serve_guard.py        enforce exactly one shared serve daemon; starts it with AIMEAT_RUN_MODES,
                           AIMEAT_INSTALL_NAME and AIMEAT_RUNTIME_FEATURES
@@ -184,7 +186,13 @@ run_crew(CrewSpec(agent_name=AGENT_NAME, build_domain=build_domain, readme_md=RE
    `build_domain(ctx)` (with `ctx.prompt`, `ctx.today`, `ctx.llm`, a liaison), runs the CrewAI
    kickoff — or `CrewSpec.on_task` when the work is deterministic — and the publish and complete
    callbacks write the deliverable (`crews.<agent>.<slug>.latest_output`), mark the todos done, and
-   run any verify gate. Idle hooks (`idle_hook`) let contract agents poll their request namespace
+   run any verify gate. The task is closed IN CODE when the kickoff returns (`_ClosingCrew`): the
+   liaison is one of the crew's agents but has no task, except in a run that came as a message, where
+   it writes the reply. A crew whose whole job is one tool call answers through `crewaimeat.direct`
+   (parameters from the task's scope, then from its text; anything the rule cannot settle goes to
+   the model). Every run appends one line to `<AIMEAT_HOME>/stats/` (`crewaimeat.run_stats`: path,
+   model calls, tokens, time) and writes the agent's rollup to `agents.<agent>.statistics.custom.runs`;
+   `crewaimeat stats` prints the fleet's split. Idle hooks (`idle_hook`) let contract agents poll their request namespace
    deterministically. With `one_shot=True` the loop runs one cycle and returns (spawn workers).
 4. **Live progress** — a deterministic heartbeat writes status to a memory key (no LLM).
 5. **Invoke listener** — `crew.validate` / `crew.try` / `crew.menu` calls from the node are answered

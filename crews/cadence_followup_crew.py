@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from crewai import Agent, Task
 
+from crewaimeat import direct
 from crewaimeat.aimeat_crew import BuildContext, CrewSpec, contract_record_spaces, record_event_targets, run_crew
 from crewaimeat.cadence_contract import CONTRACT, make_cadence_tools, process_cadence_followups
 from crewaimeat.contract_adopt import build_adopt_domain, is_adopt_task
@@ -91,6 +92,16 @@ def build_domain(ctx: BuildContext):
     return ([assistant], [assistant_task])
 
 
+# EXECUTE in code: this crew's whole job is one call of its own tool with no arguments, and an
+# adopt-contract task is one deterministic call too, so neither needs the model. crewaimeat.direct;
+# spec doc-mxjmoayizfx0, phase 2.
+ON_TASK = direct.with_adopt(
+    AGENT_NAME,
+    CONTRACT,
+    direct.one_tool(lambda: make_cadence_tools(AGENT_NAME), "process_cadence_followups", direct.no_args),
+)
+
+
 def run() -> None:
     # Event-driven: a pushed CRM record change (or the catch-up on connect) wakes us; the DETERMINISTIC
     # scan drafts any pending follow-ups (NO LLM in the check). targets scopes the scan to the event's
@@ -105,6 +116,7 @@ def run() -> None:
         CrewSpec(
             agent_name=AGENT_NAME,
             build_domain=build_domain,
+            on_task=ON_TASK,
             readme_md=README,
             listen_for=("tasks", "records"),
             record_spaces=lambda: contract_record_spaces(AGENT_NAME, CONTRACT),

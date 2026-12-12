@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from crewai import Agent, Task
 
+from crewaimeat import direct
 from crewaimeat.aimeat_crew import BuildContext, CrewSpec, contract_record_spaces, record_event_targets, run_crew
 from crewaimeat.contract_adopt import build_adopt_domain, is_adopt_task
 from crewaimeat.image_contract import CONTRACT, make_image_tools, process_moodboards
@@ -89,6 +90,16 @@ def build_domain(ctx: BuildContext):
     return ([scout], [scout_task])
 
 
+# EXECUTE in code: this crew's whole job is one call of its own tool with no arguments, and an
+# adopt-contract task is one deterministic call too, so neither needs the model. crewaimeat.direct;
+# spec doc-mxjmoayizfx0, phase 2.
+ON_TASK = direct.with_adopt(
+    AGENT_NAME,
+    CONTRACT,
+    direct.one_tool(lambda: make_image_tools(AGENT_NAME), "process_moodboards", direct.no_args),
+)
+
+
 def run() -> None:
     # Event-driven (aimeat-crewai 0.7.0): a pushed moodboard-request record (or the catch-up on connect)
     # wakes us; process_moodboards is the DETERMINISTIC scan that fulfils any pending requests (NO LLM in
@@ -103,6 +114,7 @@ def run() -> None:
         CrewSpec(
             agent_name=AGENT_NAME,
             build_domain=build_domain,
+            on_task=ON_TASK,
             readme_md=README,
             temperature=0.4,
             listen_for=("tasks", "records"),

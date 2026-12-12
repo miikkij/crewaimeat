@@ -37,6 +37,7 @@ def _usage() -> str:
         "  crewaimeat costs [--days N]            model spend per agent + is the routing still priced right\n"
         "  crewaimeat costs --prices              only the price check (needs no node token)\n"
         "  crewaimeat quality [--days N]          published-article grounding + completeness, by MODEL\n"
+        "  crewaimeat stats [--days N] [--agent A]  runs by path (model / in code), model calls, tokens, time\n"
         "  crewaimeat orphans [--apply]           agents the NODE holds that no crew file backs\n"
         "  crewaimeat connector [--install] [--bump-pin]  npm latest vs installed aimeat vs the repo pin\n\n"
         "Examples:\n"
@@ -185,6 +186,10 @@ def main(argv: list[str] | None = None) -> int:
         from crewaimeat.quality import main as quality_main
 
         return quality_main(argv[1:])
+    if argv and argv[0] == "stats":
+        from crewaimeat.run_stats import main as stats_main
+
+        return stats_main(argv[1:])
     if argv and argv[0] == "costs":
         from crewaimeat.fleet_economics import main as costs_main
 

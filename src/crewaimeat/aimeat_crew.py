@@ -8,8 +8,9 @@ https://aimeat.io:
 - deterministic onboarding gate + one-shot Hello Integration (no LLM in the gate)
 - run_crew_daemon wiring with the right LLM (two-phase: propose on queued /
   execute on active)
-- the liaison `finalize` task: publish to AIMEAT memory + mark todos done ONE AT
-  A TIME with read-after-write verify + complete the task
+- the run's close IN CODE: publish to AIMEAT memory + mark todos done ONE AT A TIME
+  with read-after-write verify + complete the task (`_ClosingCrew`; no model call)
+- one statistics line per run (crewaimeat.run_stats): path, model calls, tokens, time
 - the live progress bridge (crewaimeat.progress): milestones -> aimeat_task_event,
   5s live status -> memory key agents.<agent>.tasks.<id>.live
 - current-date injection so the crew never hallucinates "today"
@@ -1699,37 +1700,93 @@ def _propose_deterministically(agent_name: str, task: dict, todos: list[dict], l
     return _DeterministicPhase(f"proposed {len(todos)} todo(s) deterministically")
 
 
-def _make_noop_crew(agent_name: str, role: str, note: str) -> Crew:
-    """The trivial one-agent 'Output exactly: ok' crew — ceremony the daemon's dispatch requires when
-    the real work already happened deterministically."""
-    noop = Agent(
-        role=role,
-        goal="Return ok.",
-        backstory=note,
-        llm=get_llm(for_tool_use=False, agent_name=agent_name),
-        verbose=False,
-    )
-    task = Task(description="Output exactly: ok", expected_output="ok", agent=noop)
-    return Crew(agents=[noop], tasks=[task], process=Process.sequential, verbose=False, cache=False)
+def _stats_key(agent_name: str) -> str:
+    """The agent's own node key for its run rollup, beside `eval_context` (crewaimeat.run_stats)."""
+    return f"{agent_key(agent_name)}.statistics.custom.runs"
 
 
-def _finalize_task(agent_name: str, tid: str, mem_key: str, liaison: Agent) -> Task:
-    """Liaison closing task — a trivial keeper that does NO tool work. Publishing the deliverable,
-    marking todos done (_mark_todos_done) and completing the task are ALL done DETERMINISTICALLY by
-    scaffold callbacks (_make_publish_cb / _make_complete_cb), because the LLM proved unreliable at
-    every one of them on weaker/slower models: memory_write got skipped, and the todo step routinely
-    replied "done" without calling aimeat_task_todo — leaving the task completed but its todos pending
-    (0/1). Removing that step also drops an LLM round-trip that could itself stall on a slow model.
-    This task exists only to keep the liaison in the crew per the daemon contract."""
-    return Task(
-        description=(
-            f"The crew has finished AIMEAT task '{tid}'. Its deliverable, its todos and completion are "
-            "all handled for you automatically — you do NOT need to call any tool, write memory, mark "
-            "todos, or complete the task. Simply reply with the single word: done."
-        ),
-        expected_output="The single word 'done'.",
-        agent=liaison,
-    )
+def _record_run(agent_name: str, tid: str | None, timer: Any, **fields: Any) -> None:
+    """One line in the run statistics and the agent's rollup on the node. Never raises."""
+    try:
+        from crewaimeat import run_stats
+
+        run_stats.record(agent_name, tid, timer=timer, **fields)
+        run_stats.publish_rollup(
+            agent_name, lambda a, t, p: _aimeat_call(a, t, p, retries=1, quiet=True), _stats_key(agent_name)
+        )
+    except Exception as exc:  # noqa: BLE001 — statistics never fail a run
+        print(f"[{agent_name}] run statistics skipped: {exc!r}", file=sys.stderr)
+
+
+class _CloseStep:
+    """Where the close of a task run is assembled: `callback` is the chain that completes the task
+    (`_make_complete_cb`, then the required-outcome check and the self-monitor around it).
+
+    It used to be a crewai Task for the liaison, "Simply reply with the single word: done", kept so the
+    liaison had a task in the crew. That was one model call per run carrying the liaison's whole tool
+    list (about 21 000 tokens of schemas) to say one word, and it could stall on a slow model like any
+    other call. The daemon needs only an object with `kickoff()` (`_dispatch`), so the close now runs in
+    code once the kickoff returns (`_ClosingCrew`). Spec doc-mxjmoayizfx0, phase 1."""
+
+    def __init__(self) -> None:
+        self.callback: Callable[[Any], None] | None = None
+
+
+class _ClosingCrew:
+    """A crewai Crew whose run is closed in code when its kickoff returns, and recorded.
+
+    `kickoff()` runs the crew, then `close(result)` (the task's completion chain) exactly where the
+    liaison's finalize task used to run it: after the last domain task's callback (the deliverable's
+    publish), inside the daemon's `usage_run`, and so that an exception from either reaches the daemon,
+    which fails the task. Anything else is read from the crew itself."""
+
+    def __init__(
+        self,
+        crew: Any,
+        close: Callable[[Any], None] | None,
+        *,
+        agent_name: str,
+        task_id: str | None,
+        timer: Any,
+        model: str | None = None,
+        source: str | None = None,
+    ) -> None:
+        self._crew = crew
+        self._close = close
+        self._agent_name = agent_name
+        self._task_id = task_id
+        self._timer = timer
+        self._model = model
+        self._source = source
+
+    def kickoff(self, *args, **kwargs):
+        from crewaimeat.run_stats import snapshot, usage_of
+
+        outcome, error = "ok", None
+        before = snapshot(self._crew)
+        try:
+            result = self._crew.kickoff(*args, **kwargs)
+            if self._close is not None:
+                self._close(result)
+            return result
+        except BaseException as exc:
+            outcome, error = "error", f"{type(exc).__name__}: {exc}"
+            raise
+        finally:
+            _record_run(
+                self._agent_name,
+                self._task_id,
+                self._timer,
+                path="model",
+                usage=usage_of(self._crew, before),
+                model=self._model,
+                source=self._source,
+                outcome=outcome,
+                error=error,
+            )
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._crew, name)
 
 
 # A coordinator can ask a delegated worker to ALSO publish into a SHARED TAG memory area it can
@@ -2637,8 +2694,9 @@ def run_crew(spec: CrewSpec) -> None:
     """Entry point: ensure onboarding once, then run the daemon forever.
 
     The daemon polls the AIMEAT queue; for each active task it builds a crew of
-    [liaison, *your domain agents] with tasks [*your domain tasks, finalize] and
-    runs it. Stop with Ctrl+C.
+    [liaison, *your domain agents] with your domain tasks, runs it, and closes the
+    task in code (a run that came as a message ends with the liaison's reply task).
+    `CrewSpec.on_task` answers a task with no crew at all. Stop with Ctrl+C.
     """
     # .env + shadowing report. Idempotent, so the fleet host (which already called it) pays nothing;
     # this call is what covers a crew started on its own (watchdog.ps1 -> crews/<name>_crew.py), which
@@ -2873,8 +2931,12 @@ def run_crew(spec: CrewSpec) -> None:
         from crewaimeat.lifecycle import take_run_since
 
         run_since = take_run_since()
+        from crewaimeat.run_stats import Timer
+
+        run_timer = Timer()  # the run's statistics count from here, as its refusals do
         tid = task.get("id")
         raw_prompt = task.get("description") or task.get("title") or ""
+        run_source = task.get("_source") or "task"
 
         # Onboarding SMOKE TEST TASK: the node creates an ordinary task during Hello Integration whose
         # sole purpose is to prove the agent can round-trip a task. It carries no special kind, but both
@@ -2886,7 +2948,7 @@ def run_crew(spec: CrewSpec) -> None:
             # The smoke test's only pass criterion is that a task ROUND-TRIPS — which needs NO model. Complete
             # it DETERMINISTICALLY right here (_make_complete_cb is a plain aimeat_task_complete that ignores its
             # output arg), so a down/erroring LLM provider can't fail the probe. No domain crew, no LLM in the
-            # completion, no invented "done" todos. The trivial crew below is ceremony the daemon requires.
+            # completion, no invented "done" todos, and no model at all: the daemon needs only kickoff().
             print(
                 f"[{spec.agent_name}] onboarding smoke test task {tid} -> deterministic complete (no crew/LLM/todos)",
                 file=sys.stderr,
@@ -2905,9 +2967,12 @@ def run_crew(spec: CrewSpec) -> None:
                 if status in ("active", "stalled"):
                     _complete(_out)
 
-            crew = _make_noop_crew(spec.agent_name, "Onboarding Test", "You do nothing; the task is already complete.")
-            crew.tasks[0].callback = _fallback_complete
-            return crew
+            try:
+                _fallback_complete(None)
+            except Exception as exc:  # noqa: BLE001 — a still-active task is simply re-dispatched on restart
+                print(f"[{spec.agent_name}] smoke test re-complete raised: {exc!r}", file=sys.stderr)
+            _record_run(spec.agent_name, tid, run_timer, path="deterministic", source="onboarding-smoke")
+            return _DeterministicPhase("onboarding smoke test completed")
 
         # Self-evolution: if this message is the owner's CLICK on one of our own evolution prompts,
         # handle it here (diagnose / build / dismiss) and reply in our thread — do NOT run the domain
@@ -2923,15 +2988,10 @@ def run_crew(spec: CrewSpec) -> None:
                     handle_evolve_answer(spec.agent_name, _pa, spec.owner)
                 except Exception as exc:  # noqa: BLE001 — never break the daemon
                     print(f"[{spec.agent_name}] evolve-answer handling failed: {exc}", file=sys.stderr)
-                _ack = Agent(
-                    role="Self-monitor",
-                    goal="Acknowledge a handled control message tersely",
-                    backstory="You quietly acknowledge internal control messages.",
-                    llm=get_llm(for_tool_use=False, agent_name=spec.agent_name),
-                    verbose=False,
-                )
-                _at = Task(description="Output exactly: ok", expected_output="ok", agent=_ack)
-                return Crew(agents=[_ack], tasks=[_at], process=Process.sequential, verbose=False, cache=False)
+                # The answer is handled and its reply sent; the daemon needs only kickoff(), not a model
+                # asked to "Output exactly: ok".
+                _record_run(spec.agent_name, tid, run_timer, path="deterministic", source="evolve-answer")
+                return _DeterministicPhase("ok")
 
         # A coordinator may ask us to also publish into a shared tag area it can read.
         shared_key, shared_tag, prompt = _parse_publish_directive(raw_prompt)
@@ -3157,12 +3217,16 @@ def run_crew(spec: CrewSpec) -> None:
             if verified:
                 _keep_verify_report_out(spec.agent_name, tid, tasks[-1])
 
-        if task.get("_source") == "message":
+        is_message = task.get("_source") == "message"
+        finalize: Any
+        if is_message:
+            # A run that came as a message still ends with the liaison: it writes the result and REPLIES
+            # to the sender in words, which is model work (spec doc-mxjmoayizfx0, phase 1b).
             original = task.get("_original") or {}
             sender = original.get("from") or original.get("sender") or original.get("from_agent")
             finalize = _finalize_message_task(spec.agent_name, mem_key, sender, liaison)
         else:
-            finalize = _finalize_task(spec.agent_name, tid, mem_key, liaison)
+            finalize = _CloseStep()
             # Guarantee the task is closed even if the liaison never calls aimeat_task_complete; when
             # require_verify_pass is set, the close is GATED on the app verify gates' outcome (SYS-1).
             finalize.callback = _make_complete_cb(
@@ -3211,9 +3275,11 @@ def run_crew(spec: CrewSpec) -> None:
                     except Exception:  # noqa: BLE001 — never break the build if the model rejects the assignment
                         pass
 
+        # The liaison stays among the agents (a domain agent may delegate to it, and a hierarchical
+        # manager may choose it) but has a task only for a message run; a task run is closed in code.
         crew_kwargs: dict[str, Any] = {
             "agents": [liaison, *agents],
-            "tasks": [*tasks, finalize],
+            "tasks": [*tasks, finalize] if is_message else list(tasks),
             "process": spec.process,
             "verbose": True,
             "cache": False,
@@ -3232,21 +3298,50 @@ def run_crew(spec: CrewSpec) -> None:
         # A None answer means "this one needs the model": nothing deterministic to say, so the crew
         # below runs exactly as it would with no handler. That is how a crew pays for the model only
         # when there is something for it to do (feedback-wisdom: only for new statistics).
-        answer = spec.on_task(task) if spec.on_task is not None else None
-        if answer is not None:
-            result = str(answer)
-            print(
-                f"[{spec.agent_name}] EXECUTE ran deterministically ({len(result)} chars, NO model call)",
-                file=sys.stderr,
-            )
-            if tasks:
-                tasks[-1].callback(result)  # publish -> author -> library, unguarded on purpose
-            finalize.callback(result)  # complete -> self-monitor; this is what closes the task
+        # A run that came as a MESSAGE is not offered to on_task: its sender waits for a reply, which the
+        # liaison's finalize writes, and a code answer had no completion to call there.
+        answer = spec.on_task(task) if spec.on_task is not None and not is_message else None
+        if answer is not None or not crew_kwargs["tasks"]:
+            result = str(answer) if answer is not None else ""
+            outcome, error = "ok", None
+            try:
+                if answer is not None:
+                    print(
+                        f"[{spec.agent_name}] EXECUTE ran deterministically ({len(result)} chars, NO model call)",
+                        file=sys.stderr,
+                    )
+                else:  # a domain with no task leaves nothing for a model to do; the task is still closed
+                    print(f"[{spec.agent_name}] the domain built no task; closing {tid} in code", file=sys.stderr)
+                if tasks and answer is not None:
+                    tasks[-1].callback(result)  # publish -> author -> library, unguarded on purpose
+                if finalize.callback is not None:
+                    finalize.callback(result)  # complete -> self-monitor; this is what closes the task
+            except BaseException as exc:
+                outcome, error = "error", f"{type(exc).__name__}: {exc}"
+                raise
+            finally:
+                _record_run(
+                    spec.agent_name,
+                    tid,
+                    run_timer,
+                    path="deterministic",
+                    source=run_source,
+                    outcome=outcome,
+                    error=error,
+                )
             return _DeterministicPhase(result)
 
         crew = Crew(**crew_kwargs)
         _crew_holder["crew"] = crew  # so the publish callback can read usage_metrics after kickoff
-        return crew
+        return _ClosingCrew(
+            crew,
+            None if is_message else finalize.callback,
+            agent_name=spec.agent_name,
+            task_id=tid,
+            timer=run_timer,
+            model=getattr(llm, "model", None),
+            source=run_source,
+        )
 
     # Idle work runs between pushed tasks. NB the daemon now SELF-EXITS on a revoked token (aimeat-crewai
     # 0.7.0: the node pushes auth_revoked, the connector reports transport auth_failed via /local/status,

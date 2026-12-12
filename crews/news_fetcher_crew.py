@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from crewai import Agent, Task
 
+from crewaimeat import direct
 from crewaimeat.aimeat_crew import BuildContext, CrewSpec, run_crew
 from crewaimeat.fetch_pipeline import make_fetch_tools
 
@@ -100,8 +101,17 @@ def build_domain(ctx: BuildContext):
     return ([fetcher], [fetch_task])
 
 
+# EXECUTE in code: this crew's whole job is one call of its own tool, so the date and edition are read from the
+# task (a workflow step's scope first, then the text, by the rule the prompt below gives the model)
+# and the tool runs with no model. A request the rule cannot settle answers None, and the agent below
+# runs as before. crewaimeat.direct; spec doc-mxjmoayizfx0, phase 2.
+ON_TASK = direct.edition_tool(lambda: make_fetch_tools(AGENT_NAME), "fetch_edition_raw")
+
+
 def run() -> None:
-    run_crew(CrewSpec(agent_name=AGENT_NAME, build_domain=build_domain, readme_md=README, temperature=0.2))
+    run_crew(
+        CrewSpec(agent_name=AGENT_NAME, build_domain=build_domain, on_task=ON_TASK, readme_md=README, temperature=0.2)
+    )
 
 
 if __name__ == "__main__":
