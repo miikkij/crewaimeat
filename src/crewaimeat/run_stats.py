@@ -8,10 +8,13 @@ published a deliverable, but a deterministic run left no trace, and neither coul
 Each run appends one JSON line to `<AIMEAT_HOME>/stats/runs-YYYY-MM.jsonl`:
 
     {"at", "agent", "task", "source", "path", "duration_s", "llm_requests",
-     "tokens_in", "tokens_out", "tokens_total", "tokens_cached", "model", "outcome", "error"}
+     "tokens_in", "tokens_out", "tokens_total", "tokens_cached", "function_calls", "function_ms",
+     "model", "outcome", "error"}
 
 `path` is `model` (a crewai kickoff ran) or `deterministic` (`on_task` answered in code, or a ceremony
-the scaffold settles itself). The scaffold then writes the agent's own 30-day rollup to its node key
+the scaffold settles itself). `function_calls` / `function_ms` count the node's AI functions the run
+called (crewaimeat.function_tools): a crew that hands its model work to a function shows the move as
+model -> deterministic with function_calls above zero. The scaffold then writes the agent's own 30-day rollup to its node key
 `agents.<agent>.statistics.custom.runs` (owner visibility), beside `eval_context`, which is where an
 AIMEAT view can read it today. Where the node's own telemetry should hold these numbers is an open
 question with aimeat-protocol (spec doc-mxjmoayizfx0, Q2).
@@ -24,6 +27,7 @@ Recording never raises: a run's statistics must not be what fails the run.
 from __future__ import annotations
 
 import argparse
+import contextvars
 import json
 import sys
 import time
@@ -105,12 +109,33 @@ def usage_of(crew: Any, baseline: Any = None) -> dict[str, int]:
     return out
 
 
+# The AI-function calls of the run in progress: [count, milliseconds]. A ContextVar, so the threads of a
+# fleet host each count their own run; a Timer starts a fresh count.
+_FUNCTIONS: contextvars.ContextVar[list[int] | None] = contextvars.ContextVar("crewaimeat_run_functions", default=None)
+
+
+def note_function_call(ms: int) -> None:
+    """Count one AI-function call of the run in progress (crewaimeat.function_tools)."""
+    acc = _FUNCTIONS.get()
+    if acc is None:
+        acc = [0, 0]
+        _FUNCTIONS.set(acc)
+    acc[0] += 1
+    acc[1] += max(0, int(ms))
+
+
 class Timer:
-    """Wall-clock of one run, started when the run's build starts."""
+    """Wall-clock of one run, started when the run's build starts. Starting one starts the run's
+    AI-function count from zero."""
 
     def __init__(self) -> None:
         self.at = _now().isoformat(timespec="seconds")
         self._t0 = time.monotonic()
+        self._functions = [0, 0]
+        _FUNCTIONS.set(self._functions)
+
+    def functions(self) -> tuple[int, int]:
+        return self._functions[0], self._functions[1]
 
     def seconds(self) -> float:
         return round(time.monotonic() - self._t0, 3)
@@ -141,6 +166,8 @@ def record(
         "tokens_out": 0,
         "tokens_total": 0,
         "tokens_cached": 0,
+        "function_calls": timer.functions()[0] if hasattr(timer, "functions") else 0,
+        "function_ms": timer.functions()[1] if hasattr(timer, "functions") else 0,
         **(usage or {}),
         "model": model,
         "outcome": outcome,
@@ -197,6 +224,7 @@ def summarize(records: Iterable[dict]) -> dict[str, dict]:
                 "tokens_in": 0,
                 "tokens_out": 0,
                 "tokens_total": 0,
+                "function_calls": 0,
                 "duration_s": 0.0,
             },
         )
@@ -204,7 +232,7 @@ def summarize(records: Iterable[dict]) -> dict[str, dict]:
         a[r.get("path") if r.get("path") in PATHS else "model"] += 1
         if r.get("outcome") != "ok":
             a["failed"] += 1
-        for k in ("llm_requests", "tokens_in", "tokens_out", "tokens_total"):
+        for k in ("llm_requests", "tokens_in", "tokens_out", "tokens_total", "function_calls"):
             v = r.get(k)
             if isinstance(v, int):
                 a[k] += v

@@ -374,6 +374,7 @@ TOOL_REGISTRY: dict[str, Any] = {
     "notify": _tools_notify,
 }
 
+
 # Tool ids that take a SELECTOR after a colon: `decide:sort-a-message` is one decision rule, and
 # `decide` on its own is every rule the owner allows this agent.
 #
@@ -385,9 +386,27 @@ TOOL_REGISTRY: dict[str, Any] = {
 #
 # `mcp:<server>` is the same case: the servers attached to a node are its owner's, named by them.
 # `mcp` on its own is every server the node lets the agent use; `mcp:orders` is that one server.
+def _make_function_one(fid: str):
+    """A factory bound to ONE AI function of the node (`function:aifn:<owner>/<name>`); None for a
+    selector that is not a function id, so the definition is refused where it is validated. The owner
+    approves the definition, so the owner sees which functions the agent can call."""
+    from crewaimeat.function_tools import FUNCTION_ID_RE
+
+    if not FUNCTION_ID_RE.match(fid):
+        return None
+
+    def _factory(agent_name: str, ctx: Any) -> list:
+        from crewaimeat.function_tools import make_function_tool
+
+        return list(make_function_tool(agent_name, fid))
+
+    return _factory
+
+
 _SELECTOR_TOOLS: dict[str, Any] = {
     "decide": _make_decide_one,
     "mcp": _make_mcp_one,
+    "function": _make_function_one,
 }
 
 

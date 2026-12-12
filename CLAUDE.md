@@ -130,6 +130,18 @@ status cells, append decisions), so the two sides stay synced without drifting p
   from the crew, so for them an attached server is the tool id. Add a tool to the list only with its
   measured size: it is sent on every liaison call (about 18 500 tokens for the 25, 2 400 more for the
   five).
+- **A node AI function: the tool id `function:aifn:<owner>/<name>` (2026-12-12).** An AI function is a
+  named, versioned AI work unit on the node (a capability row, source `ai-function`), called with
+  `aimeat_capabilities_invoke { id, input, version? }` and run AS THE CALLER (the agent's key and cap,
+  then its owner's settings); its `result` is always an object that matches the function's output
+  schema. `crewaimeat.function_tools`: ONE tool per function named in the definition the owner approves
+  (no "any function by id" tool), its input schema read once at build; `direct.function(...)` is the
+  `on_task` for a crew whose whole job is one call, and a refusal fails that task. A call is made ONCE
+  (paid model work). Three endings: the result as JSON, `THE FUNCTION SAID NO.` (INPUT_SHAPE,
+  OUTPUT_SHAPE, a budget or cap...), `NOT ALLOWED, NOTHING RAN.` (no `work:request`, or no such function:
+  the node does not tell them apart). Each call is counted in run_stats (`function_calls`,
+  `function_ms`). NOT in the liaison. The feature `ai_functions` goes into `runtime_features.FEATURES`
+  (and the proposer's scope list) only once the node's route is on main and measured against it.
 - **What was published, and the replies to it: the tool id `connections` (2026-10-16), READ-ONLY.**
   `crewaimeat.connections_tools`: `list_connection_history` (GET `/v1/connections/attempts`; the node
   takes only `limit`, max 200, so the `providers` / `exclude_providers` / `since` / `status` filters run

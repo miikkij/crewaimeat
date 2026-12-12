@@ -209,6 +209,28 @@ def edition_tool(make_tools: Callable[[], Iterable[Any]], tool_name: str) -> OnT
     return one_tool(make_tools, tool_name, args)
 
 
+def function(agent_name: str, fid: str, args: Callable[[dict], dict | None]) -> OnTask:
+    """An `on_task` for a crew whose whole job is one call of a node AI function (`aifn:<owner>/<name>`):
+    `args(task)` gives the function's input, or None to let the model decide as before. The deliverable
+    is the result object as JSON. A refusal FAILS the task with the node's own reason: in code there is
+    no model to read it, and a run that did nothing must not complete."""
+
+    def on_task(task: dict) -> str | None:
+        import json
+
+        from crewaimeat.function_tools import invoke
+
+        payload = args(task)
+        if payload is None:
+            return None
+        result, why = invoke(agent_name, fid, payload)
+        if result is None:
+            raise RuntimeError(why)
+        return json.dumps(result, ensure_ascii=False, indent=2)
+
+    return on_task
+
+
 def with_adopt(agent_name: str, contract: dict, then: OnTask) -> OnTask:
     """An adopt-contract task (the "Adopt contract" chip) is one deterministic call too; any other task
     goes to `then`."""
