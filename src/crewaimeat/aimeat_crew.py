@@ -1645,6 +1645,127 @@ def _is_onboarding_smoke(task: dict) -> bool:
     )
 
 
+def _capability_test_facts(spec: CrewSpec) -> dict:
+    """The facts the test's finish carries, from what this runtime knows of the agent."""
+    from crewaimeat import capability_test as ct
+
+    listen = tuple(spec.listen_for)
+    if spec.dm_serviceable:
+        listen += ("dms",)
+    if spec.self_monitor:
+        listen += ("messages",)
+    return ct.facts(
+        mode=_effective_mode(spec),
+        listen_for=listen,
+        record_spaces=bool(spec.record_spaces),
+        minutes=ct.typical_minutes(spec.agent_name),
+    )
+
+
+def _take_capability_test(spec: CrewSpec, tid: str | None) -> dict:
+    """The node's capability test (crewaimeat.capability_test), taken by this crew's model with the node's
+    own tools, and recorded as one run. Never raises; the answer's `note` says how it ended."""
+    from crewaimeat import capability_test as ct
+    from crewaimeat.run_stats import Timer
+
+    agent = spec.agent_name
+    timer = Timer()
+    llm = None
+    try:
+        run_facts = _capability_test_facts(spec)
+        llm = get_llm(agent_name=agent)
+        _wait_for_serve(agent)
+        params = serve_params(agent_name=agent, auto_start=False)
+        with create_liaison_agent(
+            mcp_server_params=params, agent_name=agent, llm=llm, tool_filter=ct.TOOLS, verbose=False
+        ) as liaison:
+            out = ct.take(agent, tools=list(liaison.tools), llm=llm, run_facts=run_facts, rest=_aimeat_rest)
+    except AimeatLiaisonError as exc:
+        out = {
+            "finished": False,
+            "level": None,
+            "usage": {},
+            "note": f"The connector does not offer the test's tools: {exc}",
+        }
+    except Exception as exc:  # noqa: BLE001 — the test must never end a daemon
+        out = {
+            "finished": False,
+            "level": None,
+            "usage": {},
+            "note": f"The test was not taken: {type(exc).__name__}: {exc}",
+        }
+    print(f"[{agent}] capability test: {out['note']}", file=sys.stderr)
+    _record_run(
+        agent,
+        tid,
+        timer,
+        path="model",
+        source="capability-test",
+        usage=out.get("usage") or {},
+        model=getattr(llm, "model", None),
+        outcome="ok" if out["finished"] else "error",
+        error=None if out["finished"] else out["note"],
+    )
+    return out
+
+
+def _maybe_take_capability_test(spec: CrewSpec, first_start: bool) -> None:
+    """Take the test once, at the agent's first start on a node that offers it.
+
+    `first_start` is a start that drove Hello Integration, i.e. an agent that had not finished it. An
+    agent that did, earlier, is not tested at a restart: a fleet of fifty would otherwise take fifty
+    paid tests and send its owner fifty messages (item 7) in one restart. Its owner asks for the test
+    on the Agents page, which reaches `_capability_test_phase` as a task. The marker is written BEFORE
+    the test, so a run that dies half-way is not paid for again at every start."""
+    from crewaimeat import capability_test as ct
+
+    agent = spec.agent_name
+    if not first_start or ct.marker(agent).exists():
+        return
+    pending = ct.step_pending(_aimeat_call(agent, "aimeat_onboarding_status", {}, quiet=True))
+    if pending is None:  # a node without the step, or no answer: ask again at the next start
+        return
+    if not pending:
+        ct.mark(agent, "the node has the test passed")
+        return
+    ct.mark(agent, f"taken at start {datetime.now(timezone.utc).isoformat(timespec='seconds')}")
+    _take_capability_test(spec, None)
+
+
+def _capability_test_phase(spec: CrewSpec, task: dict, run_since: str) -> _DeterministicPhase | None:
+    """The two tasks of the capability test, closed here instead of running the crew on them; None for
+    every other task.
+
+    The wake test (item 8) is closed in code with its code in the result: what it measures is that the
+    task reached the agent through its wake path, and that path is this runtime. The task that asks for
+    the test is the test itself (`_take_capability_test`), and it is completed with the node's level, or
+    failed with why the map was not written. Its close skips the run's refusal check, because one call of
+    the test is refused on purpose (item 5) and the map already says what was refused."""
+    from crewaimeat import capability_test as ct
+    from crewaimeat.lifecycle import note_outcome
+    from crewaimeat.run_stats import Timer
+
+    tid = task.get("id")
+    code = ct.wake_code(task)
+    if code:
+        timer = Timer()
+        note_outcome(tid, f"{code}: the wake test reached this agent and was closed in code.")
+        outcome = "error"
+        try:
+            _make_complete_cb(spec.agent_name, tid, owner=spec.owner, since=run_since)(None)
+            outcome = "ok"
+        finally:
+            _record_run(spec.agent_name, tid, timer, path="deterministic", source="wake-test", outcome=outcome)
+        return _DeterministicPhase(f"wake test {code} completed")
+    if ct.is_test_task(task):
+        ct.mark(spec.agent_name, f"asked by the owner, task {tid}")
+        out = _take_capability_test(spec, tid)
+        note_outcome(tid, out["note"], failed=not out["finished"])
+        _make_complete_cb(spec.agent_name, tid, owner=spec.owner, since=None)(None)
+        return _DeterministicPhase(out["note"])
+    return None
+
+
 class _DeterministicPhase:
     """A phase whose work ALREADY HAPPENED, in the shape the daemon's dispatch expects.
 
@@ -2847,9 +2968,17 @@ def run_crew(spec: CrewSpec) -> None:
     # source (_resolve_test_task_id). Reliability beats sparing a few seconds per restart; a genuinely
     # tool-stuck step self-heals the instant its blocker clears. The check does NOT gate on `completable`
     # (the node reports that independently of the api_call steps). Fall back to the fresh-window drive too.
-    if (_ob_drivable > 0 and not _ob_done) or (not _ob_done and not _ob_recent):
+    _ob_drove = (_ob_drivable > 0 and not _ob_done) or (not _ob_done and not _ob_recent)
+    if _ob_drove:
         _mark_onboarding_attempt(spec.agent_name, n_drivable=_ob_drivable, attempts=_ob_attempts + 1)
         _run_onboarding_only(spec.agent_name, services=spec.services, commands=spec.commands)
+
+    # 1a) The node's capability test, once, at the start that drove Hello Integration, on a node that offers
+    #     it (crewaimeat.capability_test). After onboarding, because one of its items is the test task done.
+    try:
+        _maybe_take_capability_test(spec, first_start=_ob_drove)
+    except Exception as exc:  # noqa: BLE001 — a recommendation, never a reason not to start
+        print(f"[{spec.agent_name}] capability test skipped: {exc!r}", file=sys.stderr)
 
     # 1b) Publish the slash-command palette so the dashboard (Data Access) and the Messages UI
     #     can surface it. Key agents.<agent>.commands, owner-visible. Rewritten on every start
@@ -2977,6 +3106,11 @@ def run_crew(spec: CrewSpec) -> None:
         # (that fabricates junk work) and do NOT let finalize mark invented "do the onboarding" todos done
         # (the "did it lie" bug). Ack it; the deterministic complete-callback closes it — its purpose (a
         # task round-trips through the subprocess) is satisfied without touching any onboarding todo.
+        # The capability test's own two tasks: the test the owner asked for, and its wake test.
+        _test_phase = _capability_test_phase(spec, task, run_since)
+        if _test_phase is not None:
+            return _test_phase
+
         if _is_onboarding_smoke(task):
             # The smoke test's only pass criterion is that a task ROUND-TRIPS — which needs NO model. Complete
             # it DETERMINISTICALLY right here (_make_complete_cb is a plain aimeat_task_complete that ignores its

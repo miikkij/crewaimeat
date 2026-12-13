@@ -147,6 +147,18 @@ status cells, append decisions), so the two sides stay synced without drifting p
   with `model_calls` 0 and no `key_source`. The row says what a function does in `summary` and
   `whenToUse`; it has no `description`. A connector whose MCP tool list predates the `function` field
   sends it as a string and the node refuses it ("expected record"): create one through `aimeat_invoke`.
+- **The node's capability test (2026-12-13, node 4.6.0).** The node grades eight things an agent does
+  for real and shows the owner a capability map (a recommendation; it limits nothing).
+  `crewaimeat.capability_test`: the crew's MODEL does the steps that measure how it uses AIMEAT, with
+  the node's own tools (`capability_test.TOOLS`), and CODE does the rest: `start`, the finish call's
+  facts (where it runs, what wakes it, minutes per task from run_stats), the wake test (closed in code
+  with its code, because what it measures is the wake path) and reading the map, which is the only
+  word on whether it finished. Over REST (`POST /v1/agents/{name}/hello-test`), each request sent
+  once (the node counts the tries), because npm 4.4.0 has no `aimeat_hello_test` tool. Taken once at
+  the start that drove Hello Integration (marker `capability_test_<stem>.attempt`), never at a plain
+  restart: fifty agents would message their owner fifty times. The owner's "ask again" task
+  (`TASK_TITLE`) is taken the same way and closed with the level, without the refusal check (one call
+  is refused on purpose).
 - **What was published, and the replies to it: the tool id `connections` (2026-10-16), READ-ONLY.**
   `crewaimeat.connections_tools`: `list_connection_history` (GET `/v1/connections/attempts`; the node
   takes only `limit`, max 200, so the `providers` / `exclude_providers` / `since` / `status` filters run
