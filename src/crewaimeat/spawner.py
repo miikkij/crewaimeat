@@ -514,6 +514,12 @@ class Spawner:
                 return
             now = time.monotonic()
             st.wakes += 1
+            if agent in STOPPED_ON_NODE:
+                # The node wakes no stopped agent (aimeat-protocol 9f7c3a565), so this is a wake sent
+                # before the stop, or the backlog poll's: either way the owner's stop outranks it.
+                st.dirty = False
+                _say(f"[spawner] {agent}: wake ignored, the owner has stopped this agent on the node")
+                return
             if st.busy:
                 if (now - st.started_at) < self.debounce_s:
                     # THE SAME BURST THAT STARTED THIS WORKER. The debounce below only ever saw wakes
@@ -609,6 +615,11 @@ class Spawner:
         # the agent may have a limit of its own.
         limit = self.run_timeout_for(agent)
         env["AIMEAT_SPAWN_RUN_TIMEOUT_S"] = "0" if limit is None else str(int(limit))
+        # ...and WHEN it ends, as a wall-clock time, so a wait inside the run (a coordinator's
+        # delegate_and_wait, workflow.py) can end before the run does instead of being killed with it.
+        env.pop("AIMEAT_SPAWN_RUN_DEADLINE", None)
+        if limit is not None:
+            env["AIMEAT_SPAWN_RUN_DEADLINE"] = str(int(time.time() + limit))
         return env
 
     def _spawn(self, agent: str, run_id: str):
@@ -730,6 +741,22 @@ class Spawner:
             )
             st.dirty = False
             return
+        if agent in STOPPED_ON_NODE:
+            # STOPPED WHILE IT RAN. A wake held as `dirty`, or the re-run a killed run would get, is
+            # work the owner has now said no to. Organisation node 2026-12-12: stopped at 08:50 UTC,
+            # and at 09:05 this line still started the wake it had held from before the stop.
+            if st.dirty or killed:
+                _say(f"[spawner] {agent}: stopped on the node during the run -> nothing more is started")
+            st.dirty = False
+            st.killed_last = killed
+            return
+        if killed:
+            # A wake during a run that was then KILLED does not buy a run of its own: the only re-run a
+            # killed run gets is the one decided below. Without this the second kill kept the `dirty`
+            # that wake had set and started a third run, then a fourth: on the organisation node
+            # (4.-7.12.2026) every coordinator run was killed at the hour, a wake arrived during each
+            # re-run, and one status-report task was given 76 times.
+            st.dirty = False
         if killed and not st.killed_last:
             # A reaped worker leaves its task ACTIVE on the node, and the only thing that starts a
             # worker is a PUSH — which already happened, for the task that is still sitting there. So
@@ -757,6 +784,10 @@ class Spawner:
                 continue
             waited = round(time.monotonic() - st.queued_since, 1)
             st.queued_since = 0.0
+            if agent in STOPPED_ON_NODE:
+                st.dirty = False
+                _say(f"[spawner] {agent}: stopped on the node while it waited {waited}s for a slot -> not started")
+                continue
             _say(f"[spawner] {agent}: slot free after {waited}s in queue -> starting")
             self._start(st, "queued")
 

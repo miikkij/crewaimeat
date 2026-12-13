@@ -379,6 +379,100 @@ def test_a_reaped_run_is_retried_once_then_left_for_a_person():
     assert sp.state["a"].dirty is False
 
 
+def test_a_wake_during_the_re_run_buys_no_third_run():
+    """The ONE re-run held only while nothing woke the agent during it. Organisation node, 4.-7.12.2026:
+    a coordinator's every run was killed at the hour, a wake arrived during the re-run, and the second
+    kill kept the `dirty` that wake had set, so a third run started, and a fourth: one status-report
+    task was given 76 times. A killed run's own decision is the only re-run it gets."""
+    sp, spawned = make_spawner(["a"], run_timeout_s=30)
+    sp.on_wake("a")
+    sp.state["a"].started_at -= 31
+    sp.reap()
+    assert len(spawned) == 2  # killed, then the one re-run
+
+    sp.on_wake("a")  # a wake while the re-run works
+    assert sp.state["a"].dirty is True
+    sp.state["a"].started_at -= 31
+    sp.reap()
+    assert len(spawned) == 2, "the re-run was killed too; the wake during it must not start a third"
+    assert sp.state["a"].dirty is False
+
+
+def test_a_wake_during_a_killed_first_run_still_gives_only_one_re_run():
+    sp, spawned = make_spawner(["a"], run_timeout_s=30)
+    sp.on_wake("a")
+    sp.on_wake("a")  # mid-run
+    sp.state["a"].started_at -= 31
+    sp.reap()
+    assert len(spawned) == 2
+    assert sp.state["a"].dirty is False
+
+
+# --------------------------------------------------------------------------- #
+# An agent the owner stopped on the node starts nothing here
+# --------------------------------------------------------------------------- #
+def test_a_wake_for_a_stopped_agent_starts_no_worker(monkeypatch):
+    monkeypatch.setattr("crewaimeat.spawner.STOPPED_ON_NODE", {"a"})
+    sp, spawned = make_spawner(["a"])
+    sp.on_wake("a")
+    assert spawned == []
+    assert sp.state["a"].dirty is False
+
+
+def test_a_wake_that_came_during_the_run_is_not_run_once_the_owner_stopped_the_agent(monkeypatch):
+    """Organisation node 2026-12-12: the owner stopped an agent at 08:50 UTC, and at 09:05 the spawner
+    still ran a wake it had held from before the stop, because the end of a run looked only at
+    `dirty`. The stop is the owner's word and outranks a wake the spawner was holding."""
+    stopped: set[str] = set()
+    monkeypatch.setattr("crewaimeat.spawner.STOPPED_ON_NODE", stopped)
+    sp, spawned = make_spawner(["a"])
+    sp.on_wake("a")
+    sp.state["a"].started_at -= 5.0
+    sp.on_wake("a")  # held as dirty behind the run
+    stopped.add("a")  # the owner stops it; the next roster read says so
+    spawned[0][2].finish(0)
+    sp.reap()
+    assert len(spawned) == 1
+    assert sp.state["a"].dirty is False
+
+
+def test_a_killed_run_of_a_stopped_agent_gets_no_re_run(monkeypatch):
+    stopped: set[str] = set()
+    monkeypatch.setattr("crewaimeat.spawner.STOPPED_ON_NODE", stopped)
+    sp, spawned = make_spawner(["a"], run_timeout_s=30)
+    sp.on_wake("a")
+    stopped.add("a")
+    sp.state["a"].started_at -= 31
+    sp.reap()
+    assert len(spawned) == 1
+
+
+def test_a_stopped_agent_waiting_for_a_worker_slot_is_not_started(monkeypatch):
+    stopped: set[str] = set()
+    monkeypatch.setattr("crewaimeat.spawner.STOPPED_ON_NODE", stopped)
+    sp, spawned = make_spawner(["a", "b"], max_workers=1)
+    sp.on_wake("a")
+    sp.on_wake("b")
+    assert sp._queue == ["b"]
+    stopped.add("b")
+    spawned[0][2].finish(0)
+    sp.reap()
+    assert [s[0] for s in spawned] == ["a"]
+    assert sp._queue == []
+    assert sp.state["b"].queued_since == 0.0
+
+
+def test_a_started_agent_is_woken_again(monkeypatch):
+    """Not a dead end: when the owner starts it again, the node's next push starts a worker."""
+    stopped = {"a"}
+    monkeypatch.setattr("crewaimeat.spawner.STOPPED_ON_NODE", stopped)
+    sp, spawned = make_spawner(["a"])
+    sp.on_wake("a")
+    stopped.discard("a")
+    sp.on_wake("a")
+    assert len(spawned) == 1
+
+
 def test_auth_failure_exit_2_does_not_respawn():
     """Exit 2 is the daemon's 'token rejected'. Re-running would hot-loop against a dead token."""
     sp, spawned = make_spawner(["a"])
