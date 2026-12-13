@@ -4,7 +4,7 @@ Notable changes to crewaimeat. Format loosely follows [Keep a Changelog](https:/
 Dates are the working dates. A change reaches a running fleet only on its next restart, because the
 daemons import the modules at start. `git log` has the measurement behind each entry.
 
-## [Unreleased] — 2026-12-13
+## [0.10.1] — 2026-12-13 — a coordinator stops waiting for a subtask that has ended
 
 ### Fixed
 - **A coordinator stops waiting for a subtask the node has ended** (2026-12-13): `delegate_and_wait` and
