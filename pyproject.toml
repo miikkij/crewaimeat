@@ -1,6 +1,6 @@
 [project]
 name = "crewaimeat"
-version = "0.9.0"
+version = "0.10.0"
 description = "AIMEAT × CrewAI integration: a validated crew template (liaison + daemon + live progress + date injection) for connecting CrewAI crews to AIMEAT.io, with example crews."
 readme = "README.md"
 requires-python = ">=3.11.5,<3.14"  # 3.11.5 since 2026-11-14: soupsieve 4.x (beautifulsoup4 <- crewai-tools) needs it, and with 3.11.0-3.11.4 allowed the lock kept soupsieve 2.10 for them, which has GHSA-mmhr-3c5m-f64f, GHSA-6655-6qjp-jx7x (high) and GHSA-7g44-g9rc-x53w (Dependabot #97-#99). 3.11 since 2026-10-22: Pillow 13.0.0, which closes nine security advisories (one critical), supports nothing older, and with 3.10 allowed the lock kept the vulnerable 12.3.0 for it. Nothing here ran 3.10: .python-version is 3.12, crewaimeat is not on PyPI, and the repositories that use it run 3.12 and 3.13.

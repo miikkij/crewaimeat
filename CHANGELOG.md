@@ -4,9 +4,28 @@ Notable changes to crewaimeat. Format loosely follows [Keep a Changelog](https:/
 Dates are the working dates. A change reaches a running fleet only on its next restart, because the
 daemons import the modules at start. `git log` has the measurement behind each entry.
 
-## [Unreleased] — 2026-10-23 to 2026-12-13 — a run must leave its records behind, and the lock has no known vulnerability
+## [0.10.0] — 2026-12-13 — a run closes in code, a crew calls AI functions, a stopped agent stays stopped, and the lock has no known vulnerability
 
 ### Added
+- **A task run closes in code** (2026-12-12): it no longer ends with the liaison's "reply with the single
+  word: done" task, one model call per run that carried the liaison's whole tool list. Complete, the
+  required outcome and self-monitoring run when the kickoff returns. A run that came as an owner-chat
+  message replies in its own thread with the deliverable itself, in code, cut only at the node's limit
+  for one message and naming the memory key that holds all of it; an undelivered reply fails the run.
+  The liaison has no task in any run any more.
+- **Eleven one-tool crews answer in code** (`crewaimeat.direct`, 2026-12-12): the six Sanomat steps,
+  some-listener, some-analyst, activity-reporter, cadence-followup and image-scout take their arguments
+  from the workflow scope, then from the text by the prompt's own rule; what the rule cannot settle runs
+  the agent as before.
+- **Every run is measured** (`crewaimeat.run_stats`, 2026-12-12): one line per run under
+  `<AIMEAT_HOME>/stats/` (path, model calls, tokens, time, outcome) and the agent's rollup in
+  `agents.<agent>.statistics.custom.runs`; `crewaimeat stats` prints the split. A multi-provider model
+  now reports its endpoints' usage, so run token counts are no longer zero.
+- **A crew calls a node AI function** (2026-12-12): the definition tool id `function:aifn:<owner>/<name>`
+  is ONE tool for ONE function the owner approves, called once (paid model work is not repeated), with
+  three endings: the result, `THE FUNCTION SAID NO.`, or nothing ran. It needs `work:request` and
+  `ai:use`, which a proposal asks for; `direct.function()` serves a crew whose whole job is one call, and
+  the run counts function calls and their time. The runtime announces the feature `ai_functions`.
 - **`required_outcome` in a crew definition** (2026-11-02): `{memory_prefix, namespace, none_when}`
   names what a run must write. The agent's own records under the prefix are read before the crew is
   built and again at the close; a run that changed none of them is FAILED unless its answer is exactly
@@ -63,6 +82,10 @@ daemons import the modules at start. `git log` has the measurement behind each e
 - **`stream_record` ends a live capture on the clock**, so ffmpeg 9.1 records it (2026-12-03).
 - **`workflow-inspector` pays for no re-write of a run that never started**, and re-runs an edition at
   most once (2026-10-29).
+- **The Morning Brief agent face keeps the app's new name** (2026-12-03): the morning pass rewrote it
+  as "Aamukatsaus".
+- **The TUI drops a fleet read that finishes after the app closed** instead of failing on the way out
+  (2026-11-01).
 - **The agency installer carries the connector again** (2026-12-05): since aimeat 4.2.0 its tree passed
   the Windows path limit in CI.
 
@@ -80,6 +103,14 @@ daemons import the modules at start. `git log` has the measurement behind each e
   the daily CVE watch matches advisories against that register and not against the lock.
 
 ### Changed
+- **One way to run the fleet** (the owner's decision, 2026-12-12): `start_fleet` (serve daemon, spawner,
+  host). The per-process model is gone: `scripts/watchdog.ps1` and `watchdog.sh` are deleted,
+  `install-autostart.ps1` registers `start_fleet.ps1` at logon as `crewaimeat-fleet`, and crew-forge's
+  launch, reconcile and start-all tools are removed (`register_crew` registers and says how the agent
+  comes online). The demos json-demo, spawn-demo and joker-v2 are retired.
+- **The 0.8.x agency cockpit `crewaimeat.agency` is removed** (2026-12-12), with `brain_json` and its
+  templates; `crewaimeat.agency2` is renamed `crewaimeat.aimeatagency`. Its data folder keeps the name
+  `.agency2`, so an update finds what the person already has.
 - **aimeat-crewai floor 0.42.0**, crewai floor 1.15.50, the aimeat connector pin `aimeat@4.4.0` (npm latest
   on 2026-12-03; the hard floor stays 3.13.4).
 - **aimeat-agency 2.0.1** (2026-12-07): the installer of main as it stands, with the connector at npm
