@@ -4,7 +4,7 @@ Notable changes to crewaimeat. Format loosely follows [Keep a Changelog](https:/
 Dates are the working dates. A change reaches a running fleet only on its next restart, because the
 daemons import the modules at start. `git log` has the measurement behind each entry.
 
-## [Unreleased] — 2026-10-23 to 2026-12-11 — a run must leave its records behind, and the lock has no known vulnerability
+## [Unreleased] — 2026-10-23 to 2026-12-13 — a run must leave its records behind, and the lock has no known vulnerability
 
 ### Added
 - **`required_outcome` in a crew definition** (2026-11-02): `{memory_prefix, namespace, none_when}`
@@ -28,6 +28,18 @@ daemons import the modules at start. `git log` has the measurement behind each e
   artifact. Before this, a green run skipped 76 tests.
 
 ### Fixed
+- **The spawner starts nothing for an agent the owner has stopped** (2026-12-13): a wake that arrives,
+  a wake held behind a running worker, a killed run's re-run and a place in the worker queue are all
+  dropped once the node marks the agent stopped. On an organisation node a wake queued before the stop
+  ran fifteen minutes after it.
+- **A killed run gets one re-run, whatever woke the agent meanwhile** (2026-12-13): the second kill kept
+  the `dirty` a wake had set during the re-run, so the runs went on.
+- **A coordinator gives a subtask once** (2026-12-13). Its waits end before its run limit (the spawner
+  now tells the worker when its run ends, `AIMEAT_SPAWN_RUN_DEADLINE`); a wait that runs out cancels its
+  subtask; a run of the same task again waits for the subtask already given under the same publish key,
+  or reads its answer, and never gives a new one; and it stops giving and waiting once the node has ended
+  its own task (a goal that expired, stopped or is done). Before this, one status-report task was given
+  76 times, 22 of them after the goal had expired.
 - **A run counts the refusals it met itself** (2026-11-02), not only the node's refusal list, so a task
   no longer ends done over a real 403.
 - **A new agent asks for the node's eight default permissions**, `agent:read` among them (2026-11-01).

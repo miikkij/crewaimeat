@@ -32,6 +32,24 @@ DEFAULT_TIMEOUT = 1800  # default per collect_results / delegate_and_wait / wait
 # crew must be built + onboarded + owner-approved + run before its deliverable
 # lands, and deep workers (e.g. multi-search research) can run long, so the
 # coordinator's wait must be generous (workflow-manager uses 60 min).
+# THE WAIT IS SHORTER THAN THE RUN. A spawned worker is ended by the spawner at its run limit, and a
+# killed run loses everything it did, the subtask it waited for included. Organisation node 4.-7.12.2026:
+# the coordinator waited 3600 s under a 3600 s limit, so every run was killed and run again. The spawner
+# tells its worker when the run ends (AIMEAT_SPAWN_RUN_DEADLINE, and the limit in
+# AIMEAT_SPAWN_RUN_TIMEOUT_S); every wait here ends RUN_CLOSE_RESERVE_S before that. The crew's own
+# RUN_TIMEOUT_S could not do this alone: one run may wait several times, and an agent defined on the
+# node has no crew file to declare it in.
+#
+# The reserve is what the run still does after its last wait: the judge that rates a worker (one model
+# call, up to five tries POLL_SECONDS apart), the coordinator's own last model call that writes its
+# answer, and the close in code. It is NOT measured: no coordinator run on this machine has a record of
+# that close. Too large, it ends a wait a few minutes early and the subtask's answer is read by no one;
+# too small, the spawner kills the run and nothing at all is kept, so it errs large.
+RUN_CLOSE_RESERVE_S = 300
+_RUN_STARTED = time.time()  # the worker's start as near as this module knows it, for a run told only its limit
+# The statuses a task ends in: the node's TERMINAL_TASK_STATUSES (aimeat/src/storage/types/
+# agents-messaging.ts). An agent task is never "cancelled": the node FAILS it with the reason.
+_ENDED_TASK_STATUSES = frozenset({"done", "failed", "declined"})
 MAX_SUBTASKS = 6  # hard cap so a coordinator can't fan out a token storm
 CLARIFY_TIMEOUT = 300  # ask_owner: max seconds to wait for the human to answer (5 min/question)
 MAX_CLARIFICATIONS = 5  # cap clarification questions per run (covers the specs-designer's 3-5 question interview)
@@ -88,6 +106,61 @@ def _judge_deliverable(llm: Any, instruction: str, deliverable: str) -> tuple[st
     cm = _JUDGE_CONTEXT_RE.search(reply)
     um = _JUDGE_UNSUP_RE.search(reply)
     return (cm.group(1).lower() if cm else "factual", int(sm.group(1)), int(um.group(1)) if um else 0)
+
+
+def _run_seconds_left() -> float | None:
+    """Seconds until the spawner ends this run; None when nothing ends it (a resident thread)."""
+    raw = os.environ.get("AIMEAT_SPAWN_RUN_DEADLINE")
+    if raw:
+        try:
+            return float(raw) - time.time()
+        except ValueError:
+            pass
+    raw = os.environ.get("AIMEAT_SPAWN_RUN_TIMEOUT_S")
+    if raw:
+        try:
+            limit = float(raw)
+        except ValueError:
+            return None
+        if limit > 0:
+            return _RUN_STARTED + limit - time.time()
+    return None
+
+
+def _wait_budget(timeout: int) -> int:
+    """How long one wait may last: the coordinator's own timeout, cut to end before the run does."""
+    left = _run_seconds_left()
+    if left is None:
+        return int(timeout)
+    return max(0, min(int(timeout), int(left - RUN_CLOSE_RESERVE_S)))
+
+
+def _delegations_key(coordinator_name: str, run_id: str) -> str:
+    """Where a coordinator keeps the subtasks it gave in one run: {publish key: {tid, agent, ...}}."""
+    return crew_key(coordinator_name, "delegations", run_id)
+
+
+def _fingerprint(value) -> str | None:
+    """A short stand-in for a value, so a record of what sat under a key need not copy the value."""
+    if value is None:
+        return None
+    import hashlib
+
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
+
+
+def _task_status(resp) -> str | None:
+    """The status in an `aimeat_task_get` answer, or None when the read gave none."""
+    if not isinstance(resp, dict):
+        return None
+    task = resp.get("task") if isinstance(resp.get("task"), dict) else resp
+    status = (task or {}).get("status")
+    return status if isinstance(status, str) and status else None
+
+
+def _value_of(resp):
+    """The value of an `aimeat_memory_read` answer (None when the key has none)."""
+    return next((d.get("value") for d in _walk(resp) if isinstance(d, dict) and "value" in d), None)
 
 
 def _parse_evalctx(value):
@@ -426,6 +499,75 @@ def make_workflow_tools(
                 {"task_id": task_id, "type": "progress", "message": message},
             )
 
+    def _own_task_ended() -> str | None:
+        """The node's status for this coordinator's own task once it has ENDED, else None.
+
+        Read from the node, never from anything kept here: the node fails a goal's coordinator task when
+        the goal expires, stops or is done (aimeat-protocol 9a2d9b6b1), and a run that goes on giving
+        work after that is the 22 status reports given after the goal had expired. A read that gives no
+        status is not the node's word, and the work goes on."""
+        if not task_id:
+            return None
+        status = _task_status(_aimeat_call(coordinator_name, "aimeat_task_get", {"task_id": task_id}))
+        return status if status in _ENDED_TASK_STATUSES else None
+
+    def _delegations() -> dict:
+        """The subtasks given under this run's publish keys, by any run of this task (read once).
+
+        Only a run of a NODE TASK has a record: its run id is the task's, so a second run of it is the
+        same work. A run with no task (workflow-manager names it "manual") is new work every time, and
+        a shared record would hand it the subtasks of an unrelated earlier run."""
+        if not task_id:
+            state.setdefault("delegations", {})
+            return state["delegations"]
+        if "delegations" not in state:
+            got = _value_of(
+                _aimeat_call(
+                    coordinator_name, "aimeat_memory_read", {"key": _delegations_key(coordinator_name, run_id)}
+                )
+            )
+            state["delegations"] = dict(got) if isinstance(got, dict) else {}
+        return state["delegations"]
+
+    def _save_delegations() -> None:
+        if not task_id:
+            return
+        _aimeat_call(
+            coordinator_name,
+            "aimeat_memory_write",
+            {"key": _delegations_key(coordinator_name, run_id), "value": state["delegations"]},
+        )
+
+    def _is_fresh(job: dict, value) -> bool:
+        """A value under the job's key is its answer unless it was there before the subtask was given."""
+        return value is not None and _fingerprint(value) != job.get("stale_fp")
+
+    def _read_results(jobs: list) -> None:
+        """One look at the shared tag area: every job in `jobs` whose answer has landed gets it."""
+        listing = _aimeat_call(
+            coordinator_name,
+            "aimeat_memory_list",
+            {"owner_scope": True, "prefix": f"agents.tag.{tag}.{run_id}.", "tags": [tag]},
+        )
+        # The listing says WHICH keys are there; the values come from a read. A listing stopped
+        # carrying values in connector 3.13.0 (include=meta), which turned "the worker answered"
+        # into "the worker never answered" without a single error line.
+        from crewaimeat.memory_tools import owner_scope_values
+
+        found = owner_scope_values(coordinator_name, [it.get("key") for it in _items_of(listing)])
+        for job in jobs:
+            fresh = found.get(job["pub_key"])
+            if "result" not in job and _is_fresh(job, fresh):
+                job["result"] = str(fresh)
+                job["evalctx"] = _parse_evalctx(found.get(f"{job['pub_key']}.evalctx"))
+                _event(f"Received result from {job['agent']}")
+
+    def _ended_note(status: str) -> str:
+        return (
+            f"[the node has ended this task: {status}. Its goal expired, was stopped or is done. Give no more "
+            "work for it and wait for nothing more; stop here and say what you have.]"
+        )
+
     @tool("discover_crews")
     def discover_crews() -> str:
         """List the crews available to delegate to, each with a one-line summary AND its reputation:
@@ -527,9 +669,38 @@ def make_workflow_tools(
                 f"Refused: '{target_agent}' runs in {_row.get('mode')!r} mode — its owner starts its work by "
                 "hand, so a subtask sent there would sit unstarted. Pick another crew or do this part yourself."
             )
+        ended = _own_task_ended()
+        if ended:
+            return None, f"Refused: {_ended_note(ended)}"
+        if _wait_budget(timeout) <= 0:
+            return None, (
+                "Refused: this run is about to be ended by its time limit, so nobody would be left to read "
+                "a subtask's answer. Give no more work in this run; finish with what you have."
+            )
         instruction = _strip_leaked_directives(instruction, directive_sigs)  # the worker applies its own
         state["seq"] += 1
         pub_key = f"agents.tag.{tag}.{run_id}.{target_agent}.{state['seq']}"
+        # THE SAME PUBLISH KEY IS THE SAME SUBTASK. `run_id` is the coordinator's task id, so a run of the
+        # same task again (killed at its limit, or re-run on a wake) rebuilds these keys in the same
+        # order. Each such run used to give a NEW subtask under the old key: on the organisation node
+        # (4.-7.12.2026) one status report was given 76 times. The subtasks given are kept on the node,
+        # so a later run waits for the one already given, or reads the answer it left.
+        known = _delegations().get(pub_key)
+        if isinstance(known, dict) and known.get("tid"):
+            job = {
+                "agent": known.get("agent") or target_agent,
+                "tid": known["tid"],
+                "title": known.get("title") or title,
+                "pub_key": pub_key,
+                "instruction": instruction,
+                "stale_fp": known.get("stale_fp"),
+                "reused": True,
+            }
+            if known.get("cancelled"):
+                job["cancelled"] = True
+            state["jobs"].append(job)
+            _event(f"Waiting again for {job['agent']}: {job['title']} (task {job['tid']}, given by an earlier run)")
+            return job, None
         full_instruction = f'{instruction}\n\n<<AIMEAT_PUBLISH key="{pub_key}" tag="{tag}">>'
         # Retry transient create failures before surfacing one. Under connector load the node can return
         # a null/HTML (non-JSON) response for a moment; a real "agent missing" error repeats, a transient
@@ -540,8 +711,7 @@ def make_workflow_tools(
         # the very same key — and the wait would return the previous attempt's deliverable the instant it
         # started, while the subtask it just queued runs on with nobody reading it. Measured 2026-09-02:
         # `delegate_and_wait` answered in 0 s from a 37-minute-old write and abandoned a live subtask.
-        prior = _aimeat_call(coordinator_name, "aimeat_memory_read", {"key": pub_key, "owner_scope": True})
-        stale = next((d.get("value") for d in _walk(prior) if isinstance(d, dict) and "value" in d), None)
+        stale = _value_of(_aimeat_call(coordinator_name, "aimeat_memory_read", {"key": pub_key, "owner_scope": True}))
 
         tid, resp = None, None
         for _attempt in range(3):
@@ -563,55 +733,57 @@ def make_workflow_tools(
             "title": title,
             "pub_key": pub_key,
             "instruction": instruction,
-            "stale": stale,  # what sat under the key before we asked; the wait must see a CHANGE
+            # What sat under the key before we asked; the wait must see a CHANGE. A fingerprint, so the
+            # record below need not copy a previous deliverable.
+            "stale_fp": _fingerprint(stale),
         }
         state["jobs"].append(job)
+        _delegations()[pub_key] = {"tid": tid, "agent": target_agent, "title": title, "stale_fp": job["stale_fp"]}
+        _save_delegations()
         _event(f"Delegated to {target_agent}: {title}")
         return job, None
 
-    def _await_job(job: dict) -> bool:
-        """Poll the shared-tag area until this job's deliverable lands. Returns True if it arrived
-        (job['result'] set), False on timeout."""
-        prefix = f"agents.tag.{tag}.{run_id}."
+    def _await_job(job: dict) -> str | None:
+        """Poll the shared-tag area until this job's deliverable lands. None when it arrived
+        (job['result'] set); otherwise why the wait ended: "timeout", or the ended status the node
+        gives this coordinator's own task."""
+        budget = _wait_budget(timeout)
         waited = 0
-        while waited < timeout:
-            listing = _aimeat_call(
-                coordinator_name,
-                "aimeat_memory_list",
-                {"owner_scope": True, "prefix": prefix, "tags": [tag]},
-            )
-            # The listing says WHICH keys are there; the values come from a read. A listing stopped
-            # carrying values in connector 3.13.0 (include=meta), which turned "the worker answered"
-            # into "the worker never answered" without a single error line.
-            from crewaimeat.memory_tools import owner_scope_values
-
-            found = owner_scope_values(coordinator_name, [it.get("key") for it in _items_of(listing)])
-            fresh = found.get(job["pub_key"])
-            if fresh is not None and fresh != job.get("stale"):
-                job["result"] = str(fresh)
-                job["evalctx"] = _parse_evalctx(found.get(f"{job['pub_key']}.evalctx"))
-                _event(f"Received result from {job['agent']}")
-                return True
+        while True:
+            _read_results([job])
+            if "result" in job:
+                return None
+            if waited >= budget:
+                return "timeout"
+            ended = _own_task_ended()
+            if ended:
+                return ended
             time.sleep(POLL_SECONDS)
             waited += POLL_SECONDS
-        return False
 
-    def _do_cancel_pending() -> list:
-        """Write the cancel marker agents.cancel.run.<run> (owner-visible) with every not-yet-collected
-        subtask id, so idle workers stop instead of grinding on results no one awaits. Workers
-        (aimeat-crewai >= 0.3.7) check agents.cancel.* before each kickoff and skip+fail a cancelled
-        task; work already mid-flight finishes (cooperative). Returns the cancelled ids."""
-        pending_ids = [j["tid"] for j in state["jobs"] if "result" not in j and j.get("tid")]
+    def _do_cancel_pending(jobs: list | None = None) -> list:
+        """Write the cancel marker agents.cancel.run.<run> (owner-visible) with the not-yet-collected
+        subtask ids (of `jobs`, else of the whole run), so idle workers stop instead of grinding on
+        results no one awaits. The node pushes `task.cancelled` for each id to the worker's connector,
+        whose daemon fails the task before it starts; work already mid-flight finishes (cooperative).
+        The marker keeps the ids an earlier write put there, and the run's record of its subtasks says
+        which were cancelled, so a later run of the same task does not give them again. Returns the
+        cancelled ids."""
+        targets = [j for j in (state["jobs"] if jobs is None else jobs) if "result" not in j and j.get("tid")]
+        pending_ids = [j["tid"] for j in targets]
         if not pending_ids:
             return []
-        _aimeat_call(
-            coordinator_name,
-            "aimeat_memory_write",
-            {"key": f"agents.cancel.run.{run_id}", "value": pending_ids, "visibility": "owner"},
-        )
-        for j in state["jobs"]:
-            if "result" not in j:
-                j["cancelled"] = True
+        key = f"agents.cancel.run.{run_id}"
+        earlier = _value_of(_aimeat_call(coordinator_name, "aimeat_memory_read", {"key": key}))
+        ids = [str(x) for x in earlier] if isinstance(earlier, list) else []
+        ids += [t for t in pending_ids if t not in ids]
+        _aimeat_call(coordinator_name, "aimeat_memory_write", {"key": key, "value": ids, "visibility": "owner"})
+        records = _delegations()
+        for j in targets:
+            j["cancelled"] = True
+            if isinstance(records.get(j["pub_key"]), dict):
+                records[j["pub_key"]] = {**records[j["pub_key"]], "cancelled": True}
+        _save_delegations()
         _event(f"Cancelled {len(pending_ids)} pending subtask(s)")
         return pending_ids
 
@@ -703,12 +875,28 @@ def make_workflow_tools(
         job, err = _dispatch_one(target_agent, title, instruction)
         if err:
             return err
-        if _await_job(job):
+        if job.get("cancelled"):
+            # Given by an earlier run of this task and cancelled when that run's wait ran out. It may
+            # still have finished (cancelling is cooperative); if it left no answer it is not given again.
+            _read_results([job])
+            if "result" in job:
+                return f"Result from {job['agent']} — {job['title']}:\n{job['result']}"
+            return (
+                f"[the subtask for '{job['title']}' (task {job['tid']}, {job['agent']}) was cancelled when an "
+                "earlier run of this task stopped waiting for it, and it left no answer. It is not given "
+                "again: finish with what you have and say which part is missing.]"
+            )
+        why = _await_job(job)
+        if why is None:
             _judge_and_rate(job)
-            return f"Result from {target_agent} — {title}:\n{job['result']}"
+            return f"Result from {job['agent']} — {job['title']}:\n{job['result']}"
+        _do_cancel_pending([job])
+        if why != "timeout":
+            return f"[no result from {job['agent']}; its subtask {job['tid']} is cancelled] {_ended_note(why)}"
         return (
-            f"[no result from {target_agent} within the timeout] — it may still be building or awaiting "
-            "approval. Proceed with what you have, or try again."
+            f"[no result from {job['agent']} in the time this run had to wait; its subtask {job['tid']} is "
+            "cancelled and will not be given again by this task.] Proceed with what you have and say which "
+            "part is missing."
         )
 
     @tool("rate_delegated_work")
@@ -772,32 +960,21 @@ def make_workflow_tools(
         are reported as gaps so you can synthesize with what arrived."""
         if not state["jobs"]:
             return "No subtasks were delegated; nothing to collect."
-        prefix = f"agents.tag.{tag}.{run_id}."
+        budget = _wait_budget(timeout)
         waited = 0
-        while waited < timeout:
+        ended = None
+        while True:
             pending = [j for j in state["jobs"] if "result" not in j]
             if not pending:
                 break
             # Read the shared tag area with the coordinator's OWN scope. owner_scope=true returns
             # all owner-visible memory across same-owner agents (tags do not gate access), so one
             # list call gathers every worker's deliverable for this run. No token borrowing.
-            listing = _aimeat_call(
-                coordinator_name,
-                "aimeat_memory_list",
-                {"owner_scope": True, "prefix": prefix, "tags": [tag]},
-            )
-            # The listing says WHICH keys are there; the values come from a read. A listing stopped
-            # carrying values in connector 3.13.0 (include=meta), which turned "the worker answered"
-            # into "the worker never answered" without a single error line.
-            from crewaimeat.memory_tools import owner_scope_values
-
-            found = owner_scope_values(coordinator_name, [it.get("key") for it in _items_of(listing)])
-            for job in pending:
-                if found.get(job["pub_key"]) is not None:
-                    job["result"] = str(found[job["pub_key"]])
-                    job["evalctx"] = _parse_evalctx(found.get(f"{job['pub_key']}.evalctx"))
-                    _event(f"Received result from {job['agent']}")
-            if all("result" in j for j in state["jobs"]):
+            _read_results(pending)
+            if all("result" in j for j in state["jobs"]) or waited >= budget:
+                break
+            ended = _own_task_ended()
+            if ended:
                 break
             time.sleep(POLL_SECONDS)
             waited += POLL_SECONDS
@@ -807,9 +984,9 @@ def make_workflow_tools(
         # Rate each worker that delivered (coordinator -> worker, source-grounded). Best-effort.
         for job in state["jobs"]:
             _judge_and_rate(job)
-        parts = []
+        parts = [_ended_note(ended)] if ended else []
         for j in state["jobs"]:
-            body = j.get("result", "[no result within timeout — subtask cancelled]")
+            body = j.get("result", "[no result in the time this run had to wait — subtask cancelled]")
             parts.append(f"### From {j['agent']} — {j['title']}\n{body}")
         return "\n\n".join(parts)
 
@@ -857,7 +1034,8 @@ def make_workflow_tools(
         this after commission_crew and before delegate_subtask. (The crew may still need owner approval
         before it actually runs — collect_results waits for that part.)"""
         waited = 0
-        while waited < timeout:
+        budget = _wait_budget(timeout)
+        while waited < budget:
             if agent_name in _agent_names(_aimeat_call(coordinator_name, "aimeat_agents_list", {})):
                 _event(f"Crew '{agent_name}' is registered")
                 return (
