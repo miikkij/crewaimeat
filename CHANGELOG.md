@@ -4,6 +4,16 @@ Notable changes to crewaimeat. Format loosely follows [Keep a Changelog](https:/
 Dates are the working dates. A change reaches a running fleet only on its next restart, because the
 daemons import the modules at start. `git log` has the measurement behind each entry.
 
+## [Unreleased] — 2026-12-13
+
+### Fixed
+- **A coordinator stops waiting for a subtask the node has ended** (2026-12-13): `delegate_and_wait` and
+  `collect_results` read each pending subtask's own status, which the node now lets the agent that
+  ordered it read (aimeat-protocol 21110f9b1). `failed` or `declined` ends the wait at once and the
+  answer names the status and the node's reason (the outcome message of the task's end event); `done`
+  reads the answer once more. A subtask that ended is not cancelled. A node without the fix refuses the
+  read (403), and the wait goes on as before.
+
 ## [0.10.0] — 2026-12-13 — a run closes in code, a crew calls AI functions, a stopped agent stays stopped, and the lock has no known vulnerability
 
 ### Added

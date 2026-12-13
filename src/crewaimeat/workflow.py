@@ -568,6 +568,43 @@ def make_workflow_tools(
             "work for it and wait for nothing more; stop here and say what you have.]"
         )
 
+    def _subtask_ended(job: dict) -> bool:
+        """Whether the node says the job's subtask has ENDED; if so `job["ended"]` holds (status, reason).
+
+        The node lets the agent that ordered a task read it (aimeat-protocol 21110f9b1); before that a
+        failed subtask was learnt of only when the wait ran out, up to the run's whole limit. The reason
+        is the outcome's message, which the node takes from the task's `failed` / `declined` event. A
+        read that is refused (a node without the fix answers 403, which arrives here as None), gives no
+        status or fails is not the node's word: the wait goes on as before. A `done` subtask has its
+        answer read once more, since the deliverable may land a moment after the status."""
+        resp = _aimeat_call(coordinator_name, "aimeat_task_get", {"task_id": job["tid"]})
+        status = _task_status(resp)
+        if status not in _ENDED_TASK_STATUSES:
+            return False
+        outcome = resp.get("outcome") if isinstance(resp, dict) else None
+        reason = str((outcome or {}).get("message") or "") if isinstance(outcome, dict) else ""
+        if status == "done":
+            _read_results([job])
+        if "result" not in job:
+            job["ended"] = (status, reason)
+            _event(f"Subtask for {job['agent']} ended {status} on the node" + (f": {reason[:120]}" if reason else ""))
+        return True
+
+    def _subtask_ended_text(job: dict) -> str:
+        """What the coordinator's model reads for a subtask the node ended without an answer."""
+        status, reason = job["ended"]
+        where = f"the subtask '{job['title']}' given to {job['agent']} (task {job['tid']})"
+        if status == "done":
+            told = f" Its own words: {reason}" if reason else ""
+            return (
+                f"[{where} is done on the node, but no answer arrived under its key.{told} It is not given "
+                "again: finish with what you have and say which part is missing.]"
+            )
+        return (
+            f"[{where} ended {status} on the node: {reason or '(the node gave no reason)'}. It is not given "
+            "again: finish with what you have, and say which part is missing and why.]"
+        )
+
     @tool("discover_crews")
     def discover_crews() -> str:
         """List the crews available to delegate to, each with a one-line summary AND its reputation:
@@ -745,14 +782,16 @@ def make_workflow_tools(
 
     def _await_job(job: dict) -> str | None:
         """Poll the shared-tag area until this job's deliverable lands. None when it arrived
-        (job['result'] set); otherwise why the wait ended: "timeout", or the ended status the node
-        gives this coordinator's own task."""
+        (job['result'] set); otherwise why the wait ended: "subtask" (the node ended the subtask,
+        `job['ended']`), "timeout", or the ended status the node gives this coordinator's own task."""
         budget = _wait_budget(timeout)
         waited = 0
         while True:
             _read_results([job])
             if "result" in job:
                 return None
+            if _subtask_ended(job):
+                return None if "result" in job else "subtask"
             if waited >= budget:
                 return "timeout"
             ended = _own_task_ended()
@@ -769,7 +808,13 @@ def make_workflow_tools(
         The marker keeps the ids an earlier write put there, and the run's record of its subtasks says
         which were cancelled, so a later run of the same task does not give them again. Returns the
         cancelled ids."""
-        targets = [j for j in (state["jobs"] if jobs is None else jobs) if "result" not in j and j.get("tid")]
+        # A subtask the node has already ended is not cancelled: its end is the worker's, and a marker
+        # for it changes nothing.
+        targets = [
+            j
+            for j in (state["jobs"] if jobs is None else jobs)
+            if "result" not in j and "ended" not in j and j.get("tid")
+        ]
         pending_ids = [j["tid"] for j in targets]
         if not pending_ids:
             return []
@@ -890,6 +935,8 @@ def make_workflow_tools(
         if why is None:
             _judge_and_rate(job)
             return f"Result from {job['agent']} — {job['title']}:\n{job['result']}"
+        if why == "subtask":
+            return _subtask_ended_text(job)  # ended by its worker: nothing to cancel
         _do_cancel_pending([job])
         if why != "timeout":
             return f"[no result from {job['agent']}; its subtask {job['tid']} is cancelled] {_ended_note(why)}"
@@ -964,14 +1011,17 @@ def make_workflow_tools(
         waited = 0
         ended = None
         while True:
-            pending = [j for j in state["jobs"] if "result" not in j]
+            pending = [j for j in state["jobs"] if "result" not in j and "ended" not in j]
             if not pending:
                 break
             # Read the shared tag area with the coordinator's OWN scope. owner_scope=true returns
             # all owner-visible memory across same-owner agents (tags do not gate access), so one
             # list call gathers every worker's deliverable for this run. No token borrowing.
             _read_results(pending)
-            if all("result" in j for j in state["jobs"]) or waited >= budget:
+            for job in pending:
+                if "result" not in job:
+                    _subtask_ended(job)  # the node's word on the subtask itself
+            if all("result" in j or "ended" in j for j in state["jobs"]) or waited >= budget:
                 break
             ended = _own_task_ended()
             if ended:
@@ -986,7 +1036,12 @@ def make_workflow_tools(
             _judge_and_rate(job)
         parts = [_ended_note(ended)] if ended else []
         for j in state["jobs"]:
-            body = j.get("result", "[no result in the time this run had to wait — subtask cancelled]")
+            if "result" in j:
+                body = j["result"]
+            elif "ended" in j:
+                body = _subtask_ended_text(j)
+            else:
+                body = "[no result in the time this run had to wait — subtask cancelled]"
             parts.append(f"### From {j['agent']} — {j['title']}\n{body}")
         return "\n\n".join(parts)
 

@@ -31,8 +31,13 @@ class Node:
         self.calls: list[tuple[str, dict]] = []
         self.created: list[dict] = []
         self.own_status: list[str] = ["active"]  # successive answers for the coordinator's own task
+        # The subtasks' own answers, by task id: a list of successive `aimeat_task_get` answers (the
+        # last one repeats). A subtask with no entry answers None, which is what `_aimeat_call` gives
+        # for a node before aimeat-protocol 21110f9b1 (403 ACCESS_DENIED to the ordering agent).
+        self.sub_reads: dict[str, list] = {}
         self.sleeps = 0
         self.on_sleep = None  # a hook: the worker answering while the coordinator waits
+        self.on_sub_read = None  # a hook: something happening as a subtask's status is read
 
     def call(self, agent_name, tool, payload=None):
         payload = payload or {}
@@ -42,6 +47,14 @@ class Node:
         if tool == "aimeat_task_create":
             self.created.append(payload)
             return {"id": TID if len(self.created) == 1 else f"{len(self.created):08d}-2222-3333-4444-555555555555"}
+        if tool == "aimeat_task_get" and payload.get("task_id") != "task-1":
+            reads = self.sub_reads.get(payload.get("task_id"))
+            if not reads:
+                return None
+            answer = reads.pop(0) if len(reads) > 1 else reads[0]
+            if self.on_sub_read:
+                self.on_sub_read(self)
+            return answer
         if tool == "aimeat_task_get":
             status = self.own_status.pop(0) if len(self.own_status) > 1 else self.own_status[0]
             return {"task": {"id": payload.get("task_id"), "status": status}}
@@ -265,3 +278,82 @@ def test_collect_results_stops_when_the_node_ends_the_coordinators_task(node):
     out = _tool(tools, "collect_results").run()
     assert node.sleeps < 10
     assert "failed" in out
+
+
+# --------------------------------------------------------------------------- #
+# The node's word on the subtask itself (aimeat-protocol 21110f9b1)
+# --------------------------------------------------------------------------- #
+def _task(status, message=None):
+    """An `aimeat_task_get` answer as the node gives it: the task, and for an ended one its outcome,
+    whose message is the one of the task's `failed` / `declined` / completion event."""
+    answer = {"task": {"id": TID, "status": status}}
+    if message is not None:
+        answer["outcome"] = {"state": status, "message": message}
+    return answer
+
+
+def test_a_subtask_the_node_reports_failed_ends_the_wait_before_the_budget(node):
+    """Until the node let the ordering agent read its subtask, a failed subtask was learnt of only
+    when the wait ran out: up to the run's whole limit, waiting for an answer that could not come."""
+    node.sub_reads[TID] = [_task("active"), _task("failed", "the feed did not answer")]
+    out = _delegate(_tools(timeout=3600))
+    assert node.sleeps <= 2, f"the wait went on {node.sleeps} polls after the subtask had failed"
+    assert "failed" in out
+    assert "the feed did not answer" in out
+
+
+def test_a_declined_subtask_returns_the_reason_the_node_gives(node):
+    node.sub_reads[TID] = [_task("declined", "this agent does not write status reports")]
+    out = _delegate(_tools(timeout=3600))
+    assert node.sleeps == 0
+    assert "declined" in out
+    assert "this agent does not write status reports" in out
+
+
+def test_a_subtask_that_already_ended_is_not_cancelled(node):
+    """Completing and failing stay with the agent doing the work; a cancel of an ended task says nothing."""
+    node.sub_reads[TID] = [_task("failed", "it broke")]
+    _delegate(_tools(timeout=3600))
+    assert "agents.cancel.run.task-1" not in node.memory
+
+
+def test_a_done_subtask_has_its_answer_read_once_more(node):
+    """The deliverable may land a moment after the status: done reads the result again at once."""
+    node.sub_reads[TID] = [_task("done", "report written")]
+    node.on_sub_read = lambda n: n.memory.__setitem__(KEY, "the report")
+    out = _delegate(_tools(timeout=3600))
+    assert "the report" in out
+    assert node.sleeps == 0
+
+
+def test_a_done_subtask_with_no_answer_ends_the_wait_and_says_so(node):
+    node.sub_reads[TID] = [_task("done", "report written")]
+    out = _delegate(_tools(timeout=3600))
+    assert node.sleeps == 0
+    assert "done" in out and "no answer" in out
+    assert "agents.cancel.run.task-1" not in node.memory
+
+
+def test_a_refused_subtask_read_keeps_todays_wait(node):
+    """A node before 21110f9b1 answers the ordering agent 403 (None here): not the node's word."""
+    out = _delegate(_tools(timeout=3))
+    assert node.sleeps == 3
+    assert node.memory.get("agents.cancel.run.task-1") == [TID]
+    assert "no result" in out
+
+
+def test_a_subtask_read_with_no_status_keeps_waiting(node):
+    node.sub_reads[TID] = [{"task": {"id": TID}}]
+    node.on_sleep = lambda n: n.memory.__setitem__(KEY, "late but here") if n.sleeps == 2 else None
+    out = _delegate(_tools(timeout=5))
+    assert "late but here" in out
+
+
+def test_collect_results_stops_waiting_for_a_subtask_that_failed(node):
+    tools = _tools(timeout=3600)
+    _tool(tools, "delegate_subtask").run(target_agent="reporter", title="Status report", instruction="report")
+    node.sub_reads[TID] = [_task("active"), _task("failed", "the feed did not answer")]
+    out = _tool(tools, "collect_results").run()
+    assert node.sleeps <= 2
+    assert "failed" in out and "the feed did not answer" in out
+    assert "agents.cancel.run.task-1" not in node.memory
