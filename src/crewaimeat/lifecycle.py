@@ -29,6 +29,14 @@ tool; this module closes the task through /local/call, which the package does no
 callback keeps the model that answered the deliverable's last call and the completion sends it. Only a
 run where a model ran reports one: the deterministic `on_task` path and the smoke test send none,
 because naming a model for work no model did would be a false record (the node does not verify it).
+
+A CONNECTOR THAT DOES NOT KNOW THE TWO FIELDS REFUSES THEM. Connector 4.4.0's /local/call answers a field
+it does not take with UNKNOWN_PARAMETER and does nothing; it does not drop it. From 2026-12-09 16:00 to
+2026-12-13 17:20 (when the fleet start installed 4.7.0, which takes them) every model run on the fleet
+did its work and then failed at the close, 84 tasks of 16 agents. So the completion asks for the node's
+own answer, and when the connector names exactly `model` and/or `provider` as what it does not take, it
+says so in the log and completes once more without them: the task is closed, and only the model line of
+its record is missing, which an older connector could never carry. Any other refusal fails as before.
 """
 
 from __future__ import annotations
@@ -267,6 +275,28 @@ def refusal_summary(refusals: list[dict]) -> str:
         + f". {_WHERE_THE_OWNER_GIVES_IT[0].upper()}{_WHERE_THE_OWNER_GIVES_IT[1:]}, and then the task can run again."
         + token
     )
+
+
+# The completion fields this process's connector refused by name (see the module docstring). Process-wide,
+# because the connector is: a resident fleet thread completes many tasks through the same daemon.
+_RUN_MODEL_FIELDS = frozenset({"model", "provider"})
+_FIELDS_THE_CONNECTOR_REFUSED: set[str] = set()
+
+
+def _refused_run_model_fields(answer: object) -> set[str]:
+    """The run-model fields a connector's UNKNOWN_PARAMETER answer names, when it names nothing else."""
+    if not isinstance(answer, dict) or answer.get("ok") is not False:
+        return set()
+    err = answer.get("error")
+    if not isinstance(err, dict) or err.get("code") != "UNKNOWN_PARAMETER":
+        return set()
+    unknown = {str(p) for p in err.get("unknown_parameters") or []}
+    return unknown if unknown and unknown <= _RUN_MODEL_FIELDS else set()
+
+
+def _is_verdict(answer: object) -> bool:
+    """A settled refusal (the envelope `return_error=True` hands back), as opposed to the call's data."""
+    return isinstance(answer, dict) and answer.get("ok") is False and "error" in answer
 
 
 @dataclass
@@ -547,11 +577,27 @@ class LifecycleCallbacks:
             if outcome:
                 payload["message"] = outcome[1]  # the run's own closing line, for the person
             payload["message"] += unchecked
-            # The model that served the deliverable (see the module docstring). A connector before
-            # aimeat 4.5.0 leaves the two fields out of the request; a node before 2026-12-08 ignores them.
-            if ran_on:
-                payload.update(ran_on)
-            res = self.call(agent_name, "aimeat_task_complete", payload)
+            # The model that served the deliverable (see the module docstring). A connector that does not
+            # take the two fields REFUSES them (4.4.0); a node before 2026-12-08 ignores them.
+            sent = {k: v for k, v in (ran_on or {}).items() if k not in _FIELDS_THE_CONNECTOR_REFUSED}
+            if sent:
+                payload.update(sent)
+                res = self.call(agent_name, "aimeat_task_complete", payload, return_error=True)
+                refused = _refused_run_model_fields(res)
+                if refused:
+                    _FIELDS_THE_CONNECTOR_REFUSED.update(refused)
+                    print(
+                        f"[{agent_name}] the connector does not take {', '.join(sorted(refused))} on "
+                        f"aimeat_task_complete (UNKNOWN_PARAMETER); completing {tid} without "
+                        f"{'it' if len(refused) == 1 else 'them'}. Connector 4.5.0 or later carries the model.",
+                        file=sys.stderr,
+                    )
+                    payload = {k: v for k, v in payload.items() if k not in refused}
+                    res = self.call(agent_name, "aimeat_task_complete", payload, return_error=True)
+                if _is_verdict(res):
+                    res = None  # the transport already printed the node's own answer
+            else:
+                res = self.call(agent_name, "aimeat_task_complete", payload)
             if res is None:
                 if ran_on and self.run_models is not None:
                     self.run_models[tid] = ran_on  # kept for the retry, as the deliverable key is

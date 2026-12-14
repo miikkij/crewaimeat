@@ -256,6 +256,85 @@ def test_completion_retry_keeps_the_model():
     assert models == {}
 
 
+def _connector_refuses(*unknown):
+    """The envelope connector 4.4.0's /local/call answered (2026-12-09 to 12-13, 133 times in the fleet)."""
+    return {
+        "ok": False,
+        "error": {
+            "code": "UNKNOWN_PARAMETER",
+            "message": f'aimeat_task_complete does not take "{unknown[0]}".',
+            "unknown_parameters": list(unknown),
+            "accepted_parameters": ["agent_name", "deliverable_key", "message", "summary", "task_id"],
+        },
+        "http_status": 400,
+    }
+
+
+def _completing(*complete_answers):
+    """A call stand-in: the listed answers for aimeat_task_complete in turn, {"ok": True} for the rest."""
+    answers = list(complete_answers)
+
+    def _answer(agent, tool, payload, **_kw):
+        if tool == "aimeat_task_complete":
+            return answers.pop(0) if len(answers) > 1 else answers[0]
+        return {"ok": True}
+
+    return Mock(side_effect=_answer)
+
+
+@pytest.fixture
+def _fresh_connector_memory():
+    from crewaimeat import lifecycle
+
+    lifecycle._FIELDS_THE_CONNECTOR_REFUSED.clear()
+    yield
+    lifecycle._FIELDS_THE_CONNECTOR_REFUSED.clear()
+
+
+def test_a_connector_that_does_not_take_the_model_still_completes_the_task(_fresh_connector_memory):
+    """Connector 4.4.0 REFUSES a field it does not know; it does not drop it. From 2026-12-09 16:00 to
+    12-13 every model run of the fleet did its work and then failed at the close on `model`: 84 tasks."""
+    call = _completing(_connector_refuses("model"), {"ok": True})
+    lc = LifecycleCallbacks(call, lambda _: None, Mock(), {}, run_models={})
+    _published_run(lc)
+    lc.complete_callback("agent", "task", "own")(None)
+    completes = [c.args[2] for c in call.call_args_list if c.args[1] == "aimeat_task_complete"]
+    assert len(completes) == 2
+    assert completes[0]["model"] == "openrouter/deepseek/deepseek-v4-pro"
+    assert "model" not in completes[1] and "provider" not in completes[1]
+    assert completes[1]["task_id"] == "task"
+
+
+def test_the_same_process_leaves_the_refused_field_out_from_then_on(_fresh_connector_memory):
+    call = _completing(_connector_refuses("model", "provider"), {"ok": True})
+    lc = LifecycleCallbacks(call, lambda _: None, Mock(), {}, run_models={})
+    _published_run(lc, "t1", ectx={"model": "m", "served_model": "m", "served_provider": "p"})
+    lc.complete_callback("agent", "t1", "own")(None)
+    _published_run(lc, "t2", ectx={"model": "m", "served_model": "m", "served_provider": "p"})
+    lc.complete_callback("agent", "t2", "own")(None)
+    completes = [c.args[2] for c in call.call_args_list if c.args[1] == "aimeat_task_complete"]
+    assert len(completes) == 3  # t1 refused, t1 again, t2 once
+    assert "model" not in completes[2] and "provider" not in completes[2]
+
+
+def test_a_refusal_of_another_field_still_fails_the_close(_fresh_connector_memory):
+    call = _completing(_connector_refuses("deliverable_key"))
+    lc = LifecycleCallbacks(call, lambda _: None, Mock(), {}, run_models={})
+    _published_run(lc)
+    with pytest.raises(RuntimeError, match="completion failed"):
+        lc.complete_callback("agent", "task", "own")(None)
+    assert [c.args[1] for c in call.call_args_list].count("aimeat_task_complete") == 1
+
+
+def test_another_verdict_still_fails_the_close(_fresh_connector_memory):
+    call = _completing({"ok": False, "error": {"code": "INVALID_STATE", "message": "Only active tasks"}})
+    lc = LifecycleCallbacks(call, lambda _: None, Mock(), {}, run_models={})
+    _published_run(lc)
+    with pytest.raises(RuntimeError, match="completion failed"):
+        lc.complete_callback("agent", "task", "own")(None)
+    assert [c.args[1] for c in call.call_args_list].count("aimeat_task_complete") == 1
+
+
 def test_failed_run_forgets_the_model():
     from crewaimeat.lifecycle import note_outcome
 
