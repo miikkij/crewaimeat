@@ -151,8 +151,14 @@ def home(place, monkeypatch):
     """conftest gives every test its own empty AIMEAT_HOME; this test works in the place's."""
     monkeypatch.setenv("AIMEAT_HOME", str(place["home"]))
     from crewaimeat import aimeat_crew
+    from crewaimeat import capability_test as ct
 
     aimeat_crew._serve_reset()
+    # The first worker drives Hello Integration, and that start also takes the node's capability test,
+    # one step of which is the crew's MODEL (`_maybe_take_capability_test`). This test measures the
+    # planning of a waiting task and calls no model; the marker the runtime itself writes says the test
+    # was already taken here, so the start leaves it alone.
+    ct.mark(AGENT, "not this test's subject: test_replan_live measures planning, with no model")
     return place
 
 
