@@ -4,6 +4,20 @@ Notable changes to crewaimeat. Format loosely follows [Keep a Changelog](https:/
 Dates are the working dates. A change reaches a running fleet only on its next restart, because the
 daemons import the modules at start. `git log` has the measurement behind each entry.
 
+## [Unreleased] — 2026-12-14
+
+### Fixed
+- **A task closes on a connector that does not take the run's model** (2026-12-14): connector 4.4.0
+  refuses `model` and `provider` on `aimeat_task_complete` (UNKNOWN_PARAMETER) instead of dropping them,
+  so from 2026-12-09 16:00 to 2026-12-13 17:20, when the fleet start installed 4.7.0, every model run on
+  the fleet did its work and failed at the close: 84 tasks of 16 agents. When the connector names exactly
+  those fields, the completion says so in the log and completes once more without them, and the process
+  leaves them out from then on. Any other refusal fails the close as before.
+- **A one-tool crew takes a call of its tool written in the request** (2026-12-14): `Call scan_hn(hours=48)
+  ONCE ...` and `Call draft_opportunities(limit=5) ONCE ...` went to the model, because the rule left a
+  number it does not read. Where the rule gives up, the one written call with literal arguments the tool
+  declares is taken; a request the rule already settles is read as before.
+
 ## [0.10.1] — 2026-12-13 — a coordinator stops waiting for a subtask that has ended
 
 ### Fixed

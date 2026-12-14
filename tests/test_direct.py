@@ -107,6 +107,82 @@ def test_one_tool_answers_none_without_calling_anything():
     assert on_task(_task("scan top 10 since 3 days")) is None and seen == []
 
 
+# ── a call of the crew's own tool, written in the request ─────────────────────────────────────────
+# The scheduled requests of 2026-12-13 (fleet logs): both went to the model, because the rule left a
+# number it does not read ("hours=48" is not "48 h"; "fit>=3" describes the tool, which applies it).
+LISTENER_REQUEST = (
+    "Call scan_hn(hours=48) ONCE to scan Hacker News for AIMEAT-relevant discussions (agent memory, "
+    "multi-agent, agent infrastructure, CrewAI). It writes new opportunity records into the Social Radar "
+    "workspace and a ranked radar to logs + memory some.radar.latest. Scanning only - never post or contact anyone."
+)
+ANALYST_REQUEST = (
+    "Call draft_opportunities(limit=5) ONCE to read fresh opportunities in the Social Radar workspace and draft "
+    "a value-first reply-draft (status=draft) for each worth-it one (new, fit>=3, not hostile, not already "
+    "drafted). Follow the playbook: value first, disclose builder, mention AIMEAT only when it truly fits, "
+    "never astroturf. A human reviews + approves + posts - never post or contact anyone."
+)
+
+
+def _schema_tool(name: str, seen: list, *params: str):
+    """A tool with the parameters it takes, as a crewai tool carries them (args_schema.model_fields)."""
+    t = _tool(name, seen)
+    t.args_schema = SimpleNamespace(model_fields=dict.fromkeys(params))
+    return t
+
+
+def test_the_listeners_scheduled_request_runs_in_code():
+    seen: list = []
+    on_task = direct.one_tool(lambda: [_schema_tool("scan_hn", seen, "hours", "limit")], "scan_hn", direct.window_hours)
+    assert on_task(_task(LISTENER_REQUEST)) is not None
+    assert seen == [{"hours": 48}]
+
+
+def test_the_analysts_scheduled_request_runs_in_code():
+    seen: list = []
+    on_task = direct.one_tool(
+        lambda: [_schema_tool("draft_opportunities", seen, "limit")], "draft_opportunities", direct.draft_limit
+    )
+    assert on_task(_task(ANALYST_REQUEST)) is not None
+    assert seen == [{"limit": 5}]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Call scan_hn(hours=48) and then scan_hn(hours=24)",  # two different calls
+        "Call scan_hn(days=2) for the last two days",  # a parameter the tool does not take
+        "Call scan_hn(hours=48, limit=top) once",  # not a literal
+        "Call scan_hn(hours=48, hours=24) once",  # the same name twice
+        "Scan the last 3 days of HN",  # no call: the rule's own answer (None) stands
+    ],
+)
+def test_a_call_the_rule_cannot_trust_goes_to_the_model(text):
+    seen: list = []
+    on_task = direct.one_tool(lambda: [_schema_tool("scan_hn", seen, "hours", "limit")], "scan_hn", direct.window_hours)
+    assert on_task(_task(text)) is None and seen == []
+
+
+def test_a_request_the_rule_already_reads_is_read_as_before():
+    """The written call is consulted only where the rule gave up: nothing that ran in code changes."""
+    seen: list = []
+    on_task = direct.one_tool(lambda: [_schema_tool("scan_hn", seen, "hours", "limit")], "scan_hn", direct.window_hours)
+    on_task(_task("scan last 24h"))
+    assert seen == [{"hours": 24}]
+
+
+def test_a_tool_whose_parameters_are_unknown_takes_no_written_call():
+    seen: list = []
+    on_task = direct.one_tool(lambda: [_tool("scan_hn", seen)], "scan_hn", direct.window_hours)
+    assert on_task(_task(LISTENER_REQUEST)) is None and seen == []
+
+
+def test_called_args_reads_literals():
+    assert direct.called_args('x(a=1, b="two", c=true, d=2.5)', "x") == {"a": 1, "b": "two", "c": True, "d": 2.5}
+    assert direct.called_args("call x() once", "x") == {}
+    assert direct.called_args("call prefix_x(a=1)", "x") is None
+    assert direct.called_args("x(a=1) and x(a=1) again", "x") == {"a": 1}  # the same call twice is one call
+
+
 def test_a_missing_tool_is_a_loud_failure():
     with pytest.raises(LookupError):
         direct.one_tool(lambda: [], "scan_hn", direct.no_args)(_task())

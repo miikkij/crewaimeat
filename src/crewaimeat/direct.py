@@ -184,16 +184,65 @@ def find_tool(tools: Iterable[Any], name: str) -> Any:
     raise LookupError(f"no tool named {name!r} in the crew's own tool list")
 
 
+_CALL_ARG = re.compile(r"\s*([A-Za-z_]\w*)\s*=\s*(\"[^\"]*\"|'[^']*'|-?\d+(?:\.\d+)?|true|false|True|False)\s*")
+
+
+def _literal(v: str) -> Any:
+    if v[0] in "\"'":
+        return v[1:-1]
+    if v in ("true", "True", "false", "False"):
+        return v.lower() == "true"
+    return float(v) if "." in v else int(v)
+
+
+def called_args(text: str, tool_name: str) -> dict[str, Any] | None:
+    """The arguments of a call of `tool_name` written in the request (`scan_hn(hours=48)`), when there
+    is exactly one such call (written once or repeated word for word) and every argument is a literal
+    (a number, a quoted string, true or false). None otherwise: no call, two different calls, a name
+    given twice, or anything that is not a literal."""
+    calls = {c.strip() for c in re.findall(rf"(?<![\w.]){re.escape(tool_name)}\s*\(([^()]*)\)", text)}
+    if len(calls) != 1:
+        return None
+    inner = calls.pop()
+    out: dict[str, Any] = {}
+    for part in inner.split(",") if inner else []:
+        m = _CALL_ARG.fullmatch(part)
+        if not m or m.group(1) in out:
+            return None
+        out[m.group(1)] = _literal(m.group(2))
+    return out
+
+
+def _takes(tool: Any, kwargs: dict) -> bool:
+    """Whether the tool declares every one of these parameters (a crewai tool's args_schema). A tool
+    that declares none here is not trusted with a written call."""
+    fields = getattr(getattr(tool, "args_schema", None), "model_fields", None)
+    return isinstance(fields, dict) and set(kwargs) <= set(fields)
+
+
 def one_tool(make_tools: Callable[[], Iterable[Any]], tool_name: str, args: Callable[[dict], dict | None]) -> OnTask:
     """An `on_task` that calls the crew's own `tool_name` once with `args(task)`, or answers None (the
-    model decides) when `args` cannot settle the request. A tool that raises fails the task, as it did
-    when the agent called it."""
+    model decides) when the request cannot be settled. A tool that raises fails the task, as it did
+    when the agent called it.
+
+    A CALL OF THE TOOL WRITTEN IN THE REQUEST IS THE REQUEST'S OWN ANSWER (2026-12-14). Where `args`
+    gives up, a request that spells the call (`Call scan_hn(hours=48) ONCE ...`) is taken at its word
+    when the call is the only one, its arguments are literals and the tool declares every one of them.
+    The scheduled requests of some-listener and some-analyst both went to the model on 2026-12-13: the
+    rule left "48" (written as hours=48, not "48 h") and "fit>=3" (the tool's own filter, described)
+    unread. A request the rule already settles is read exactly as before."""
 
     def on_task(task: dict) -> str | None:
         kwargs = args(task)
-        if kwargs is None:
+        if kwargs is not None:
+            return call_tool(find_tool(make_tools(), tool_name), **kwargs)
+        written = called_args(task_text(task), tool_name)
+        if written is None:
             return None
-        return call_tool(find_tool(make_tools(), tool_name), **kwargs)
+        tool = find_tool(make_tools(), tool_name)
+        if not _takes(tool, written):
+            return None
+        return call_tool(tool, **written)
 
     return on_task
 
