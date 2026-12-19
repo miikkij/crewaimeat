@@ -13,6 +13,15 @@ daemons import the modules at start. `git log` has the measurement behind each e
   stayed on the September heads after the owner's choice.
 
 ### Fixed
+- **The weekly market scan reads every query, researches only competitors, and refuses an off-topic
+  run** (2026-12-19, owner 2026-12-12: `aimeat-weekly` researched travel agencies and news sites). The
+  sweep stopped at twelve pages and took four per search, so the first two queries filled the sample;
+  every query is asked now and the pages are taken one per query in turn. The analyst listed every
+  company a source mentioned and each became a company research; it now lists a company that competes
+  in the segment or sells to its buyers, with its source, and one from an off-topic source is not
+  queued. And the analyst says of each source whether it is on the topic: when more than half are not,
+  nothing is published and the request's `error` holds the count and each query with what it brought,
+  whole (it was cut at 300 characters).
 - **A task closes on a connector that does not take the run's model** (2026-12-14): connector 4.4.0
   refuses `model` and `provider` on `aimeat_task_complete` (UNKNOWN_PARAMETER) instead of dropping them,
   so from 2026-12-09 16:00 to 2026-12-13 17:20, when the fleet start installed 4.7.0, every model run on

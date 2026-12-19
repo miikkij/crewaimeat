@@ -21,11 +21,26 @@ Contract:
 Deterministic pipeline: build queries from the parameters -> SearXNG (general + news) ->
 trafilatura-fetch the top pages -> ONE analyst distill (coding profile) with a parameterized
 prompt -> write the document. Served by web-researcher (its second contract besides `research`).
+
+THREE THINGS THE WEEKLY SCAN `aimeat-weekly` GOT WRONG (owner, 2026-12-12: it researched travel agencies
+and news sites), and what holds each now:
+
+  * The twelve sources came from the first queries. The sweep stopped at twelve pages and took four
+    per search, so two queries filled it and the rest were never asked. Every query is asked now, and
+    the pages are taken one per query in turn (`_sweep`).
+  * Every company a source mentioned got its own company research. The analyst now lists only a
+    company that competes in the segment or sells to its buyers, with the source it read it in, and a
+    company whose source is off the topic is not queued (`_split_companies`).
+  * An analysis was published from sources that were not about the segment. The analyst says of each
+    source whether it is on the topic. When more than half are not, nothing is published: the run fails
+    with the count and with each query and what it brought, so the queries can be corrected
+    (`off_topic_reason`). Judging a source is the model's work; counting and refusing is code.
 """
 
 from __future__ import annotations
 
 import datetime
+import re
 import sys
 
 from crewai.tools import tool
@@ -40,6 +55,8 @@ IN_SPACE, IN_NS = "market-scan-request", "shared.market_scan_requests"
 OUT_SPACE, OUT_NS = "market-scan", "shared.market_scans"  # a DOCUMENT space
 
 _PROCESSED: set[str] = set()  # per-run runaway guard (canon rule 5; output-dedup is primary)
+
+MAX_SOURCES = 12  # pages one analysis reads
 
 CONTRACT = {
     "id": "market-scan",
@@ -90,27 +107,49 @@ def _build_queries(segment: str, area: str) -> list[str]:
     ]
 
 
-def _sweep(queries: list[str], lang: str) -> list[str]:
-    """SearXNG (general + week-news) -> trafilatura -> up to 8 source docs."""
+def _candidates(query: str, lang: str) -> list[str]:
+    """One query's pages from SearXNG, general then the last month, each address once."""
     from crewaimeat.fetch_pipeline import _searxng_urls
 
-    docs: list[str] = []
+    urls: list[str] = []
+    for time_range in ("", "month"):
+        for u in _searxng_urls(query, lang, time_range, n=4):
+            if u not in urls:
+                urls.append(u)
+    return urls
+
+
+def _page_text(url: str) -> str:
+    try:
+        return _trafilatura_text(url) or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _sweep(queries: list[str], lang: str) -> list[tuple[str, str, str]]:
+    """SearXNG -> trafilatura -> up to MAX_SOURCES pages as (query, url, text), shared between the queries.
+
+    Every query is asked, and the pages are taken one per query in turn: a query whose page is unusable
+    (unreadable, or under 400 characters) gives its next one in the same turn. A query that runs out
+    leaves its share to the others. Two searches per query, so a scan of six queries asks the shared
+    engine twelve times, once a week."""
+    queues = [(q, _candidates(q, lang)) for q in queries]
     seen: set[str] = set()
-    for q in queries:
-        for time_range in ("", "month"):
-            for u in _searxng_urls(q, lang, time_range, n=4):
-                if u in seen or len(docs) >= 12:
+    sources: list[tuple[str, str, str]] = []
+    while len(sources) < MAX_SOURCES and any(urls for _, urls in queues):
+        for query, urls in queues:
+            if len(sources) >= MAX_SOURCES:
+                break
+            while urls:
+                u = urls.pop(0)
+                if u in seen:
                     continue
                 seen.add(u)
-                try:
-                    txt = _trafilatura_text(u)
-                except Exception:  # noqa: BLE001
-                    txt = ""
-                if txt and len(txt) > 400:
-                    docs.append(f"[{u}]\n{txt[:2600]}")
-            if len(docs) >= 12:
-                break
-    return docs
+                txt = _page_text(u)
+                if len(txt) > 400:
+                    sources.append((query, u, txt[:2600]))
+                    break
+    return sources
 
 
 def run_market_scan(
@@ -118,16 +157,18 @@ def run_market_scan(
 ) -> tuple[str | None, str]:
     """One parameterized scan -> (markdown analysis | None, error)."""
     qs = [q for q in (queries or []) if isinstance(q, str) and q.strip()] or _build_queries(segment, area)
-    docs = _sweep(qs, lang)
-    if not docs:
+    sources = _sweep(qs, lang)
+    if not sources:
         return None, "no usable sources found for this segment/area (check SEARXNG_URL / queries)"
+    docs = [f"[{i}] {url}\n{text}" for i, (_query, url, text) in enumerate(sources, 1)]
     offer_block = f"\nMEIDÄN TARJOOMA (positioi tätä vasten):\n{our_offer}\n" if our_offer else ""
     out_lang = "suomeksi" if lang == "fi" else "in English"
     prompt = (
         f"Olet tarkka markkina-analyytikko. Segmentti: {segment}."
         + (f" Alue: {area}." if area else "")
         + offer_block
-        + "\n\nLÄHTEET:\n\n"
+        + "\n\nLÄHTEET (numeroitu; haku on tuonut ne, joten osa voi olla AIHEEN ULKOPUOLELTA: lähde, joka ei "
+        "kerro tästä segmentistä, sen toimijoista eikä sen ostajista. Älä käytä sellaista lähdettä analyysissa):\n\n"
         + "\n\n".join(docs)
         + f"\n\nKirjoita {out_lang} markdown-analyysi TÄSMÄLLEEN näillä osioilla:\n"
         "## Ketkä täällä pelaavat\n(per toimija: kuka, mitä myy, MITEN MYY — inbound-yhteydenotto / "
@@ -148,21 +189,79 @@ def run_market_scan(
         "## Signaalit ja seuraavat askeleet\n(2-4 bullettia: tärkeimmät signaalit + mitä kannattaa tehdä seuraavaksi)\n\n"
         "Käytä VAIN lähteiden faktoja toimijoista ja hinnoista; jokainen toimijaväite saa lähde-URLin. "
         "Älä keksi toimijoita, hintoja tai talouslukuja — sano suoraan jos tieto ei ilmene lähteistä.\n\n"
-        "AIVAN LOPUKSI listaa jokainen analyysissä mainittu YRITYS (ei tuote/alusta — vain yritykset) "
-        "omalla rivillään täsmälleen muodossa:\nCOMPANY: <yrityksen nimi>"
+        "AIVAN LOPUKSI kaksi koneluettavaa listaa, jokainen rivi omalla rivillään täsmälleen näissä muodoissa.\n"
+        "Yksi rivi JOKAISESTA lähteestä, numerolla:\n"
+        "SOURCE: <lähteen numero> | on-topic\n"
+        "SOURCE: <lähteen numero> | off-topic\n"
+        "Ja yksi rivi jokaisesta YRITYKSESTÄ, joka kilpailee tässä segmentissä tai myy sen ostajille, sekä "
+        "sen lähteen numero, josta luit sen (ei yritystä, joka vain mainitaan ohimennen; ei tuotetta tai "
+        "alustaa; ei yritystä aiheen ulkopuolisesta lähteestä):\n"
+        "COMPANY: <yrityksen nimi> | <lähteen numero>"
     )
     llm = get_llm(for_tool_use=False, temperature=0.3, agent_name="research-contract")
     md = (llm.call([{"role": "user", "content": prompt}]) or "").strip()
-    return (md or None), ("" if md else "analyst returned empty output")
+    if not md:
+        return None, "analyst returned empty output"
+    verdicts = _source_verdicts(md)
+    if not verdicts:
+        print(f"[{AGENT}] market-scan: the analyst marked no source on or off the topic", file=sys.stderr)
+    refusal = off_topic_reason(sources, {n for n, on_topic in verdicts.items() if not on_topic})
+    if refusal:
+        return None, refusal
+    return md, ""
 
 
-_COMPANY_LINE = __import__("re").compile(r"^COMPANY:\s*(.+?)\s*$", __import__("re").MULTILINE)
+_SOURCE_LINE = re.compile(r"^SOURCE:\s*\[?(\d+)\]?\s*\|\s*(on-topic|off-topic)\s*$", re.MULTILINE | re.IGNORECASE)
+_COMPANY_LINE = re.compile(r"^COMPANY:\s*(.+?)\s*$", re.MULTILINE)
+
+
+def _source_verdicts(md: str) -> dict[int, bool]:
+    """The analyst's SOURCE lines: source number -> True when it is on the topic."""
+    return {int(n): verdict.lower() == "on-topic" for n, verdict in _SOURCE_LINE.findall(md)}
+
+
+def off_topic_reason(sources: list[tuple[str, str, str]], off: set[int]) -> str:
+    """Why this scan is not published, or "" when it is: more than half of its sources are off the topic.
+
+    A source the analyst said nothing of counts as on the topic: no word is not a verdict. The reason
+    names every query with how many of its sources were off, which is what a person corrects."""
+    off = {n for n in off if 1 <= n <= len(sources)}
+    if len(off) * 2 <= len(sources):
+        return ""
+    per_query: dict[str, list[int]] = {}
+    for i, (query, _url, _text) in enumerate(sources, 1):
+        counts = per_query.setdefault(query, [0, 0])
+        counts[1] += 1
+        if i in off:
+            counts[0] += 1
+    brought = "; ".join(f"'{q}' {bad} of {n}" for q, (bad, n) in per_query.items())
+    return (
+        f"{len(off)} of {len(sources)} sources were off the topic, so no analysis was published. "
+        f"Off-topic sources per query: {brought}. Correct the queries of this request."
+    )
 
 
 def _split_companies(md: str) -> tuple[str, list[str]]:
-    """Strip the machine-readable COMPANY: lines from the analysis -> (clean_md, company names)."""
-    companies = [m.strip() for m in _COMPANY_LINE.findall(md) if m.strip()]
-    clean = _COMPANY_LINE.sub("", md).rstrip()
+    """Take the machine-readable SOURCE and COMPANY lines out of the analysis -> (clean_md, companies).
+
+    A company is returned for its own research only when the analyst named the source it was read in
+    and that source is not off the topic. One named with no source, or only from off-topic sources, is
+    said in the log and left out: each returned name starts a research run of its own."""
+    off = {n for n, on_topic in _source_verdicts(md).items() if not on_topic}
+    companies: list[str] = []
+    for line in _COMPANY_LINE.findall(md):
+        name, _, cited = line.rpartition("|")
+        numbers = {int(n) for n in re.findall(r"\d+", cited)} if name else set()
+        name = (name or line).strip()
+        if not name:
+            continue
+        if not numbers:
+            print(f"[{AGENT}] market-scan: '{name}' is listed with no source, not queued", file=sys.stderr)
+        elif numbers <= off:
+            print(f"[{AGENT}] market-scan: '{name}' comes from an off-topic source, not queued", file=sys.stderr)
+        else:
+            companies.append(name)
+    clean = _COMPANY_LINE.sub("", _SOURCE_LINE.sub("", md)).rstrip()
     return clean, list(dict.fromkeys(companies))  # dedup, keep order
 
 
@@ -279,7 +378,7 @@ def process_market_scans(max_items: int = 2, targets: list[tuple[str, str]] | No
                     wid,
                     req,
                     status="failed" if not recurring else "active",
-                    error=err[:300],
+                    error=err,
                     **({"last_run": now.isoformat()} if recurring else {}),
                 )
                 failed += 1
