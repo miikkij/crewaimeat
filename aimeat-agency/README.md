@@ -2,7 +2,7 @@
 
 A downloadable desktop app for people who **describe agents instead of coding them**: describe an agent
 in your own words, connect it to any AIMEAT instance, and watch it run. No terminal and no JSON.
-Current version **2.0.1**.
+Current version **2.1.0**.
 
 It is a **thin Tauri shell over a local Python cockpit**, `crewaimeat.aimeatagency` (FastAPI). The agent's
 definition lives on the AIMEAT node (`crews.registry.<agent>`); the app does only what needs the

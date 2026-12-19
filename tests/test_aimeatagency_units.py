@@ -339,7 +339,7 @@ def test_children_never_get_the_other_providers(monkeypatch):
 
 def test_healthz_is_open_and_says_the_version():
     r = _client().get("/healthz")
-    assert r.status_code == 200 and r.json() == {"ok": True, "version": "2.0.1"}
+    assert r.status_code == 200 and r.json() == {"ok": True, "version": "2.1.0"}
 
 
 def test_the_cockpit_says_the_version_the_installer_is_built_as():

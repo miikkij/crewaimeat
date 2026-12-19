@@ -7,6 +7,13 @@ daemons import the modules at start. `git log` has the measurement behind each e
 ## [Unreleased] — 2026-12-19
 
 ### Changed
+- **aimeat-agency 2.1.0** (2026-12-19): the installer of main as it stands. Since 2.0.1 (built from
+  the tree of 2026-12-07): the cockpit package is `crewaimeat.aimeatagency` and the 0.8.x cockpit is
+  out of the package; a task run is closed in code and a message is answered in code; a crew can call
+  a node AI function; a new agent takes the node's capability test at its first start; a stopped agent
+  starts nothing; and the fixes of 2026-12-14 and 2026-12-19 listed below. An update from 2.0.1 keeps
+  the person's `.aimeat` and `.venv`; the old `agency` and `agency2` folders stay in the runtime
+  directory unused, because the copy adds and overwrites and removes nothing.
 - **`llm_providers.example.json` names the models of 2026-12-10** (2026-12-19): `news` is headed by
   `deepseek/deepseek-v4.1-flash`, `content`, `coding`, `content-free` and `image` by
   `qwen/qwen4-35b-a3b`, and each profile keeps the head it had as its first fallback. The example had
