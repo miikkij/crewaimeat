@@ -12,13 +12,17 @@
   "default": "content-free",
   "profiles": {
     "content": {
-      "_use": "English prose: features, research, briefings. grok is strong at prose, weak at code and at Finnish.",
+      "_use": "English prose: features, research, briefings. qwen4-35b-a3b leads (the owner's choice of 2026-12-10); DeepSeek V4 Pro, the head before it, is the first fallback. grok is strong at prose, weak at code and at Finnish, and sits lower.",
       "providers": [
         {
           "name": "openrouter-paid",
           "type": "openrouter",
           "api_key_env": "OPENROUTER_API_KEY",
           "models": [
+            {
+              "id": "qwen/qwen4-35b-a3b",
+              "context": 1048576
+            },
             {
               "id": "deepseek/deepseek-v4-pro",
               "context": 1048576
@@ -79,13 +83,17 @@
       ]
     },
     "news": {
-      "_use": "Finnish prose (the Sanomat newspaper). DeepSeek V4 Pro writes it best; gpt-oss-120b is the cheap fallback.",
+      "_use": "Finnish prose (the Sanomat newspaper). deepseek-v4.1-flash leads (the owner's choice of 2026-12-10): in one probe it wrote a clean Finnish lede where qwen4-35b-a3b left placeholders, which is why Finnish is not on qwen4. DeepSeek V4 Pro, the head before it, is the first fallback; gpt-oss-120b is the cheap one.",
       "providers": [
         {
           "name": "openrouter-paid",
           "type": "openrouter",
           "api_key_env": "OPENROUTER_API_KEY",
           "models": [
+            {
+              "id": "deepseek/deepseek-v4.1-flash",
+              "context": 1048576
+            },
             {
               "id": "deepseek/deepseek-v4-pro",
               "context": 1048576
@@ -121,13 +129,17 @@
       ]
     },
     "coding": {
-      "_use": "app / cortex / crew-forge / web-tester crews. Never grok here. Slot your strongest coder first; the free meta-router is a late fallback.",
+      "_use": "app / cortex / crew-forge / web-tester crews. Never grok here. qwen4-35b-a3b leads (the owner's choice of 2026-12-10); DeepSeek V4 Pro, the head before it, is the first fallback; the free meta-router is a late fallback.",
       "providers": [
         {
           "name": "openrouter-paid",
           "type": "openrouter",
           "api_key_env": "OPENROUTER_API_KEY",
           "models": [
+            {
+              "id": "qwen/qwen4-35b-a3b",
+              "context": 1048576
+            },
             {
               "id": "deepseek/deepseek-v4-pro",
               "context": 1048576
@@ -175,13 +187,17 @@
       ]
     },
     "content-free": {
-      "_use": "Cheap default for everything else: gpt-oss-120b leads, OpenRouter's free meta-router (picks a free model per call) falls back.",
+      "_use": "Cheap default for everything else: qwen4-35b-a3b leads (the owner's choice of 2026-12-10), gpt-oss-120b, the head before it, is the first fallback, and OpenRouter's free meta-router (picks a free model per call) comes after.",
       "providers": [
         {
           "name": "openrouter-cheap",
           "type": "openrouter",
           "api_key_env": "OPENROUTER_API_KEY",
           "models": [
+            {
+              "id": "qwen/qwen4-35b-a3b",
+              "context": 1048576
+            },
             {
               "id": "openai/gpt-oss-120b",
               "context": 131072
@@ -213,13 +229,17 @@
       ]
     },
     "image": {
-      "_use": "The live image services (image-maker, image-scout): the model writes the prompt, the image comes from the image API. Fast first.",
+      "_use": "The live image services (image-maker, image-scout): the model writes the prompt, the image comes from the image API. qwen4-35b-a3b leads (the owner's choice of 2026-12-10); gpt-oss-120b, the head before it, is the first fallback.",
       "providers": [
         {
           "name": "openrouter-gptoss",
           "type": "openrouter",
           "api_key_env": "OPENROUTER_API_KEY",
           "models": [
+            {
+              "id": "qwen/qwen4-35b-a3b",
+              "context": 1048576
+            },
             {
               "id": "openai/gpt-oss-120b",
               "context": 131072

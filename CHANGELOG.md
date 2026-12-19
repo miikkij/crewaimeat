@@ -4,7 +4,13 @@ Notable changes to crewaimeat. Format loosely follows [Keep a Changelog](https:/
 Dates are the working dates. A change reaches a running fleet only on its next restart, because the
 daemons import the modules at start. `git log` has the measurement behind each entry.
 
-## [Unreleased] — 2026-12-14
+## [Unreleased] — 2026-12-19
+
+### Changed
+- **`llm_providers.example.json` names the models of 2026-12-10** (2026-12-19): `news` is headed by
+  `deepseek/deepseek-v4.1-flash`, `content`, `coding`, `content-free` and `image` by
+  `qwen/qwen4-35b-a3b`, and each profile keeps the head it had as its first fallback. The example had
+  stayed on the September heads after the owner's choice.
 
 ### Fixed
 - **A task closes on a connector that does not take the run's model** (2026-12-14): connector 4.4.0
