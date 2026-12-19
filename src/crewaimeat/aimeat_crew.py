@@ -3469,14 +3469,28 @@ def run_crew(spec: CrewSpec) -> None:
         # below runs exactly as it would with no handler. That is how a crew pays for the model only
         # when there is something for it to do (feedback-wisdom: only for new statistics).
         # A run that came as a MESSAGE is offered too: its close replies with the answer, in code.
-        answer = spec.on_task(task) if spec.on_task is not None else None
+        # A TOOL MAY WRITE WITH A MODEL (the newspaper's writers call `get_llm()` inside theirs). Those
+        # calls are counted here, and the model that answered the last one is what the close reports:
+        # until 2026-12-19 such a run was closed with no model and its stats line said zero requests.
+        from crewaimeat.run_stats import code_calls
+
+        with code_calls() as in_code:
+            answer = spec.on_task(task) if spec.on_task is not None else None
         if answer is not None or not crew_kwargs["tasks"]:
             result = str(answer) if answer is not None else ""
             outcome, error = "ok", None
+            served = in_code.served()
+            if served and tid:
+                _RUN_MODELS[tid] = served  # taken by the completion, as a crew run's model is
             try:
                 if answer is not None:
                     print(
-                        f"[{spec.agent_name}] EXECUTE ran deterministically ({len(result)} chars, NO model call)",
+                        f"[{spec.agent_name}] EXECUTE ran deterministically ({len(result)} chars, "
+                        + (
+                            f"{in_code.calls} model call(s) made in code, last answered by {in_code.model})"
+                            if in_code.calls
+                            else "NO model call)"
+                        ),
                         file=sys.stderr,
                     )
                 else:  # a domain with no task leaves nothing for a model to do; the task is still closed
@@ -3494,6 +3508,8 @@ def run_crew(spec: CrewSpec) -> None:
                     tid,
                     run_timer,
                     path="deterministic",
+                    usage=in_code.usage(),
+                    model=in_code.model,
                     source=run_source,
                     outcome=outcome,
                     error=error,

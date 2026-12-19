@@ -369,7 +369,10 @@ status cells, append decisions), so the two sides stay synced without drifting p
   `<AIMEAT_HOME>/stats/` and the agent's rollup at `agents.<agent>.statistics.custom.runs`
   (`crewaimeat.run_stats`, `crewaimeat stats`); usage is counted once per LLM object and as the
   difference across the kickoff, because crewai's counters live for the LLM's whole life and agents
-  share one LLM. Spec: Internal workspace `doc-mxjmoayizfx0`.
+  share one LLM. A run on the `on_task` path counts the calls its TOOL makes with `get_llm()`
+  (`run_stats.CodeCalls`), and its close names the model that answered them: the newspaper's five
+  writers write with a model inside their tool, and until 2026-12-19 their runs read zero requests and
+  the workflow log said "not reported". Spec: Internal workspace `doc-mxjmoayizfx0`.
 - **`crewaimeat doctor` before you claim anything is fine.** Three lenses: registries (do the crew
   files, serve.json and the node agree), conformance (a call-graph route check — node calls go through
   `_aimeat_call`/`_aimeat_rest`, a crew's model comes from routing not a constructor, a failure on the

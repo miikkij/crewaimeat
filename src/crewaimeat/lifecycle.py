@@ -27,8 +27,11 @@ log records the model an agent reports on `aimeat_task_complete`, and a workspac
 completed without one fails with AGENT_MODEL_REQUIRED. The package fills it in on the liaison's own
 tool; this module closes the task through /local/call, which the package does not touch, so the publish
 callback keeps the model that answered the deliverable's last call and the completion sends it. Only a
-run where a model ran reports one: the deterministic `on_task` path and the smoke test send none,
-because naming a model for work no model did would be a false record (the node does not verify it).
+run where a model ran reports one, because naming a model for work no model did would be a false record
+(the node does not verify it): the smoke test sends none, and a run on the `on_task` path sends the
+model that answered the calls its tool made in code (run_stats.CodeCalls; the scaffold puts it in
+`run_models`), none when the tool made no call. Until 2026-12-19 that path never sent one, and the
+newspaper's writers, which write with a model inside their tool, were logged as "not reported".
 
 A CONNECTOR THAT DOES NOT KNOW THE TWO FIELDS REFUSES THEM. Connector 4.4.0's /local/call answers a field
 it does not take with UNKNOWN_PARAMETER and does nothing; it does not drop it. From 2026-12-09 16:00 to
@@ -409,8 +412,9 @@ class LifecycleCallbacks:
     def _remember_run_model(self, task_id: str | None, eval_info: dict | None, ectx: dict | None) -> None:
         """Keep the model that served this run's deliverable for the task's completion.
 
-        Only when a crew was built and kicked off: `crew_holder` holds the Crew from then on, and on the
-        deterministic `on_task` path it stays empty, so no model is named for work no model did."""
+        Only when a crew was built and kicked off: `crew_holder` holds the Crew from then on. On the
+        `on_task` path it stays empty and this keeps nothing; the scaffold writes that run's model into
+        `run_models` itself, from the calls the tool made in code, and none when it made no call."""
         if self.run_models is None or not task_id or not ectx or not eval_info:
             return
         if (eval_info.get("crew_holder") or {}).get("crew") is None:

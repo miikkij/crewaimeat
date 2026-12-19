@@ -111,3 +111,57 @@ def test_a_provider_chain_reports_what_its_endpoints_counted():
     chain._llms[1]._track_token_usage_internal({"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2})
     um = chain.get_token_usage_summary()
     assert (um.prompt_tokens, um.completion_tokens, um.total_tokens, um.successful_requests) == (8, 4, 12, 2)
+
+
+def _counting_llm():
+    from crewai import BaseLLM
+
+    class _Model(BaseLLM):
+        def call(self, messages, **_kw):
+            self._track_token_usage_internal({"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6})
+            return "ok"
+
+    return _Model(model="configured/id")
+
+
+def test_code_calls_count_an_llm_from_where_the_run_took_it():
+    """An LLM that lived before the run (a resident thread keeps one) adds only what this run asked."""
+    llm = _counting_llm()
+    llm.call("before the run")
+    with run_stats.code_calls() as ledger:
+        run_stats.watch_llm(llm)
+        run_stats.watch_llm(llm)  # handed twice, counted once
+        llm.call("in the run")
+        llm.call("in the run")
+    assert ledger.calls == 2
+    assert ledger.usage() == {
+        "llm_requests": 2,
+        "tokens_in": 10,
+        "tokens_out": 2,
+        "tokens_total": 12,
+        "tokens_cached": 0,
+    }
+
+
+def test_code_calls_with_no_call_name_no_model():
+    with run_stats.code_calls() as ledger:
+        run_stats.watch_llm(_counting_llm())
+    assert ledger.served() is None and ledger.usage().get("llm_requests") == 0
+
+
+def test_an_llm_built_outside_a_run_is_left_as_it_is():
+    llm = _counting_llm()
+    run_stats.watch_llm(llm)
+    assert "call" not in vars(llm), "no ledger is open, so nothing is wrapped"
+
+
+def test_a_call_from_another_thread_is_counted():
+    import threading
+
+    llm = _counting_llm()
+    with run_stats.code_calls() as ledger:
+        run_stats.watch_llm(llm)
+        t = threading.Thread(target=lambda: llm.call("from a worker thread"))
+        t.start()
+        t.join()
+    assert ledger.calls == 1 and ledger.usage()["llm_requests"] == 1

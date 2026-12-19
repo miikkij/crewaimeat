@@ -13,6 +13,14 @@ daemons import the modules at start. `git log` has the measurement behind each e
   stayed on the September heads after the owner's choice.
 
 ### Fixed
+- **A run whose tool writes with a model names that model and counts its tokens** (2026-12-19): a crew
+  on the `on_task` path was closed with no model and its statistics line said zero requests, on the
+  assumption that code does no model work. The newspaper's five writers do: their tool calls
+  `get_llm()` itself. Measured on the evening edition of 2026-12-16: every step of the workflow log said
+  the model was not reported, and six stats lines read `llm_requests` 0. While such a run's tool works,
+  `get_llm` hands each LLM it builds to the run (`run_stats.CodeCalls`); the close sends the model that
+  answered the last call and the line carries the requests and tokens. A tool that calls no model
+  still names none.
 - **The weekly market scan reads every query, researches only competitors, and refuses an off-topic
   run** (2026-12-19, owner 2026-12-12: `aimeat-weekly` researched travel agencies and news sites). The
   sweep stopped at twelve pages and took four per search, so the first two queries filled the sample;

@@ -12,7 +12,10 @@ Each run appends one JSON line to `<AIMEAT_HOME>/stats/runs-YYYY-MM.jsonl`:
      "model", "outcome", "error"}
 
 `path` is `model` (a crewai kickoff ran) or `deterministic` (`on_task` answered in code, or a ceremony
-the scaffold settles itself). `function_calls` / `function_ms` count the node's AI functions the run
+the scaffold settles itself). A deterministic run can still have used a model: a tool that calls
+`get_llm()` itself, as the newspaper's writers do. Those calls are counted on the run's line (`CodeCalls`),
+so `deterministic` with `llm_requests` above zero reads "the loop is code, the writing is a model's".
+`function_calls` / `function_ms` count the node's AI functions the run
 called (crewaimeat.function_tools): a crew that hands its model work to a function shows the move as
 model -> deterministic with function_calls above zero. The scaffold then writes the agent's own 30-day rollup to its node key
 `agents.<agent>.statistics.custom.runs` (owner visibility), beside `eval_context`, which is where an
@@ -27,11 +30,13 @@ Recording never raises: a run's statistics must not be what fails the run.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import contextvars
 import json
 import sys
+import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -95,6 +100,11 @@ def usage_of(crew: Any, baseline: Any = None) -> dict[str, int]:
             um = um.delta_since(baseline)
         except Exception:  # noqa: BLE001 — an older crewai without delta_since: report the totals
             pass
+    return _counts(um)
+
+
+def _counts(um: Any) -> dict[str, int]:
+    """A crewai UsageMetrics as the fields of a run's line."""
     out: dict[str, int] = {}
     for src, dst in (
         ("successful_requests", "llm_requests"),
@@ -107,6 +117,112 @@ def usage_of(crew: Any, baseline: Any = None) -> dict[str, int]:
         if isinstance(v, int) and not isinstance(v, bool):
             out[dst] = v
     return out
+
+
+class CodeCalls:
+    """The model calls one run made IN CODE: by a tool that calls `get_llm()` itself, outside any crew.
+
+    WHY. The newspaper's five writers run on the `on_task` path and write with a model inside their
+    tool. Nothing counted those calls: no crew is kicked off, so `usage_of` has nothing to read, and the
+    completion named no model. Measured 2026-12-16 on the evening edition: six runs with `llm_requests`
+    0 and `model` None, and a workflow log whose every step said the model was not reported.
+
+    HOW. While a run's ledger is open (`code_calls`), `get_llm` hands it each LLM it builds. The ledger
+    keeps that LLM's usage counter as it was and wraps its `call`, so after each answer it knows who
+    answered (`llm.resolved_model`, read straight after the call, in the calling thread). The usage is
+    the difference at the end, each LLM object once. The wrapper is on the object, so a call from another
+    thread is counted too; an LLM BUILT in another thread is not, because the ledger is found through a
+    ContextVar (none of the pipelines does that today)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._watched: list[tuple[Any, Any]] = []  # (llm, its usage counter when the run took it)
+        self.calls = 0
+        self.model: str | None = None
+        self.provider: str | None = None
+
+    def watch(self, llm: Any) -> None:
+        inner = getattr(llm, "call", None)
+        if llm is None or not callable(inner) or any(w is llm for w, _ in self._watched):
+            return
+        try:
+            base = llm.get_token_usage_summary()
+            base = base.model_copy() if hasattr(base, "model_copy") else base
+        except Exception:  # noqa: BLE001 — an LLM without a counter is still watched for who answered
+            base = None
+
+        def call(*args: Any, **kwargs: Any) -> Any:
+            out = inner(*args, **kwargs)
+            self._answered(llm)
+            return out
+
+        try:
+            object.__setattr__(llm, "call", call)
+        except Exception as exc:  # noqa: BLE001 — statistics never break a model call
+            print(f"[stats] could not watch {type(llm).__name__} ({type(exc).__name__})", file=sys.stderr)
+            return
+        self._watched.append((llm, base))
+
+    def _answered(self, llm: Any) -> None:
+        try:
+            from crewaimeat.llm import resolved_model, resolved_provider
+
+            model, provider = resolved_model(llm), resolved_provider()
+        except Exception:  # noqa: BLE001
+            model, provider = getattr(llm, "model", None), None
+        with self._lock:
+            self.calls += 1
+            if isinstance(model, str) and model.strip():
+                self.model = model.strip()
+                self.provider = provider.strip() if isinstance(provider, str) and provider.strip() else None
+
+    def served(self) -> dict[str, str] | None:
+        """`{"model", "provider"?}` of the last call answered, None when the run made no model call."""
+        if not self.calls or not self.model:
+            return None
+        return {"model": self.model, **({"provider": self.provider} if self.provider else {})}
+
+    def usage(self) -> dict[str, int]:
+        """What the watched LLMs counted since the run took them, {} when no call was made."""
+        total = None
+        for llm, base in self._watched:
+            try:
+                um = llm.get_token_usage_summary()
+                if base is not None:
+                    um = um.delta_since(base)
+            except Exception:  # noqa: BLE001 — an LLM without a counter adds nothing
+                continue
+            if total is None:
+                total = um.model_copy() if hasattr(um, "model_copy") else um
+            else:
+                total.add_usage_metrics(um)
+        return _counts(total) if total is not None else {}
+
+
+_CODE_CALLS: contextvars.ContextVar[CodeCalls | None] = contextvars.ContextVar(
+    "crewaimeat_run_code_calls", default=None
+)
+
+
+@contextlib.contextmanager
+def code_calls() -> Iterator[CodeCalls]:
+    """Open the ledger of the model calls made in code, for the run step inside the `with`."""
+    ledger = CodeCalls()
+    token = _CODE_CALLS.set(ledger)
+    try:
+        yield ledger
+    finally:
+        _CODE_CALLS.reset(token)
+
+
+def watch_llm(llm: Any) -> None:
+    """`get_llm` calls this with each LLM it builds; a no-op outside `code_calls`. Never raises."""
+    ledger = _CODE_CALLS.get()
+    if ledger is not None:
+        try:
+            ledger.watch(llm)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[stats] LLM not watched ({type(exc).__name__}: {exc})", file=sys.stderr)
 
 
 # The AI-function calls of the run in progress: [count, milliseconds]. A ContextVar, so the threads of a

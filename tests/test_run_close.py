@@ -129,6 +129,60 @@ def test_a_run_answered_in_code_asks_no_model_and_is_counted(monkeypatch, tmp_pa
     assert line["path"] == "deterministic" and line["llm_requests"] == 0
 
 
+def _tool_that_writes(monkeypatch, calls: int):
+    """An `on_task` whose tool writes with a model of its own, as the newspaper's writers do: it calls
+    `get_llm()` inside the tool and no crew is kicked off."""
+    from crewai import BaseLLM
+
+    from crewaimeat import llm as llm_mod
+
+    class _ToolModel(BaseLLM):
+        def call(self, messages, **_kw):
+            self._track_token_usage_internal({"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120})
+            llm_mod._LAST_RESPONSE_MODEL.set("deepseek/deepseek-v4.1-flash")  # what the response reported
+            llm_mod._LAST_SERVED_PROVIDER.set("openrouter")
+            return "an article"
+
+    monkeypatch.setattr(llm_mod, "_build_llm", lambda *_a, **_k: _ToolModel(model="configured/head"))
+
+    def on_task(task):
+        llm = llm_mod.get_llm(for_tool_use=False)
+        return " ".join(llm.call([{"role": "user", "content": "write"}]) for _ in range(calls)) or "fetched, no writing"
+
+    return on_task
+
+
+def test_a_run_whose_tool_writes_with_a_model_names_it_and_counts_it(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch, tmp_path, on_task=_tool_that_writes(monkeypatch, calls=2))
+    _, result = h.run(dict(TASK))
+    assert result == "an article an article" and h.prompts == [], "the crew's own model was not asked"
+    [close] = [p for t, p in h.calls if t == "aimeat_task_complete"]
+    assert (close["model"], close["provider"]) == ("deepseek/deepseek-v4.1-flash", "openrouter")
+    [line] = h.lines()
+    assert line["path"] == "deterministic", "the loop is still code"
+    assert (line["llm_requests"], line["tokens_in"], line["tokens_out"], line["tokens_total"]) == (2, 200, 40, 240)
+    assert line["model"] == "deepseek/deepseek-v4.1-flash"
+
+
+def test_a_run_whose_tool_calls_no_model_names_none(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch, tmp_path, on_task=_tool_that_writes(monkeypatch, calls=0))
+    h.run(dict(TASK))
+    [close] = [p for t, p in h.calls if t == "aimeat_task_complete"]
+    assert "model" not in close and "provider" not in close, "no model is named for work no model did"
+    [line] = h.lines()
+    assert line["llm_requests"] == 0 and line["model"] is None
+
+
+def test_each_run_counts_its_own_tool_calls(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch, tmp_path, on_task=_tool_that_writes(monkeypatch, calls=1))
+    h.run(dict(TASK))
+    h.run(dict(TASK, id="t2"))
+    assert [(line["task"], line["llm_requests"], line["tokens_total"]) for line in h.lines()] == [
+        ("t1", 1, 120),
+        ("t2", 1, 120),
+    ]
+
+
 THREAD = "0b5c9f5e-2f4d-4c8a-9a1e-3d2b1c0a9f8e"
 
 

@@ -673,7 +673,12 @@ def get_llm(
         from crewaimeat import llm_road
 
         llm_road.report(agent_name, "node" if _node_road_choice(agent_name) else "machine")
-    return install_directives(llm, agent_name, owner)
+    llm = install_directives(llm, agent_name, owner)
+    # A run on the `on_task` path counts the calls its tool makes on this LLM (run_stats.CodeCalls).
+    from crewaimeat.run_stats import watch_llm
+
+    watch_llm(llm)
+    return llm
 
 
 class OwnerChoiceUnavailable(RuntimeError):
