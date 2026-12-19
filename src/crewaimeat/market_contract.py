@@ -42,9 +42,19 @@ that names a watch (`watch_report: {"tool": "<the app tool's sku>", "watch": "<w
 `watch_report` per scan, called in code through the owner's own app tool (crewaimeat.app_tools): green
 when the analysis was published, amber when it was published but the analyst gave no verdict on the
 sources, red when nothing was published. The reading is one line of what the scan did; a red round's
-whole reason stays in the request's `error`. A report the node refuses never fails the scan: it is
-said in the log and written to the request's `report_error`. The agent needs `exchange:write` and
-`ext:invoke` for the call, and a request without the field reports nothing.
+whole reason stays in the request's `error`. A report the node refuses does not undo the scan: the
+analysis stays published, and the refusal is said in the log and written to the request's
+`report_error`. A request without the field reports nothing.
+
+THE TWO PERMISSIONS OF THE REPORT are `exchange:invoke` (the app tool call) and `ext:invoke` (the node
+runs the tool's backing extension action with the agent's own token, and asks that word since 4.0.0).
+Name the field only on a request whose agent holds both: a call refused for a missing permission is a
+SCOPE_DENIED, and a run that met one is failed at its close like any other (crewaimeat.lifecycle),
+with the scan already published. NOT `exchange:write`: it covers `exchange:invoke`, but it is on the
+node's task start floor, so an agent holding it starts no task until its owner starts it in person or
+accepts the word for that agent. Given to web-researcher on 2026-12-19 on this module's earlier text,
+it appeared the same day in the node's `task_start_held_by` for the agent, the list of what makes
+every one of its tasks wait.
 """
 
 from __future__ import annotations
