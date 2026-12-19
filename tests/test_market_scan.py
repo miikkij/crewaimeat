@@ -106,7 +106,7 @@ class _Analyst:
         return self.answer
 
 
-def _scan(monkeypatch, answer: str) -> tuple[tuple[str | None, str], _Analyst]:
+def _scan(monkeypatch, answer: str) -> tuple[tuple[str | None, str, dict], _Analyst]:
     analyst = _Analyst(answer)
     monkeypatch.setattr(mc, "_sweep", lambda queries, lang: SOURCES)
     monkeypatch.setattr(mc, "get_llm", lambda **kw: analyst)
@@ -118,20 +118,22 @@ def _verdicts(off: set[int]) -> str:
 
 
 def test_a_scan_of_mostly_off_topic_sources_publishes_nothing(monkeypatch):
-    (md, err), _ = _scan(monkeypatch, "## Ketkä täällä pelaavat\nMatkatoimistoja.\n" + _verdicts(set(range(1, 9))))
-    assert md is None
+    (md, err, facts), _ = _scan(
+        monkeypatch, "## Ketkä täällä pelaavat\nMatkatoimistoja.\n" + _verdicts(set(range(1, 9)))
+    )
+    assert md is None and facts == {"queries": 3, "sources": 12, "off_topic": 8, "judged": True}
     assert err.startswith("8 of 12 sources were off the topic") and "'q0' 4 of 4" in err
 
 
 def test_a_scan_with_a_few_off_topic_sources_is_published(monkeypatch):
-    (md, err), analyst = _scan(monkeypatch, "## Ketkä täällä pelaavat\nAnalyysi.\n" + _verdicts({3}))
-    assert err == "" and md.startswith("## Ketkä täällä pelaavat")
+    (md, err, facts), analyst = _scan(monkeypatch, "## Ketkä täällä pelaavat\nAnalyysi.\n" + _verdicts({3}))
+    assert err == "" and md.startswith("## Ketkä täällä pelaavat") and facts["off_topic"] == 1
     assert "[1] https://s1.example" in analyst.prompts[0], "the sources are numbered for the analyst"
 
 
 def test_an_analysis_with_no_verdicts_is_published_and_said_in_the_log(monkeypatch, capsys):
-    (md, err), _ = _scan(monkeypatch, "## Ketkä täällä pelaavat\nAnalyysi.")
-    assert md and err == "", "no word of a source is not a verdict against it"
+    (md, err, facts), _ = _scan(monkeypatch, "## Ketkä täällä pelaavat\nAnalyysi.")
+    assert md and err == "" and facts["judged"] is False, "no word of a source is not a verdict against it"
     assert "marked no source on or off the topic" in capsys.readouterr().err
 
 
@@ -181,13 +183,123 @@ def test_a_refused_scan_leaves_its_whole_reason_on_the_request(monkeypatch, tmp_
         lambda _call, oid, wid, spaces=(): {"manifest": {}, "objects": {mc.IN_SPACE: [dict(req)], mc.OUT_SPACE: []}},
     )
     monkeypatch.setattr(mc, "_call", lambda tool, payload: calls.append((tool, payload)) or {"ok": True})
-    monkeypatch.setattr(mc, "run_market_scan", lambda *a, **k: (None, reason))
+    facts = {"queries": 12, "sources": 12, "off_topic": 12, "judged": True}
+    monkeypatch.setattr(mc, "run_market_scan", lambda *a, **k: (None, reason, facts))
 
     assert mc.process_market_scans(targets=[("org-1", "ws-1")]) == {"processed": 0, "failed": 1}
     written = [p for t, p in calls if t == "aimeat_workspace_write"]
     assert [p["space"] for p in written] == [mc.IN_SPACE, mc.IN_SPACE], "in-progress, then the failure; no analysis"
     final = written[-1]["value"]
     assert final["error"] == reason and final["status"] == "active" and final["last_run"] > last
+    assert "report_error" not in final, "a request that names no watch reports nothing"
+
+
+# --- what the scan did goes to the watch the request names ------------------------------------------- #
+
+JUDGED = {"queries": 6, "sources": 12, "off_topic": 2, "judged": True}
+WATCH = {"tool": "app-tool:owner/lifecycle-central.html:watch_report", "watch": "watch-market-scan"}
+
+
+def test_a_published_scan_reads_green_with_what_it_did():
+    state, reading = mc.scan_reading(
+        "aimeat-weekly", JUDGED, out_id="scan-aimeat-weekly-2026-12-19", queued=3, mailed=True
+    )
+    assert state == "green"
+    assert reading == (
+        "aimeat-weekly: published scan-aimeat-weekly-2026-12-19. 12 source(s) from 6 query(ies), 2 off the topic. "
+        "3 company research(es) queued. Mail requested."
+    )
+
+
+def test_a_scan_published_without_verdicts_reads_amber():
+    state, reading = mc.scan_reading("r", {**JUDGED, "off_topic": 0, "judged": False}, out_id="scan-r")
+    assert state == "amber" and "the off-topic check did not run" in reading
+
+
+def test_an_off_topic_scan_reads_red_and_points_at_the_requests_error():
+    facts = {"queries": 6, "sources": 12, "off_topic": 8, "judged": True}
+    state, reading = mc.scan_reading("r", facts, error="8 of 12 sources were off the topic, ..." + "x" * 900)
+    assert state == "red"
+    assert reading == (
+        "r: nothing published. 12 source(s) from 6 query(ies), 8 off the topic. "
+        "The queries and what each brought are in the request's error field."
+    )
+
+
+def test_a_scan_that_failed_for_another_reason_reads_red_with_that_reason():
+    state, reading = mc.scan_reading("r", {"queries": 6, "sources": 0}, error="no usable sources found")
+    assert (state, reading) == ("red", "r: nothing published. no usable sources found")
+
+
+def test_a_reading_never_passes_what_the_watch_takes():
+    state, reading = mc.scan_reading("r", JUDGED, out_id="scan-" + "x" * 470, queued=2, mailed=True)
+    assert len(reading) <= mc.READING_MAX and reading.startswith("r: published scan-x"), "whole parts, no cut word"
+
+
+def _run_one(monkeypatch, tmp_path, req: dict, answer):
+    """One due request through `process_market_scans`, with the app tool answering `answer`."""
+    monkeypatch.chdir(tmp_path)
+    mc._PROCESSED.clear()
+    calls: list[tuple[str, dict]] = []
+    reports: list[tuple[str, str, dict]] = []
+    monkeypatch.setattr(
+        mc,
+        "read_workspace_objects",
+        lambda _call, oid, wid, spaces=(): {"manifest": {}, "objects": {mc.IN_SPACE: [dict(req)], mc.OUT_SPACE: []}},
+    )
+    monkeypatch.setattr(mc, "_call", lambda tool, payload: calls.append((tool, payload)) or {"ok": True})
+    monkeypatch.setattr(mc, "run_market_scan", lambda *a, **k: ("## Ketkä täällä pelaavat\nAnalyysi.", "", JUDGED))
+
+    def tool(agent, ref, payload):
+        reports.append((agent, ref, payload))
+        return answer
+
+    monkeypatch.setattr("crewaimeat.app_tools.call_app_tool_ref", tool)
+    result = mc.process_market_scans(targets=[("org-1", "ws-1")])
+    final = [p for t, p in calls if t == "aimeat_workspace_write" and p["space"] == mc.IN_SPACE][-1]["value"]
+    return result, reports, final
+
+
+REQUEST = {"id": "one-shot", "segment": "AI-agenttialustat", "status": "requested"}
+
+
+def test_a_scan_reports_its_round_to_the_watch_the_request_names(monkeypatch, tmp_path):
+    result, reports, final = _run_one(
+        monkeypatch,
+        tmp_path,
+        {**REQUEST, "watch_report": WATCH},
+        '{"id": "watch-market-scan", "state": "green", "rounds": 1}',
+    )
+    assert result == {"processed": 1, "failed": 0}
+    [(agent, ref, payload)] = reports
+    assert (agent, ref) == (mc.AGENT, WATCH["tool"])
+    assert payload == {
+        "watch": "watch-market-scan",
+        "state": "green",
+        "reading": "one-shot: published scan-one-shot. 12 source(s) from 6 query(ies), 2 off the topic.",
+        "agent": mc.AGENT,
+    }
+    assert final["status"] == "done" and final["report_error"] == ""
+
+
+def test_a_refused_report_does_not_fail_the_scan_and_is_written_down(monkeypatch, tmp_path, capsys):
+    refusal = (
+        "app-tool:owner/lifecycle-central.html:watch_report did NOT run. The node answered SCOPE_DENIED (HTTP 403)"
+    )
+    result, _, final = _run_one(monkeypatch, tmp_path, {**REQUEST, "watch_report": WATCH}, refusal)
+    assert result == {"processed": 1, "failed": 0}, "the analysis is published all the same"
+    assert final["status"] == "done" and final["report_error"] == refusal
+    assert "the round was NOT reported" in capsys.readouterr().err
+
+
+def test_a_request_without_a_watch_calls_no_tool(monkeypatch, tmp_path):
+    _, reports, final = _run_one(monkeypatch, tmp_path, dict(REQUEST), "{}")
+    assert reports == [] and "report_error" not in final
+
+
+def test_a_watch_report_without_its_two_names_is_said(monkeypatch, tmp_path):
+    _, reports, final = _run_one(monkeypatch, tmp_path, {**REQUEST, "watch_report": {"watch": "w"}}, "{}")
+    assert reports == [] and final["report_error"].startswith("watch_report needs")
 
 
 @pytest.mark.parametrize("line", ["SOURCE: [4] | Off-Topic", "SOURCE:4|off-topic", "SOURCE: 4 | off-topic  "])

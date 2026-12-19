@@ -12,7 +12,8 @@ Contract:
              { id, segment(required), area?, our_offer?, queries?(list overrides the generated
                ones), lang?('fi'|'en', default fi), period_hours?, email?(true -> the finished
                scan is also written as a mail-request record, which postman then sends),
-               status, requested_by?, last_run?, result_ref?, error? }
+               watch_report?({tool, watch} -> each scan reports one round to that watch),
+               status, requested_by?, last_run?, result_ref?, error?, report_error? }
   outputs: `market-scan` (DOCUMENT) — the analysis as a page (one-shot: scan-<id>;
            recurring: scan-<id>-<date>, which doubles as the once-per-period output-dedup)
   lifecycle: requested -> in-progress -> done | failed; an 'active' record stays active with
@@ -35,6 +36,15 @@ and news sites), and what holds each now:
     source whether it is on the topic. When more than half are not, nothing is published: the run fails
     with the count and with each query and what it brought, so the queries can be corrected
     (`off_topic_reason`). Judging a source is the model's work; counting and refusing is code.
+
+WHAT A SCAN DID IS REPORTED WHERE THE WORK IS FOLLOWED, not only mailed (owner, 2026-12-12). A request
+that names a watch (`watch_report: {"tool": "<the app tool's sku>", "watch": "<watch id>"}`) gets one
+`watch_report` per scan, called in code through the owner's own app tool (crewaimeat.app_tools): green
+when the analysis was published, amber when it was published but the analyst gave no verdict on the
+sources, red when nothing was published. The reading is one line of what the scan did; a red round's
+whole reason stays in the request's `error`. A report the node refuses never fails the scan: it is
+said in the log and written to the request's `report_error`. The agent needs `exchange:write` and
+`ext:invoke` for the call, and a request without the field reports nothing.
 """
 
 from __future__ import annotations
@@ -57,6 +67,7 @@ OUT_SPACE, OUT_NS = "market-scan", "shared.market_scans"  # a DOCUMENT space
 _PROCESSED: set[str] = set()  # per-run runaway guard (canon rule 5; output-dedup is primary)
 
 MAX_SOURCES = 12  # pages one analysis reads
+READING_MAX = 500  # the longest reading `watch_report` takes (Lifecycle Central's own schema)
 
 CONTRACT = {
     "id": "market-scan",
@@ -77,6 +88,8 @@ CONTRACT = {
                     "lang": {"type": "string"},
                     "period_hours": {"type": "integer"},
                     "email": {"type": "boolean"},
+                    "watch_report": {"type": "object"},
+                    "report_error": {"type": "string"},
                     "last_run": {"type": "string"},
                     "requested_by": {"type": "string"},
                     "result_ref": {"type": "string"},
@@ -154,12 +167,16 @@ def _sweep(queries: list[str], lang: str) -> list[tuple[str, str, str]]:
 
 def run_market_scan(
     segment: str, area: str = "", our_offer: str = "", queries: list[str] | None = None, lang: str = "fi"
-) -> tuple[str | None, str]:
-    """One parameterized scan -> (markdown analysis | None, error)."""
+) -> tuple[str | None, str, dict]:
+    """One parameterized scan -> (markdown analysis | None, error, facts).
+
+    `facts` is what the scan read, for its report: `queries`, `sources`, `off_topic` (how many sources
+    the analyst called off the topic) and `judged` (whether the analyst gave any verdict at all)."""
     qs = [q for q in (queries or []) if isinstance(q, str) and q.strip()] or _build_queries(segment, area)
     sources = _sweep(qs, lang)
+    facts: dict = {"queries": len(qs), "sources": len(sources), "off_topic": 0, "judged": False}
     if not sources:
-        return None, "no usable sources found for this segment/area (check SEARXNG_URL / queries)"
+        return None, "no usable sources found for this segment/area (check SEARXNG_URL / queries)", facts
     docs = [f"[{i}] {url}\n{text}" for i, (_query, url, text) in enumerate(sources, 1)]
     offer_block = f"\nMEIDÄN TARJOOMA (positioi tätä vasten):\n{our_offer}\n" if our_offer else ""
     out_lang = "suomeksi" if lang == "fi" else "in English"
@@ -201,14 +218,16 @@ def run_market_scan(
     llm = get_llm(for_tool_use=False, temperature=0.3, agent_name="research-contract")
     md = (llm.call([{"role": "user", "content": prompt}]) or "").strip()
     if not md:
-        return None, "analyst returned empty output"
+        return None, "analyst returned empty output", facts
     verdicts = _source_verdicts(md)
     if not verdicts:
         print(f"[{AGENT}] market-scan: the analyst marked no source on or off the topic", file=sys.stderr)
-    refusal = off_topic_reason(sources, {n for n, on_topic in verdicts.items() if not on_topic})
+    off = {n for n, on_topic in verdicts.items() if not on_topic and 1 <= n <= len(sources)}
+    facts.update(off_topic=len(off), judged=bool(verdicts))
+    refusal = off_topic_reason(sources, off)
     if refusal:
-        return None, refusal
-    return md, ""
+        return None, refusal, facts
+    return md, "", facts
 
 
 _SOURCE_LINE = re.compile(r"^SOURCE:\s*\[?(\d+)\]?\s*\|\s*(on-topic|off-topic)\s*$", re.MULTILINE | re.IGNORECASE)
@@ -308,6 +327,76 @@ def _mail_out(oid: str, wid: str, out_id: str, title: str, md: str) -> None:
         )
 
 
+def _reading(parts: list[str]) -> str:
+    """One line from `parts`, the first always and each next one while the line fits READING_MAX."""
+    line = parts[0]
+    for part in parts[1:]:
+        if len(line) + 1 + len(part) > READING_MAX:
+            break
+        line += " " + part
+    return line
+
+
+def scan_reading(
+    rid: str, facts: dict, *, out_id: str = "", error: str = "", queued: int = 0, mailed: bool = False
+) -> tuple[str, str]:
+    """(state, reading) of one scan for its watch: what it read and what came of it."""
+    n, off = int(facts.get("sources") or 0), int(facts.get("off_topic") or 0)
+    read = f"{n} source(s) from {int(facts.get('queries') or 0)} query(ies), {off} off the topic."
+    if out_id:
+        parts = [f"{rid}: published {out_id}.", read]
+        if queued:
+            parts.append(f"{queued} company research(es) queued.")
+        if mailed:
+            parts.append("Mail requested.")
+        if not facts.get("judged"):
+            parts.append("The analyst gave no verdict on the sources, so the off-topic check did not run.")
+            return "amber", _reading(parts)
+        return "green", _reading(parts)
+    if n and off * 2 > n:
+        why = [read, "The queries and what each brought are in the request's error field."]
+    else:
+        why = [error.strip() or "no reason given"]
+    return "red", _reading([f"{rid}: nothing published.", *why])
+
+
+def _report_round(req: dict, state: str, reading: str) -> str:
+    """Report one round to the watch the request names. "" when it was taken or none is named, else why not."""
+    where = req.get("watch_report")
+    if not where:
+        return ""
+    tool, watch = (where.get("tool"), where.get("watch")) if isinstance(where, dict) else (None, None)
+    if not (isinstance(tool, str) and tool.strip() and isinstance(watch, str) and watch.strip()):
+        problem = 'watch_report needs {"tool": "<app tool sku>", "watch": "<watch id>"}'
+    else:
+        import json
+
+        from crewaimeat.app_tools import call_app_tool_ref
+
+        payload = {"watch": watch.strip(), "state": state, "reading": reading, "agent": AGENT}
+        try:
+            answer = call_app_tool_ref(AGENT, tool.strip(), payload)
+        except Exception as exc:  # noqa: BLE001 — a report never fails the scan it reports
+            answer = f"{type(exc).__name__}: {exc}"
+        try:
+            taken = isinstance(json.loads(answer), dict)  # the tool's own answer is a JSON object
+        except (TypeError, ValueError):
+            taken = False
+        if taken:
+            print(f"[{AGENT}] market-scan {req.get('id')}: reported {state} to {watch}", file=sys.stderr)
+            return ""
+        problem = str(answer)
+    print(f"[{AGENT}] market-scan {req.get('id')}: the round was NOT reported ({problem})", file=sys.stderr)
+    return problem
+
+
+def _reported(req: dict, round_: tuple[str, str]) -> dict:
+    """The request's `report_error` after reporting `round_`; {} for a request that names no watch."""
+    if not req.get("watch_report"):
+        return {}
+    return {"report_error": _report_round(req, *round_)}
+
+
 def process_market_scans(max_items: int = 2, targets: list[tuple[str, str]] | None = None) -> dict:
     """Fulfil DUE `market-scan-request` records (one-shot 'requested' + recurring 'active')."""
     pairs = targets if targets is not None else member_workspaces(AGENT)
@@ -365,7 +454,7 @@ def process_market_scans(max_items: int = 2, targets: list[tuple[str, str]] | No
                 break
             _PROCESSED.add(rid)
             _advance(oid, wid, req, status="in-progress")
-            md, err = run_market_scan(
+            md, err, facts = run_market_scan(
                 req.get("segment", ""),
                 req.get("area", ""),
                 req.get("our_offer", ""),
@@ -379,6 +468,7 @@ def process_market_scans(max_items: int = 2, targets: list[tuple[str, str]] | No
                     req,
                     status="failed" if not recurring else "active",
                     error=err,
+                    **_reported(req, scan_reading(rid, facts, error=err)),
                     **({"last_run": now.isoformat()} if recurring else {}),
                 )
                 failed += 1
@@ -407,18 +497,21 @@ def process_market_scans(max_items: int = 2, targets: list[tuple[str, str]] | No
                 else None
             )
             if wrote and pub:
+                queued = 0
                 if companies:  # the chain: every named company -> a company-research-request
-                    n = _spawn_company_requests(oid, wid, companies, rid)
-                    if n:
-                        print(f"[{AGENT}] scan {rid} queued {n} company-research request(s)", file=sys.stderr)
+                    queued = _spawn_company_requests(oid, wid, companies, rid)
+                    if queued:
+                        print(f"[{AGENT}] scan {rid} queued {queued} company-research request(s)", file=sys.stderr)
                 if req.get("email"):
                     _mail_out(oid, wid, out_id, title + f" · {today}", md + footer)
+                round_ = scan_reading(rid, facts, out_id=out_id, queued=queued, mailed=bool(req.get("email")))
                 _advance(
                     oid,
                     wid,
                     req,
                     status="active" if recurring else "done",
                     result_ref=out_id,
+                    **_reported(req, round_),
                     **({"last_run": now.isoformat(), "error": ""} if recurring else {}),
                 )
                 from crewaimeat.local_marks import mark_local_run
@@ -432,6 +525,7 @@ def process_market_scans(max_items: int = 2, targets: list[tuple[str, str]] | No
                     req,
                     status="failed" if not recurring else "active",
                     error="scan write failed",
+                    **_reported(req, scan_reading(rid, facts, error="scan write failed")),
                     **({"last_run": now.isoformat()} if recurring else {}),
                 )
                 failed += 1

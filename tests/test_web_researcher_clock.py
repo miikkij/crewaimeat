@@ -42,7 +42,7 @@ class World:
 
     def scan(self, segment, *_a, **_k):
         self.scans.append(segment)
-        return "## Ketkä täällä pelaavat\nAnalyysi.", ""
+        return "## Ketkä täällä pelaavat\nAnalyysi.", "", {"queries": 1, "sources": 3, "off_topic": 0, "judged": True}
 
     def written(self, space: str) -> list[dict]:
         return [p for t, p in self.calls if t == "aimeat_workspace_write" and p.get("space") == space]

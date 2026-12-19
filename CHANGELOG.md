@@ -6,6 +6,16 @@ daemons import the modules at start. `git log` has the measurement behind each e
 
 ## [Unreleased] — 2026-12-19
 
+### Added
+- **A market scan reports each round to a watch** (2026-12-19, owner 2026-12-12: the result of a run
+  belongs where the work is followed, not only in a mail). A `market-scan-request` that names one,
+  `watch_report: {"tool": "<the app tool's sku>", "watch": "<watch id>"}`, gets one `watch_report` per
+  scan, called in code through the owner's own app tool: green when the analysis was published, amber
+  when it was published but the analyst gave no verdict on the sources, red when nothing was. The
+  reading says what the scan read and what came of it, within the 500 characters the tool takes. A
+  report the node refuses does not fail the scan; it is said in the log and kept in the request's
+  `report_error`. The agent needs `exchange:write` and `ext:invoke`.
+
 ### Changed
 - **aimeat-agency 2.1.0** (2026-12-19): the installer of main as it stands. Since 2.0.1 (built from
   the tree of 2026-12-07): the cockpit package is `crewaimeat.aimeatagency` and the 0.8.x cockpit is
