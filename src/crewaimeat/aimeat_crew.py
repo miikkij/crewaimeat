@@ -130,6 +130,29 @@ def _acquire_single_instance(agent_name: str) -> bool:
     return True
 
 
+def _release_single_instance(agent_name: str) -> None:
+    """Give back the lock this process took for `agent_name`, so the agent's daemon can start again
+    IN THIS PROCESS. The lock is per open file, so a second `_acquire_single_instance` from the same
+    process is refused while the first handle is held. Used by `json_agent` when an agent that waited
+    for its definition starts on it. A lock this process does not hold is left alone."""
+    name = f"{agent_file_stem(agent_name)}.lock"
+    for fh in [h for h in _SINGLE_INSTANCE_HANDLES if Path(getattr(h, "name", "")).name == name]:
+        _SINGLE_INSTANCE_HANDLES.remove(fh)
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass  # closing the file below releases it too
+        fh.close()
+
+
 # --------------------------------------------------------------------------- #
 # Public API: what a crew author fills in
 # --------------------------------------------------------------------------- #

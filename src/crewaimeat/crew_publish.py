@@ -67,9 +67,12 @@ def cmd_publish(path: str, as_agent: str | None, public: bool, offline: bool = F
     if not ok:
         print(detail, file=sys.stderr)
         # The commonest cause of a failed publish is not a bad document but an identity with no token.
+        # NOTHING WAS PUBLISHED, and the line says so: it used to begin "Published as", which read as
+        # the success it was not, under the FAILED line above it.
         if "INVALID" not in detail:
             print(
-                f"\nPublished as {who!r}. If that agent is not registered on this machine, name one that is with --as.",
+                f"\nNothing was published. The node was called as {who!r}; if that agent is not registered "
+                "on this machine, name one that is with --as.",
                 file=sys.stderr,
             )
         return 1

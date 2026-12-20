@@ -32,14 +32,23 @@ TWO WAYS A PUBLISH CAN BE BAD, and neither may take a working agent down:
     stderr and to `crews.runtime.<agent>` so the tab shows WHY it is still on the old revision
 
 An agent that goes dark because somebody saved a typo is worse than an agent running yesterday's
-definition while the typo is fixed. What is NOT survivable is having no definition at all on the
-first task: then the agent has nothing to be, and it fails with that as the reason.
+definition while the typo is fixed.
+
+AN AGENT WITH NO DEFINITION YET WAITS FOR ONE (`_wait_for_definition`). It is the normal state of a
+new agent: `crewaimeat new-json-agent` writes the loader, the person registers the agent, and the
+first definition is published from the Crew tab. That publish needs the tab's Validate, and Validate
+is answered by this runtime (`crew_invoke`), so a runtime that refused to start until a definition
+existed made the first definition impossible to publish: the node answered CREW_RUNTIME_MISSING and
+the fleet host restarted the loader five times. So the agent starts with no work half: it answers the
+Crew tab's calls, completes Hello Integration, fails each task it gets with the reason, and runs the
+definition once the node's `crew.def_updated` wake (or the next task) finds one.
 """
 
 from __future__ import annotations
 
 import json
 import sys
+import threading
 from datetime import datetime, timezone
 from typing import Any
 
@@ -320,8 +329,26 @@ def run_json_agent(agent_name: str, **overrides: Any) -> None:
     from crewaimeat.aimeat_crew import run_crew
     from crewaimeat.crew_def import crewspec_from_json
 
+    while True:
+        try:
+            doc, revision = _load_or_seed(agent_name)
+        except _NoDefinitionYet:
+            if _wait_for_definition(agent_name, overrides):
+                continue  # published while it waited: start again, now with the identity half too
+            return
+        break
+    _run_defined(agent_name, doc, revision, overrides, run_crew, crewspec_from_json)
+
+
+class _NoDefinitionYet(Exception):
+    """The registry key holds nothing and nothing was staged on disk: the agent waits for one."""
+
+
+def _load_or_seed(agent_name: str) -> tuple[dict, int | None]:
+    """`load_def`, with the staged first definition published into an empty key. Raises
+    `_NoDefinitionYet` for an empty key with nothing staged, and fails loud on everything else."""
     try:
-        doc, revision = load_def(agent_name)
+        return load_def(agent_name)
     except MemoryReadRefused as exc:
         # REFUSED is not EMPTY. The definition may well be there; this agent may not read it. Saying
         # "publish one" here sent a person the wrong way (hosted place, 2026-10-02). The runtime
@@ -339,20 +366,132 @@ def run_json_agent(agent_name: str, **overrides: Any) -> None:
         # An EMPTY key on an agent the forge just built is not a failure yet: the definition was
         # staged on disk because nothing could publish it before this agent held its own token.
         seeded = seed_from_staged(agent_name) if exc.missing else None
-        if seeded is None:
-            errs = _errors_of(exc)
-            print(f"[{agent_name}] CANNOT START — {registry_key(agent_name)}:", file=sys.stderr)
-            for e in errs:
-                print(f"  - {e}", file=sys.stderr)
-            print(
-                f"[{agent_name}] An agent with no definition has nothing to be. Publish one "
-                "(`crewaimeat try` validates it first) and start the fleet again.",
-                file=sys.stderr,
-            )
-            report_runtime(agent_name, revision=None, ok=False, errors=errs)
-            raise
-        doc, revision = seeded
+        if seeded is not None:
+            return seeded
+        if exc.missing:
+            raise _NoDefinitionYet(str(exc)) from exc
+        # A definition that is THERE and does not validate is somebody's mistake to see; the node's
+        # publish route validates, so this is a key written past it (by hand, or `publish --offline`).
+        errs = _errors_of(exc)
+        print(f"[{agent_name}] CANNOT START — {registry_key(agent_name)}:", file=sys.stderr)
+        for e in errs:
+            print(f"  - {e}", file=sys.stderr)
+        print(
+            f"[{agent_name}] The stored definition does not validate. Publish a valid one "
+            "(`crewaimeat try` validates it first) and start the fleet again.",
+            file=sys.stderr,
+        )
+        report_runtime(agent_name, revision=None, ok=False, errors=errs)
+        raise
 
+
+# What a task carries when it reaches an agent that has no definition yet (lifecycle adds the frame).
+NOT_YET_DEFINED = (
+    "the agent is registered but not yet defined (its definition key is empty). Publish a definition "
+    "on the agent's page, Crew tab; the runtime starts on it without a restart"
+)
+
+
+class _EndWhen(threading.Event):
+    """The waiting daemon's `stop_event`: set by this module when a definition arrives, and read as
+    set too when the caller's own event is (the fleet host's handle on a resident agent). The daemon
+    reads only `is_set()` (aimeat_crewai.daemon._StopFlag)."""
+
+    def __init__(self, outer: Any = None) -> None:
+        super().__init__()
+        self._outer = outer
+
+    def is_set(self) -> bool:
+        return super().is_set() or bool(self._outer is not None and self._outer.is_set())
+
+
+def _wait_for_definition(agent_name: str, overrides: dict) -> bool:
+    """Run the agent with no work half until a definition is published. True when one arrived and the
+    caller should start on it; False when the daemon ended for any other reason (the caller's stop
+    event, one spawned cycle, a credential the node refused).
+
+    WHAT RUNS WHILE IT WAITS. The same `run_crew` daemon, so the Crew tab's Validate, Try and the
+    tool menu are answered (`crew_invoke.on_invoke`, polled from the daemon's start), Hello
+    Integration is driven, and the onboarding smoke test task round-trips. It listens for records,
+    which is where the node's `crew.def_updated` arrives on a publish, and a spawned worker notes that,
+    so the spawner starts a worker for the publish. A task it gets is not worked: the build re-reads
+    the definition, and with none there the task is failed in code with `NOT_YET_DEFINED`, with no
+    model call. A definition the build does find is used for that task (`task_scope` on, as for every
+    definition crew; the definition's `required_outcome` is checked from the next task on).
+
+    WHY THE DAEMON ENDS AND STARTS AGAIN ON THE DEFINITION. The identity half (tags, capabilities,
+    offer, README, record spaces, skills, `listen_for`) is pushed or subscribed at a daemon's start, so
+    the agent's first definition takes hold only through a new start. That start happens here, in the
+    same thread or worker, within one wait slice (5 s) of the wake.
+    """
+    from crewaimeat import aimeat_crew
+    from crewaimeat.crew_invoke import on_invoke
+    from crewaimeat.lifecycle import cannot_start_message, note_outcome
+
+    print(
+        f"[{agent_name}] WAITING FOR A DEFINITION — {registry_key(agent_name)} is empty. The agent answers "
+        "the Crew tab (Validate, Try) meanwhile and takes no task until a definition is published there; "
+        "it then starts on it, with no restart.",
+        file=sys.stderr,
+    )
+    report_runtime(agent_name, revision=None, ok=False, errors=[NOT_YET_DEFINED])
+    ended = _EndWhen(overrides.get("stop_event"))
+    found = {"def": False}
+
+    def _published() -> None:
+        if not found["def"]:
+            print(f"[{agent_name}] a definition was published; starting on it", file=sys.stderr)
+        found["def"] = True
+        ended.set()
+
+    def _build(ctx: Any) -> tuple[list, list]:
+        try:
+            doc, _revision = load_def(agent_name)
+        except CrewDocError as exc:
+            # MemoryReadRefused and a transport failure are not caught: the daemon fails or retries the
+            # task with them, as it does for any other build.
+            reason = NOT_YET_DEFINED if exc.missing else "its definition was rejected: " + "; ".join(_errors_of(exc))
+            tid = (getattr(ctx, "task", None) or {}).get("id")
+            note_outcome(tid, cannot_start_message(reason), failed=True)
+            print(f"[{agent_name}] task {tid} not run: {reason}", file=sys.stderr)
+            return [], []  # no domain task: the run is closed in code, and the noted outcome fails it
+        _published()
+        return build_domain_from_json(doc, ctx)
+
+    def _on_record(event: Any) -> None:
+        if str((event or {}).get("type") or "") != "crew.def_updated":
+            return None
+        try:
+            load_def(agent_name)
+        except Exception as exc:  # noqa: BLE001 — still nothing to start on; the next wake or task asks again
+            print(f"[{agent_name}] definition wake, but nothing to start on yet: {exc}", file=sys.stderr)
+            return None
+        _published()
+        return None
+
+    kwargs = {k: v for k, v in overrides.items() if k != "stop_event"}
+    kwargs.setdefault("agent_name", agent_name)
+    spec = aimeat_crew.CrewSpec(
+        build_domain=_build,
+        listen_for=("tasks", "records"),
+        on_record=_on_record,
+        on_invoke=on_invoke,
+        task_scope=True,
+        stop_event=ended,
+        **kwargs,
+    )
+    aimeat_crew.run_crew(spec)
+    if not found["def"] or spec.one_shot or (ended._outer is not None and ended._outer.is_set()):
+        return False
+    # The next start takes the agent's lock again, and this process still holds it from this one.
+    aimeat_crew._release_single_instance(spec.agent_name)
+    return True
+
+
+def _run_defined(
+    agent_name: str, doc: dict, revision: Any, overrides: dict, run_crew: Any, crewspec_from_json: Any
+) -> None:
+    """Run the agent on `doc`: the identity half from it now, the work half re-read per task."""
     live = Definition(agent_name, doc, revision)
 
     # THE DEFINITION'S OWN `llm_profile`, HONOURED. It was carried and validated from the start and

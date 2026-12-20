@@ -76,7 +76,7 @@ _STAGGER_S = 0.3  # gap between agent starts, so 39 onboarding bursts don't hit 
 # How often the node's resident roster is re-read: the spawner's own cadence for its half, so "approve
 # it on the page and it runs" takes the same half minute whichever run mode the owner picked.
 _ROSTER_INTERVAL_S = 30.0
-# A node-defined agent whose thread ENDED (no definition yet, a credential refused, crashed five
+# A node-defined agent whose thread ENDED (an invalid definition, a credential refused, crashed five
 # times) is started again this long after it ended, for as long as the node still lists it here. Each
 # attempt costs one read of its definition and one status write, and no model call. An agent whose
 # thread ended because a spawn worker still held its lock is the exception: that clears by itself in
@@ -336,8 +336,10 @@ def _supervise_resident(res: _Resident, stop: threading.Event) -> None:
         the next roster read.
       * any other SystemExit: the daemon's own exit on a credential the node refused. After a MOVE
         that is the end here, and the roster drops the agent in the same half minute.
-      * no definition, or one this agent may not read: `run_json_agent` has said why in this log
-        and in `crews.runtime.<agent>`, where the owner's Crew tab shows it.
+      * a definition that does not validate, or one this agent may not read: `run_json_agent` has
+        said why in this log and in `crews.runtime.<agent>`, where the owner's Crew tab shows it. An
+        EMPTY definition key ends nothing: the agent waits for its first definition in the loop
+        (`json_agent._wait_for_definition`) and answers the Crew tab meanwhile.
     """
     from crewaimeat.crew_def import CrewDocError
     from crewaimeat.json_agent import run_json_agent, runtime_key
