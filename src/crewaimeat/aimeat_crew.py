@@ -271,7 +271,8 @@ class CrewSpec:
     #   the answer, so nothing is queued, nothing is written, and nothing is left behind. The daemon
     #   polls from the moment it starts (the serve daemon answers the node NO_HANDLER for an agent
     #   nobody has polled in 90 s) and runs handlers in a small pool, so a minutes-long `crew.try`
-    #   does not block the `crew.validate` behind it.
+    #   does not block the `crew.validate` behind it. A spawned run (`one_shot`) does not hand it to the
+    #   daemon: there the spawner holds the poll and answers in its own worker.
     on_record: Any = None  # handler for a pushed record event {type,organism_id,ws,space,id,op,ts}. op is
     #   "created"|"updated" for a write, or "catchup" (id=None) once per space on (re)connect — re-scan that
     #   space, then go event-only. The event is a WAKE + coordinates (no record value); the handler does its
@@ -3843,7 +3844,16 @@ def run_crew(spec: CrewSpec) -> None:
                 record_spaces=_records,  # subscribe to workspace-record PUSH events for these spaces (0.7.0)
                 on_record=spec.on_record,  # handler for a pushed record event (or None -> synthetic task)
                 on_dm=_on_dm,  # federated-inbox DM wake: caller's on_dm, else the dm_serviceable generic, else None
-                on_invoke=spec.on_invoke,  # the node ASKING this agent something and waiting (Crew tab)
+                # The node ASKING this agent something and waiting (Crew tab). NOT IN A SPAWNED RUN: the
+                # spawner holds this agent's invoke poll the whole time and answers each invoke in a
+                # worker of its own (Spawner._invoke_loop, run_once --answer-invoke). A listener here
+                # only raced it for the same queue, and it is what kept every worker alive 30 s after
+                # its task: the package's one-shot cycle leaves the loop with a `break` that sets no
+                # stop flag, so its invoke listener goes on polling and the daemon waits out
+                # `invoke_thread.join(timeout=30)` (aimeat-crewai 0.22.0 to 0.45.0; measured on a
+                # local node 2026-12-20, 30 003-30 013 ms of each run's 30.6 s tail). An invoke the
+                # listener had taken by then was cut off with the process.
+                on_invoke=None if spec.one_shot else spec.on_invoke,
                 # CHOSEN AT FIRST USE. A task-runner's liaison plans in code and its runs are closed in
                 # code, so most runs never call this model; building it cost 1.2-3.5 s of every start.
                 llm=DeferredLLM(lambda: get_llm(agent_name=spec.agent_name), "liaison model, chosen at first use"),

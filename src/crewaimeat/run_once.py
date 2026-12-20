@@ -47,6 +47,15 @@ import sys
 import time
 from pathlib import Path
 
+# CrewAI's own telemetry stays off in a worker, as fleet_host turns it off for its threads (it phones
+# home). Set here, before anything imports crewai, so every entry point of this module has it, the
+# --answer-invoke worker included. In a worker it also cost the end of every run: OpenTelemetry's exit
+# handler sends the spans still queued to CrewAI over a new TLS connection, and the process waits for
+# it. Measured on a local node 2026-12-20: 1.24-1.28 s of a 1.27-1.31 s tail once the 30 s invoke join
+# was gone (aimeat_crew.run_crew), seen in a stack dump of the exit as crewai_core.telemetry's export.
+for _var in ("CREWAI_DISABLE_TELEMETRY", "OTEL_SDK_DISABLED", "CREWAI_DISABLE_TRACKING"):
+    os.environ.setdefault(_var, "true")
+
 
 def _find_crew(agent: str, root: Path):
     """The manifest for `agent`, or None. Static (ast) — importing every crew to find one is absurd.
