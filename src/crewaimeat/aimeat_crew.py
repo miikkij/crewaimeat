@@ -587,24 +587,13 @@ def _token_exists(agent_name: str, owner: str | None) -> bool:
     `agent_name` may be a full GAII. The keychain filenames are `<name>@<owner>`, so the name is
     matched locally and the owner is taken from the GAII when the caller did not pass one — one
     connector home now holds more than one owner, and the same NAME appears under each.
+
+    The check is `agent_files.has_credential`, which the fleet host also asks before it starts a crew
+    (it must not import this module to decide that), so the two cannot disagree.
     """
-    from crewaimeat._home import aimeat_home
-    from crewaimeat.agent_manifest import agent_local_name
+    from crewaimeat.agent_files import has_credential
 
-    name = agent_local_name(agent_name)
-    if not owner and "#" in str(agent_name):
-        owner = str(agent_name).split("#", 1)[1].split("@", 1)[0] or None
-
-    home = aimeat_home()
-    # Read the store's real filenames and compare, rather than interpolating agent_name into a path
-    # or a glob pattern. Same answer as before for every legal name, and a crafted one has no path to
-    # steer — it simply matches nothing.
-    for folder, suffix in (("tokens", ".token"), ("keys", ".key")):
-        for f in (home / folder).glob(f"*{suffix}"):
-            f_agent, _, f_owner = f.name[: -len(suffix)].partition("@")
-            if f_agent == name and (not owner or f_owner == owner):
-                return True
-    return False
+    return has_credential(agent_name, owner)
 
 
 def _wait_for_auth(agent_name: str, owner: str | None, max_wait_seconds: int | None, interval: int = 30) -> None:

@@ -647,13 +647,18 @@ just that host, with subset and preview options. It does not launch spawn-mode w
 `start_fleet.ps1` for those too. Memory use depends on the active agents and their workloads.
 
 ```powershell
-./scripts/start_host.ps1                       # every approved crew, one process
+./scripts/start_host.ps1                       # every registered crew, one process
 ./scripts/start_host.ps1 -Agents joker,image-maker   # just these
 ./scripts/start_host.ps1 -List                 # show what would run, then exit
 ```
 
 `start_fleet` starts the host alongside the spawner. The node's `run_mode=spawn` agents are excluded
-from the host so one runtime owns each agent. Ctrl+C stops resident host
+from the host so one runtime owns each agent. The whole-fleet host also leaves out every crew whose
+agent is not registered on this computer (no credential in the connector home, `.aimeat/tokens/` and
+`.aimeat/keys/`) and names them in one line, so a fresh clone runs only the agents you registered. It
+looks again every 30 seconds: an agent you register and approve while the fleet runs starts by itself,
+with no restart. `-Agents` (`--agents`) starts the crews it names whether they are registered or not.
+Ctrl+C stops resident host
 threads, while detached services and spawn workers can remain. Use `terminate_fleet.ps1` to stop
 the whole checkout's fleet.
 The TUI identifies host threads with `host` in the wd/dae column.

@@ -268,6 +268,73 @@ def _select_crews(agents: list[str] | None) -> list[Path]:
     return out
 
 
+def _crew_agents() -> dict[Path, str]:
+    """Each crew file's AGENT_NAME, read statically (agent_manifest, no import of the crew)."""
+    from crewaimeat import agent_manifest
+
+    return {m.path.resolve(): m.agent for m in agent_manifest.all_manifests(Path.cwd(), refresh=True) if m.agent}
+
+
+def _registered_here(files: list[Path], names: dict[Path, str]) -> tuple[list[Path], list[Path]]:
+    """`files` split in two: the crews this computer can run, and those whose agent holds no
+    credential in this connector home (AIMEAT_HOME: `tokens/` and `keys/`).
+
+    WHY. A fresh clone holds every crew of this repository, and a person registers one or two of them.
+    Started anyway, each of the rest sat in the host printing "waiting for approval: no token yet"
+    (41 of them on a fresh Linux computer, 2026-12-20), which buries the one line that matters. An
+    agent with no credential here is not registered on this computer, so the host leaves it out and
+    starts it when its credential appears (`_start_registered`). A crew whose AGENT_NAME cannot be read
+    statically is started as before. A home where every agent is registered starts exactly what it did.
+    """
+    from crewaimeat.agent_files import has_credential
+
+    held: list[Path] = []
+    not_held: list[Path] = []
+    for p in files:
+        name = names.get(p.resolve())
+        (not_held if name and not has_credential(name) else held).append(p)
+    return held, not_held
+
+
+def _say_unregistered(skipped: list[Path], names: dict[Path, str]) -> None:
+    """One line: which crews wait for a registration, and how to register one."""
+    if not skipped:
+        return
+    from crewaimeat._home import aimeat_home
+
+    shown = sorted(names.get(p.resolve(), p.stem) for p in skipped)
+    more = f" (+{len(shown) - 8})" if len(shown) > 8 else ""
+    print(
+        f"[host] not starting {len(skipped)} crew(s) whose agent is not registered on this computer "
+        f"(no credential in {aimeat_home()}): {', '.join(shown[:8])}{more}. Register one with "
+        "`npx aimeat@latest connect --url <node> --owner <you> --agent <name> --mode task-runner`; "
+        f"the host starts it within {_ROSTER_INTERVAL_S:.0f} s of the approval.",
+        file=sys.stderr,
+    )
+
+
+def _start_crew(path: Path, agent: str, stop: threading.Event, threads: list[threading.Thread]) -> None:
+    _set_state(agent, "starting")
+    t = threading.Thread(target=_supervise, args=(path, agent, stop), name=path.stem, daemon=True)
+    t.start()
+    threads.append(t)
+    _write_status()  # so the TUI sees agents appear as they start
+
+
+def _start_registered(
+    skipped: list[Path], names: dict[Path, str], stop: threading.Event, threads: list[threading.Thread]
+) -> list[Path]:
+    """Start each skipped crew whose agent now holds a credential here (registered and approved while
+    the host runs). Returns the crews still waiting."""
+    now_held, waiting = _registered_here(skipped, names)
+    for path in now_held:
+        _prepare_runtime()
+        agent = names.get(path.resolve(), path.stem)
+        print(f"[host] {agent}: registered on this computer — starting it", file=sys.stderr)
+        _start_crew(path, agent, stop, threads)
+    return waiting
+
+
 def _supervise(path: Path, agent: str, stop: threading.Event) -> None:
     """Run ONE crew's daemon loop, restarting it on an unexpected crash (bounded). A clean return or a
     SystemExit (single-instance lock already held, or an auth exit) is final — we don't restart those.
@@ -546,9 +613,16 @@ def run_host(agents: list[str] | None = None) -> int:
     _install_timestamps()
     crews = _select_crews(agents)
     # The node's resident agents are followed by the WHOLE-fleet host only: `--agents a,b` means
-    # exactly a and b, as it always has.
+    # exactly a and b, as it always has. The same goes for leaving out the crews whose agent is not
+    # registered here: a crew named with --agents is started, and waits for its approval, as before.
     follow = not agents
-    stay = follow and declares_resident()
+    names = _crew_agents()
+    skipped: list[Path] = []
+    if follow:
+        crews, skipped = _registered_here(crews, names)
+        _say_unregistered(skipped, names)
+    # A host that left crews out stays to start them once registered, as a waiting crew used to.
+    stay = follow and (declares_resident() or bool(skipped))
     wanted = _node_resident_agents() if follow else []
     if not crews and not wanted and not stay:
         print("[host] no matching crews to run.", file=sys.stderr)
@@ -560,18 +634,16 @@ def run_host(agents: list[str] | None = None) -> int:
     if crews:
         _report_health()
         _prepare_runtime()
-        from crewaimeat.forge import _agent_name_of
-
         print(
             f"[host] starting {len(crews)} agent(s) in ONE process: {', '.join(p.stem for p in crews)}", file=sys.stderr
         )
         for path in crews:
-            agent = _agent_name_of(path) or path.stem
-            _set_state(agent, "starting")
-            t = threading.Thread(target=_supervise, args=(path, agent, stop), name=path.stem, daemon=True)
-            t.start()
-            threads.append(t)
-            _write_status()  # so the TUI sees agents appear as they start
+            agent = names.get(path.resolve())
+            if not agent:
+                from crewaimeat.forge import _agent_name_of
+
+                agent = _agent_name_of(path) or path.stem
+            _start_crew(path, agent, stop, threads)
             time.sleep(_STAGGER_S)  # avoid a thundering herd of simultaneous onboarding
         print("[host] all agents launched. Ctrl+C to stop the whole host.", file=sys.stderr)
     elif not wanted:
@@ -593,6 +665,8 @@ def run_host(agents: list[str] | None = None) -> int:
             if follow and time.monotonic() >= next_roster:
                 # The first pass uses the answer already in hand; every later one asks again.
                 _follow_residents(residents, wanted if next_roster == 0.0 else _node_resident_agents(), stop)
+                if skipped and next_roster != 0.0:
+                    skipped = _start_registered(skipped, names, stop, threads)
                 next_roster = time.monotonic() + _ROSTER_INTERVAL_S
             if not stay and not _alive():
                 break  # nothing runs and this home never promised to wait for more

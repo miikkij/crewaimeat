@@ -76,6 +76,27 @@ def runtime_files(root: Path, idents: list[str]) -> list[Path]:
     return [p for p in found if p.exists() and not (p in seen or seen.add(p))]
 
 
+def has_credential(agent_name: str, owner: str | None = None) -> bool:
+    """True when this connector home holds a credential for the agent: a v1 token
+    (`tokens/<name>@<owner>.token`) or a v2 key (`keys/<name>@<owner>.key`). Before the owner approves
+    a registered agent there is neither.
+
+    `agent_name` may be a full identity; the owner then comes from it when the caller gave none. The
+    store's real file names are read and compared, never built from the name, so a crafted name
+    matches nothing. No crewai import: the fleet host asks this before it imports anything heavy.
+    """
+    name = agent_local_name(agent_name)
+    if not owner and "#" in str(agent_name):
+        owner = str(agent_name).split("#", 1)[1].split("@", 1)[0] or None
+    home = spawn_state.aimeat_home()
+    for folder, suffix in (("tokens", ".token"), ("keys", ".key")):
+        for f in (home / folder).glob(f"*{suffix}"):
+            f_agent, _, f_owner = f.name[: -len(suffix)].partition("@")
+            if f_agent == name and (not owner or f_owner == owner):
+                return True
+    return False
+
+
 def credential_files(name: str) -> list[Path]:
     """The connector's files for `name`, where they still exist: a key or a token of any owner, and
     the per-agent config folder. `retire --forget` deletes these too; the spawner never does."""
