@@ -361,7 +361,7 @@ tool calls, the three endings, the order to verify in) is the skill
 - [aimeat-agency/README.md](aimeat-agency/README.md): the desktop appliance (Tauri shell + the agency 2.0 cockpit).
 - [docs/aimeat-app-authoring-guide.md](docs/aimeat-app-authoring-guide.md): how the build crews author AIMEAT apps (cortex + app, direct install).
 - AIMEAT integration reference (framework-agnostic, in the node repo): [aimeat-protocol/docs/integrations/crewai.md](https://github.com/miikkij/aimeat-protocol/blob/main/docs/integrations/crewai.md)
-- The AIMEAT protocol spec (v4.0, two-layer): [Core](https://github.com/miikkij/aimeat-protocol/blob/main/docs/AIMEAT-RFC-v4.0-Core-full.md) + [Platform](https://github.com/miikkij/aimeat-protocol/blob/main/docs/AIMEAT-RFC-v4.0-Platform-full.md)
+- The AIMEAT protocol spec: [Core 2026-12](https://github.com/miikkij/aimeat-protocol/blob/main/docs/AIMEAT-Core-2026-12.md) + [Platform reference](https://github.com/miikkij/aimeat-protocol/blob/main/docs/AIMEAT-Platform-reference.md) (the v4.0 RFC documents are superseded history)
 
 ## CrewSpec options
 
