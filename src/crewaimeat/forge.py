@@ -285,6 +285,12 @@ AIMEAT_CONNECTOR = "aimeat@4.7.0"  # bumped 2026-12-14 to npm latest by `crewaim
 AIMEAT_CONNECTOR_FLOOR = "3.13.4"  # below this a task can be created and produce NO wake, so a spawn-mode
 #   agent never runs and nothing says so (measured 2026-09-07/08; see the aimeat-crewai note in
 #   pyproject.toml). It supersedes 2.6.1, below which the provenance block is dropped silently.
+AIMEAT_CONNECTOR_WAKE_KINDS: str | None = None  # the first npm release whose /local/wake/next says
+#   what woke the agent (`data.wake.kinds`, aimeat-protocol cd3fd4bdd8, 2026-12-20). NOT A FLOOR: below
+#   it the spawner checks a tasks-only agent's wake against the node's task list (suositus 01 vaihe A),
+#   from it the spawner starts a worker only for a kind the agent listens for (spawner.WAKE_KINDS_HEARD).
+#   The code recognises the report by its field, never by this number. None while the change is
+#   unreleased (npm latest 4.7.0 on 2026-12-20); write the version here when the owner publishes it.
 
 
 def register_fleet(owner: str, url: str = "https://aimeat.io", agents: list[str] | None = None) -> str:

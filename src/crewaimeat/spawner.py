@@ -134,10 +134,29 @@ OPEN_WORK_STATUSES = ("active", "stalled")
 # at every reconnect for ever. Measured on this machine 2026-12-06..20: probability-creator and
 # sanity-checker had 370 worker starts each and not one run, about every 59 minutes, each 9-12 s and
 # ~330 MB, both holding one unread owner message from 2026-05-30 and listening for ['tasks'].
-# A wake does not say what woke it (local-channel.ts signalWake), so what the agent LISTENS FOR and
-# what the node HOLDS are what decide. Suositus 01, docs/internal/2026-12-20-suositus-01-*.md.
+# On aimeat 4.7.0 and older a wake does not say what woke it (local-channel.ts signalWake), so what the
+# agent LISTENS FOR and what the node HOLDS are what decide; a connector that says it is read instead
+# (WAKE_KINDS_HEARD below), and this check is kept for one that does not. Suositus 01, docs/internal/2026-12-20-suositus-01-*.md.
 PRECHECK_STATUSES = ("active", "stalled", "queued")
 TASKS_ONLY = frozenset({"tasks"})
+
+# WHAT EACH SURFACE AN AGENT LISTENS FOR HEARS IN THE CONNECTOR'S WAKE REPORT. A connector built from
+# aimeat-protocol cd3fd4bdd8 onward (unreleased on 2026-12-20; forge.AIMEAT_CONNECTOR_WAKE_KINDS) answers
+# a wake with `data.wake.kinds`: per kind, how many came `live` and how many in a reconnect's `backlog`
+# (aimeat-protocol, the same suositus 01). With it the spawner needs no node read to know a wake was for
+# nobody: a worker is started when a kind the agent listens for is in the report, and only then.
+# `definition` (crew.def_updated) goes to the same queue a records worker drains, so it is heard by
+# `records`; for an agent defined on the node a changed definition is also caught by `_listening`, which
+# reads the definition at the wake. `cancelled` is heard by no surface: a cancellation alone is nothing to
+# start a worker for (the worker reads cancellations before it starts a task). A kind not named here is
+# one this code does not know, and a wake that carries one starts a worker as before.
+WAKE_KINDS_HEARD = {
+    "tasks": ("task",),
+    "records": ("record", "definition"),
+    "dms": ("dm",),
+    "messages": ("message",),
+}
+WAKE_KINDS_FOR_NOBODY = ("cancelled",)
 
 
 def _say(msg: str) -> None:
@@ -173,7 +192,7 @@ class AgentState:
     wakes: int = 0
     last_wake_at: float = 0.0
     invokes: int = 0
-    wakes_skipped: int = 0  # wakes that started no worker: tasks-only agent, no open task on the node
+    wakes_skipped: int = 0  # wakes that started no worker: for no kind it listens to, or tasks-only and no open task
     retired: bool = False  # dropped from the roster; its loops exit after the park in flight
 
     @property
@@ -189,7 +208,7 @@ class Spawner:
     agents: list[str]
     root: Path = field(default_factory=Path.cwd)
     spawn_fn: object | None = None  # (agent, run_id) -> Popen-like
-    wake_fn: object | None = None  # (agent, timeout_s) -> bool  (True == woke)
+    wake_fn: object | None = None  # (agent, timeout_s) -> False | True | the wake report dict (see _park)
     invoke_fn: object | None = None  # (agent, frame) -> {"ok", "result"}
     invoke_poll_fn: object | None = None  # (agent, timeout_s) -> frame dict | None
     roster_fn: object | None = None  # () -> list[str]; default discovers from crews/ + the node
@@ -238,17 +257,24 @@ class Spawner:
         makes a new secret, and a spawner outlives any number of daemon restarts."""
         return {"X-Aimeat-Agent": agent, **spawn_state.serve_auth_headers(_serve_doc())}
 
-    def _park(self, agent: str, timeout_s: float) -> bool:
-        """Park on this agent's unified wake. True = something arrived; False = timeout/unreachable.
+    def _park(self, agent: str, timeout_s: float) -> bool | dict:
+        """Park on this agent's unified wake. False = timeout/unreachable. Something arrived: the
+        connector's wake report (`data.wake`, a dict) when it sends one, else True.
 
         `/local/wake/next` is PER AGENT — there is no fan-in endpoint — so one park per agent is the
         only shape available today. It is cheap: a socket and a blocked thread in a process that has
         not imported crewai.
+
+        THE REPORT IS RECOGNISED BY ITS FIELD, NOT BY A VERSION: a connector that says what woke the
+        agent puts `wake` beside `woke` (WAKE_KINDS_HEARD), and one that does not (aimeat 4.7.0 and
+        older) answers `{"woke": true}`, which is True here and goes to the node-read check of
+        `_wake_needs_worker` as before.
         """
         if self.wake_fn is not None:
-            return bool(self.wake_fn(agent, timeout_s))
-        if "pytest" in sys.modules:  # same rule as _next_invoke: no live daemon from a test
-            time.sleep(min(0.2, timeout_s))
+            got = self.wake_fn(agent, timeout_s)
+            return (got or True) if isinstance(got, dict) else bool(got)
+        if "pytest" in sys.modules and not getattr(self, "_allow_http_in_tests", False):
+            time.sleep(min(0.2, timeout_s))  # same rule as _next_invoke: no live daemon from a test
             return False
         port = self._port or self._serve_port()
         if port is None:
@@ -272,7 +298,11 @@ class Spawner:
         if resp.status_code == 204:
             return False  # nothing happened in the window; park again
         if resp.status_code == 200:
-            return True
+            try:
+                report = ((resp.json() or {}).get("data") or {}).get("wake")
+            except Exception:  # noqa: BLE001 — a 200 is a wake whatever its body; an unread body is the old answer
+                report = None
+            return (report or True) if isinstance(report, dict) else True
         # 400 UNKNOWN_AGENT means the serve daemon does not carry this agent: loud, and back off so a
         # misconfigured roster cannot turn into a request storm.
         _say(f"[spawner] {agent}: wake refused HTTP {resp.status_code} {resp.text[:160]}")
@@ -355,8 +385,8 @@ class Spawner:
                 break
         return seen
 
-    def _tasks_only(self, agent: str) -> tuple[bool, str]:
-        """Whether `agent` listens for tasks and nothing else, and why not when it does not.
+    def _listening(self, agent: str) -> tuple[frozenset[str] | None, str]:
+        """The surfaces `agent` listens for, or None and why that is not known.
 
         WHAT THE LAST WORKER LISTENED FOR, NOT WHAT A FILE SEEMS TO SAY. A crew's event surfaces are
         `CrewSpec.listen_for` plus what the scaffold adds at the start ("dms" for a DM-serviceable crew,
@@ -366,52 +396,91 @@ class Spawner:
           - no note, or a note from a worker older than this field;
           - a note older than any crew file or crew definition on this computer (one of them may have
             added a surface; the next worker writes a fresh note);
-          - a crew defined on the node: its definition is read now, and it must still list tasks only,
-            because the owner can change it on the node without anything here changing.
+          - a crew defined on the node whose definition, read now, names a surface the note does not:
+            the owner can change it on the node without anything here changing.
         """
         note = spawn_state.read_json(spawn_state.subscribed_file(agent))
         listen = (note or {}).get("listen")
-        if not isinstance(listen, list):
-            return False, "its last worker left no note of what it listens for"
-        if set(listen) != TASKS_ONLY:
-            return False, f"it listens for {sorted(set(listen))}"
+        if not isinstance(listen, list) or not all(isinstance(s, str) for s in listen):
+            return None, "its last worker left no note of what it listens for"
         try:
             noted_at = spawn_state.subscribed_file(agent).stat().st_mtime
         except OSError:
-            return False, "its note could not be read"
+            return None, "its note could not be read"
         for folder, pattern in (("crews", "*_crew.py"), ("crew_defs", "*.json")):
             for path in (self.root / folder).glob(pattern):
                 try:
                     if path.stat().st_mtime > noted_at:
-                        return False, f"{folder}/{path.name} changed after its last worker started"
+                        return None, f"{folder}/{path.name} changed after its last worker started"
                 except OSError:
                     continue
+        heard = frozenset(listen)
         man = agent_manifest.manifest_for(agent_manifest.agent_local_name(agent), self.root)
         if man is None or man.kind == "node":
             doc = (self.definition_fn or read_definition)(agent)
             if doc is None:
-                return False, "its definition on the node could not be read"
+                return None, "its definition on the node could not be read"
             surfaces = doc.get("listen_for") or ["tasks"]
-            if not isinstance(surfaces, list) or set(surfaces) != TASKS_ONLY:
-                return False, f"its definition on the node listens for {surfaces}"
+            if not isinstance(surfaces, list) or not set(surfaces) <= heard:
+                return None, f"its definition on the node listens for {surfaces}"
+        return heard, ""
+
+    def _tasks_only(self, agent: str) -> tuple[bool, str]:
+        """Whether `agent` listens for tasks and nothing else (`_listening`), and why not."""
+        heard, why = self._listening(agent)
+        if heard is None:
+            return False, why
+        if heard != TASKS_ONLY:
+            return False, f"it listens for {sorted(heard)}"
         return True, ""
 
-    def _wake_needs_worker(self, agent: str) -> bool:
+    @staticmethod
+    def _report_kinds(report: dict) -> dict[str, int] | None:
+        """Each kind in a wake report with how many came (`live + backlog`), or None when the report
+        does not have the shape the connector documents: such a wake is treated as an old one."""
+        kinds = report.get("kinds")
+        if not isinstance(kinds, dict):
+            return None
+        counts: dict[str, int] = {}
+        for kind, row in kinds.items():
+            if not isinstance(row, dict):
+                return None
+            live, backlog = row.get("live", 0), row.get("backlog", 0)
+            if not isinstance(live, int) or not isinstance(backlog, int):
+                return None
+            counts[str(kind)] = live + backlog
+        return counts
+
+    def _wake_needs_worker(self, agent: str, wake: bool | dict = True) -> bool:
         """Before a WAKE starts a worker: is there anything that worker could do?
 
-        Answers False only when all of these hold: the agent listens for tasks only (`_tasks_only`),
-        and the node answered that it holds no queued, active or stalled task for it. Every other case
-        answers True and the wake goes to `on_wake` as before: a busy or queued agent (on_wake
-        coalesces or marks it dirty), a stopped one (on_wake says why it ignores it), an agent that
-        listens for anything else, and a task list that was not read.
+        THE CONNECTOR SAYS WHAT WOKE THE AGENT (`wake` is its report, see `_park`): a worker is
+        started when a kind the agent listens for is in it (WAKE_KINDS_HEARD), and also when the
+        report carries a kind this code does not know or what the agent listens for is not known.
+        A report for nobody, e.g. an owner message re-sent in every reconnect's backlog to an agent
+        that listens for tasks only, or a cancellation alone, starts nothing, and that holds while a
+        worker runs too: such a wake does not mark the agent dirty. No node read is made.
 
-        Only the connector's wake comes here. The spawner's own starts (poll, records, dirty, queued)
-        go straight to `on_wake`/`_start`: each of them already knows why it starts a worker.
+        THE CONNECTOR DOES NOT SAY (`wake` is True: aimeat 4.7.0 and older): the check of suositus 01
+        vaihe A. False only when the agent listens for tasks only (`_tasks_only`) and the node
+        answered that it holds no queued, active or stalled task for it. A busy or queued agent
+        (on_wake coalesces or marks it dirty), an agent that listens for anything else, and a task
+        list that was not read all start as before.
+
+        A stopped agent always goes on to `on_wake`, which says why it ignores it. Only the
+        connector's wake comes here. The spawner's own starts (poll, records, dirty, queued) go
+        straight to `on_wake`/`_start`: each of them already knows why it starts a worker.
         """
         with self._lock:
             st = self.state.get(agent)
-            if st is None or st.busy or st.queued_since or agent in STOPPED_ON_NODE:
+            if st is None or agent in STOPPED_ON_NODE:
                 return True
+            busy = st.busy or bool(st.queued_since)
+        counts = self._report_kinds(wake) if isinstance(wake, dict) else None
+        if counts is not None:
+            return self._report_needs_worker(agent, counts)
+        if busy:
+            return True
         tasks_only, _why = self._tasks_only(agent)
         if not tasks_only:
             return True
@@ -430,6 +499,28 @@ class Spawner:
         _say(
             f"[spawner] {agent}: wake skipped — it listens for tasks only and the node holds no "
             f"{'/'.join(PRECHECK_STATUSES)} task for it"
+        )
+        return False
+
+    def _report_needs_worker(self, agent: str, counts: dict[str, int]) -> bool:
+        """The decision of `_wake_needs_worker` for a wake the connector described (`_report_kinds`)."""
+        came = {kind: n for kind, n in counts.items() if n > 0}
+        known = {k for kinds in WAKE_KINDS_HEARD.values() for k in kinds} | set(WAKE_KINDS_FOR_NOBODY)
+        if not came or any(kind not in known for kind in came):
+            return True  # a wake the report does not account for: start as before
+        heard, _why = self._listening(agent)
+        if heard is None:
+            return True
+        listened = {k for surface in heard for k in WAKE_KINDS_HEARD.get(surface, ())}
+        if any(kind in listened for kind in came):
+            return True
+        with self._lock:
+            st = self.state.get(agent)
+            if st is not None:
+                st.wakes_skipped += 1
+        what = ", ".join(f"{kind} {n}" for kind, n in sorted(came.items()))
+        _say(
+            f"[spawner] {agent}: wake skipped — the connector says it came for {what}, and it listens for {sorted(heard)}"
         )
         return False
 
@@ -484,7 +575,8 @@ class Spawner:
         while not self._stop.is_set():
             if self.state.get(agent) is not mine or mine is None or mine.retired:
                 return
-            if self._park(agent, WAKE_WAIT_MS / 1000.0) and self._wake_needs_worker(agent):
+            wake = self._park(agent, WAKE_WAIT_MS / 1000.0)
+            if wake and self._wake_needs_worker(agent, wake):
                 self.on_wake(agent)
 
     def _invoke_loop(self, agent: str) -> None:
