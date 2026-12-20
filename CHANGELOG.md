@@ -32,6 +32,13 @@ daemons import the modules at start. `git log` has the measurement behind each e
   stayed on the September heads after the owner's choice.
 
 ### Fixed
+- **The quick start and `new-crew` give an agent that takes work** (2026-12-21, recommendation 08). Measured
+  on a fresh local node with an empty home: the quick start's crew could not connect, because no step
+  started the connector's serve daemon; it is step 4 now. `new-crew` printed a registration with no
+  `--mode` and no `--scopes`, so the agent was interactive and each task waited for the owner; it now
+  asks `--mode task-runner` and the same list `forge.register_agent` asks, and says how to add what the
+  crew's TOOLS need. `new-crew` no longer fails on a Windows pipe after writing the file. The crew-forge
+  command in the README asks the first agent's permissions too.
 - **A run whose tool writes with a model names that model and counts its tokens** (2026-12-19): a crew
   on the `on_task` path was closed with no model and its statistics line said zero requests, on the
   assumption that code does no model work. The newspaper's five writers do: their tool calls

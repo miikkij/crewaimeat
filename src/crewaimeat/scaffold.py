@@ -64,16 +64,23 @@ def _read_template() -> str:
 
 
 def _next_steps(name: str, rel: str) -> str:
+    from crewaimeat.agent_scopes import requested_scopes
     from crewaimeat.forge import AIMEAT_CONNECTOR as connector  # ONE source for the pinned version
 
+    # The same list forge.register_agent asks for a new agent: the node's stock default, which the
+    # node grants INSTEAD of its default once anything is asked. Without --mode task-runner every task
+    # waits for the owner to start it (measured on a local node 2026-12-21, crewfive recommendation 08).
+    scopes = ",".join(requested_scopes([]))
     return f"""\
 Created {rel}  (AIMEAT agent: '{name}')
 
 Next steps
 ──────────
 1. Register the agent on AIMEAT, then approve it in the dashboard (Profile → Agents):
-     npx {connector} connect --url https://aimeat.io --owner <your-aimeat-account> --agent {name}
+     npx {connector} connect --url https://aimeat.io --owner <your-aimeat-account> --agent {name} --mode task-runner --scopes {scopes}
    (<your-aimeat-account> is the AIMEAT username you sign in with — the agent's owner.)
+   When the crew names its TOOLS, ask for what they need too: this prints the whole list:
+     uv run crewaimeat scopes --crew {rel} --road local --defaults
 
 2. Create .env from the template and add your keys:
      copy .env.example .env      (Windows)    |    cp .env.example .env   (macOS/Linux)
@@ -92,7 +99,8 @@ Next steps
      Read CREW_AUTHORING_PROMPT.md and let's build {rel} together.
 
 4. Start the crew:
-     • One test run:     uv run python {rel}
+     • One test run: start the connector's serve daemon in a second terminal first and leave it
+       running (npx {connector} connect serve --http), then:     uv run python {rel}
      • Let the fleet serve it:  ./scripts/start_fleet.ps1   (Windows)
                                 ./scripts/start_fleet.sh    (macOS/Linux)
    The one test run completes Hello Integration and the tasks waiting for it. In the fleet,
@@ -132,6 +140,11 @@ def _new_crew(name: str) -> int:
     content = content.replace("python -m crewaimeat.templates.example_crew", f"python {rel}")
 
     dest.write_text(content, encoding="utf-8")
+    # A Windows pipe or file is cp1252, which has no arrows or box lines: the file above was already
+    # written, so a crash here left it behind with no next steps (seen 2026-12-21). Unprintable
+    # characters become '?' instead.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
     print(_next_steps(name, rel))
     return 0
 

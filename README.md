@@ -99,7 +99,11 @@ npx aimeat@latest connect --url https://aimeat.io --owner <your-aimeat-account> 
 #    OPENROUTER_MODEL=openrouter/deepseek/deepseek-v4-pro  the template's default; any OpenRouter id works
 #    TAVILY_API_KEY=...                               optional; SearXNG/DuckDuckGo search needs no key
 
-# 4. Run the reference crew (it onboards once, then waits for tasks)
+# 4. Start the connector's serve daemon in a second terminal and leave it running: every crew
+#    reaches AIMEAT through it, and a crew started without it cannot connect
+npx aimeat@latest connect serve --http
+
+# 5. Run the reference crew (it onboards once, then waits for tasks)
 uv run python -m crewaimeat.research_crew
 ```
 
@@ -237,13 +241,14 @@ from crewaimeat.aimeat_crew import BuildContext, CrewSpec, run_crew
 
 AGENT_NAME = "my-crew"
 
+
 def build_domain(ctx: BuildContext) -> tuple[list[Agent], list[Task]]:
     # ctx.llm -> pass to every Agent;  ctx.prompt -> the user's request
     # ctx.today -> current-time string; prepend it to time-sensitive tasks
     worker = Agent(role="Worker", goal="...", backstory="...", llm=ctx.llm)
-    task = Task(description=f"{ctx.today}\n\n{ctx.prompt}", agent=worker,
-                expected_output="The deliverable.")
-    return [worker], [task]   # the last task's output is published to AIMEAT
+    task = Task(description=f"{ctx.today}\n\n{ctx.prompt}", agent=worker, expected_output="The deliverable.")
+    return [worker], [task]  # the last task's output is published to AIMEAT
+
 
 def run():
     run_crew(CrewSpec(agent_name=AGENT_NAME, build_domain=build_domain))
@@ -260,16 +265,16 @@ it is discovered, what it promises. These are plain module-level constants, read
 ```python
 AGENT_NAME = "my-crew"
 
-LLM_PROFILE = "coding"                    # which profile in llm_providers.json routes this crew
-TAGS = ["support-triage", "role.task-runner"]   # charset [a-z0-9._:-], no '@'; how discovery finds it
-CAPABILITIES = {                          # `technical` entries are {name, type} OBJECTS
+LLM_PROFILE = "coding"  # which profile in llm_providers.json routes this crew
+TAGS = ["support-triage", "role.task-runner"]  # charset [a-z0-9._:-], no '@'; how discovery finds it
+CAPABILITIES = {  # `technical` entries are {name, type} OBJECTS
     "technical": [{"name": "web-search", "type": "skill"}],
-    "domain": ["ticket triage", "consumes:support-request"],   # free strings; ':' allowed here
+    "domain": ["ticket triage", "consumes:support-request"],  # free strings; ':' allowed here
     "languages": ["fi", "en"],
 }
 OFFERS = [{"id": "triage", "title": "...", "ask": "... — I do NOT do X."}]
-SKILLS = ["support-tone"]                 # SKILL.md packs from skills/
-MODE = "interactive"                      # optional; the agent mode registration asks for (default task-runner)
+SKILLS = ["support-tone"]  # SKILL.md packs from skills/
+MODE = "interactive"  # optional; the agent mode registration asks for (default task-runner)
 ```
 
 **Why here and not in a central list.** These used to live in three shared files that nothing required
@@ -400,9 +405,9 @@ Three optional `CrewSpec` fields let a crew present itself on AIMEAT. All are pu
 **`commands`** — your crew's slash commands. Written to `agents.<agent>.commands` (owner-visible), which the dashboard's **Messages** tab turns into a command palette. It's the single source of truth: the same list also feeds the README's `[[AVAILABLE_COMMANDS]]` directive.
 
 ```python
-commands=[
+commands = [
     {"name": "/report", "description": "Generate the weekly report", "category": "main"},
-    {"name": "/help",   "description": "List commands",              "category": "meta"},
+    {"name": "/help", "description": "List commands", "category": "meta"},
 ]
 ```
 
@@ -417,14 +422,14 @@ commands=[
 | `[[LLM]["prompt"]]` | the LLM's reply to `prompt` — a tagline, a description, etc. (**not** ASCII art: LLMs are unreliable at that, which is exactly what `[[FIGLET]]` is for) | one LLM call |
 
 ```python
-readme_md='''[[FIGLET:slant]["MY CREW"]]
+readme_md = """[[FIGLET:slant]["MY CREW"]]
 
 # my-crew
 [[LLM]["write a one-line friendly tagline for a crew that triages support tickets"]]
 
 ## Commands
 [[AVAILABLE_COMMANDS][]]
-'''
+"""
 ```
 
 A directive that fails (unknown font, LLM error) is left as a visible `[[… failed: …]]` marker and never crashes startup. README and command text are agent-authored and shown in a dashboard, so the AIMEAT side renders them as untrusted (sanitized) markdown.
@@ -450,8 +455,8 @@ It's driven by slash commands. Send them as a **task** (messages need the inbox 
 Plain text with no leading `/` is treated as a `/build`. Bring crew-forge online like any crew:
 
 ```bash
-npx aimeat@latest connect --url https://aimeat.io --owner <you> --agent crew-forge
-# approve it in the dashboard, then:
+npx aimeat@latest connect --url https://aimeat.io --owner <you> --agent crew-forge --mode task-runner --scopes memory:read,memory:write,memory:delete,storage:read,storage:write,catalogue:read,social:read,messages:send,work:request,work:read,organism:read,organism:write,agent:read,agent:write
+# approve it in the dashboard (with `npx aimeat@latest connect serve --http` running), then:
 uv run python crews/crew_forge_crew.py        # or let the fleet serve it: ./scripts/start_fleet.ps1
 ```
 
