@@ -3,7 +3,7 @@ name: crew-definition-craft
 description: How to design a crew definition (the JSON document of agents, tasks and tools that an AIMEAT agent runs on the crewaimeat runtime) so that it works on its first real run. Covers which tool answers which question (today's news is `news`, never the web search), giving each task only what its job needs, saying how many tool calls a job takes, the three endings that must not read alike, output an app can read, and the order to verify in. Use when you write or change a definition for aimeat_agent_propose, aimeat_crew_publish or a crew_defs file, and when an agent's run found nothing, failed, or was marked done with nothing in it.
 license: MIT
 metadata:
-  version: "1.3.0"
+  version: "1.4.0"
   audience: author
 ---
 
@@ -76,6 +76,19 @@ iteration limit, and a run that ends there can fail outright.
 A tool is also a shared resource. The web search on a machine is one engine for every crew on it.
 About a hundred news queries in an hour had its sources answering CAPTCHA to all of them, and a
 definition that says "run all of these searches" is a load on every other agent too.
+
+**Every tool answer is read again on every later model call of its task.** Measured 2026-12-20: one
+agent read a 613 000-character register to get one date out of it, another listed the whole app-tool
+catalogue (900 000 characters) because its task did not name the tool it needed. Runs of 0.7 to 2 million
+tokens, fixed to about 60 000 by naming each tool's sku and input in the task, reading only what the task
+uses, and giving the saving task the earlier task as `context` so it does not read the same things again.
+
+**The owner can cap a run.** Where `crew.menu` lists the feature `run_budget`, a top-level
+`"run_budget": {"tokens": 300000, "model_calls": 30}` (either or both) stops the run before the model call
+that would go past it. The run ends with what its finished tasks wrote, and the task fails with
+`RUN_BUDGET_REACHED` and the numbers. The number is the owner's: read the agent's recent runs
+(`agents.<agent>.statistics.custom.runs`) before proposing one. A cap tells you that a run ran away; the
+rules above are what keep it from running away.
 
 ## 4. Three endings that must not read alike
 

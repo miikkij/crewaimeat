@@ -210,6 +210,8 @@ class CrewSpec:
     #   spawn. It is not how an agent is STOPPED: the node holds a stopped agent by itself.
     required_outcome: dict | None = None  # what a run must leave behind (crewaimeat.required_outcome): a
     #   definition's field, checked in code before the task is closed.
+    run_budget: dict | None = None  # the owner's cap on one run, {tokens, model_calls} (crewaimeat.run_budget):
+    #   a definition's field. None = no cap, as before; there is no default.
     task_scope: bool = False  # the crew is built from a DEFINITION, so the scaffold reads the task's
     #   scope for it (crewaimeat.task_scope): the deliverable is published at the scope's
     #   `deliverable_key` (a workflow step's key), and the scope's `var.*` entries follow the task's
@@ -1883,6 +1885,8 @@ class _ClosingCrew:
         timer: Any,
         model: str | None = None,
         source: str | None = None,
+        budget: dict | None = None,
+        publish: Callable[[str], None] | None = None,
     ) -> None:
         self._crew = crew
         self._close = close
@@ -1891,21 +1895,43 @@ class _ClosingCrew:
         self._timer = timer
         self._model = model
         self._source = source
+        self._budget = budget  # the definition's run_budget, None for none
+        self._publish = publish  # the deliverable's plain publish, for what a stopped run wrote
 
     def kickoff(self, *args, **kwargs):
         from crewaimeat.run_stats import snapshot, usage_of
 
-        outcome, error = "ok", None
+        outcome, error, budget_used = "ok", None, None
         before = snapshot(self._crew)
+        guard = None
+        if self._budget:
+            from crewaimeat.run_budget import Guard
+
+            guard = Guard(self._budget, self._crew)
+            guard.install()
         try:
-            result = self._crew.kickoff(*args, **kwargs)
+            try:
+                result = self._crew.kickoff(*args, **kwargs)
+            except BaseException as exc:
+                from crewaimeat.run_budget import RunBudgetReached
+
+                if guard is None or not isinstance(exc, RunBudgetReached):
+                    raise
+                outcome, error = "budget", exc.reason
+                budget_used = usage_of(self._crew, before)
+                return self._stopped_at_budget(budget_used)
             if self._close is not None:
                 self._close(result)
             return result
         except BaseException as exc:
-            outcome, error = "error", f"{type(exc).__name__}: {exc}"
+            if outcome != "budget":
+                outcome, error = "error", f"{type(exc).__name__}: {exc}"
+            else:  # stopped at the cap, and then the publish or the close of what it wrote failed too
+                error = f"{error}; then {type(exc).__name__}: {exc}"
             raise
         finally:
+            if guard is not None:
+                guard.uninstall()
             _record_run(
                 self._agent_name,
                 self._task_id,
@@ -1916,7 +1942,30 @@ class _ClosingCrew:
                 source=self._source,
                 outcome=outcome,
                 error=error,
+                budget=dict(self._budget) if outcome == "budget" and self._budget else None,
             )
+
+    def _stopped_at_budget(self, used: dict[str, int]) -> str:
+        """The run reached its definition's cap (crewaimeat.run_budget). It ends with what it wrote: the
+        finished tasks' answers are published as the deliverable, and the task fails with the code, the
+        numbers and which tasks finished. Returned, not raised: the run is over and closed, and nothing
+        is to run it again, since the same definition would reach the same cap."""
+        from crewaimeat import run_budget
+        from crewaimeat.lifecycle import note_outcome
+
+        done, not_done = run_budget.finished(list(getattr(self._crew, "tasks", None) or []))
+        message = run_budget.stopped_message(self._budget or {}, used, [d[0] for d in done], not_done)
+        text = run_budget.partial_deliverable(done)
+        print(f"[{self._agent_name}] run STOPPED at its run_budget -> {message}", file=sys.stderr)
+        if text and self._publish is not None:
+            self._publish(text)  # written beats empty: what finished is the deliverable
+        is_message = self._source == "message"
+        if not is_message:
+            note_outcome(self._task_id, message, failed=True)  # the completion fails the task with it
+        if self._close is not None:
+            # A task's completion reads the outcome noted above; a message's reply sends this text.
+            self._close(f"{message}\n\n{text}" if text else message)
+        return f"{message}\n\n{text}" if text else message
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._crew, name)
@@ -3428,6 +3477,7 @@ def run_crew(spec: CrewSpec) -> None:
         # Guarantee the deliverable lands even if the liaison's LLM memory_write loops/errors:
         # publish the LAST domain task's output deterministically via its callback (chained so an
         # author-set callback still runs).
+        publish_stopped: Callable[[str], None] | None = None
         if tasks:
             _author_cb = getattr(tasks[-1], "callback", None)
             _publish = _make_publish_cb(
@@ -3448,6 +3498,16 @@ def run_crew(spec: CrewSpec) -> None:
                 _author(out)
 
             tasks[-1].callback = _last_cb
+
+            if spec.run_budget:
+
+                def _publish_stopped(text: str, _pub=_publish) -> None:
+                    # A run stopped at its run_budget publishes what its finished tasks wrote, and only
+                    # that: no author callback, no library, no score, and it is not the offer's sample.
+                    _pub(text)
+                    _SAMPLE_STALE.discard(spec.agent_name)
+
+                publish_stopped = _publish_stopped
 
             # Optional: contribute this deliverable to the agent's library so the librarian can index
             # it (classified by topic + shelf-life, junk dropped). Chained after publish; best-effort.
@@ -3627,6 +3687,8 @@ def run_crew(spec: CrewSpec) -> None:
             timer=run_timer,
             model=model_of(llm),
             source=run_source,
+            budget=spec.run_budget,
+            publish=publish_stopped,
         )
 
     # Idle work runs between pushed tasks. NB the daemon now SELF-EXITS on a revoked token (aimeat-crewai

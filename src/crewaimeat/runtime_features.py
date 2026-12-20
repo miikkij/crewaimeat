@@ -39,6 +39,10 @@ FEATURES = (
     # A definition names a node AI function as a tool, `function:aifn:<owner>/<name>`, and the agent calls it
     # once (crewaimeat.function_tools). Announced after the first real calls on aimeat.io, 2026-12-12.
     "ai_functions",
+    # A definition names the owner's cap on one run, `run_budget: {tokens, model_calls}`, counted as the
+    # run's statistics count it; a run at the cap ends with what it wrote and fails with the reason
+    # (crewaimeat.run_budget; spec doc-mxjmoayizfx0 section 11, approved 2026-12-20).
+    "run_budget",
 )
 
 # The `browser` tool opens only the hostnames the definition names in `browser_domains`

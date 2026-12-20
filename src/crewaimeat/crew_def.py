@@ -819,6 +819,9 @@ def validate_crew_doc(doc: Any) -> list[str]:
     from crewaimeat.required_outcome import validation_errors
 
     errors.extend(validation_errors(doc.get("required_outcome")))
+    from crewaimeat.run_budget import validation_errors as run_budget_errors
+
+    errors.extend(run_budget_errors(doc.get("run_budget")))
 
     prof = doc.get("llm_profile")
     if prof is not None:
@@ -1007,6 +1010,10 @@ def build_domain_from_json(doc: dict, ctx: Any) -> tuple[list, list]:
             kwargs["context"] = context
         if tk.get("async"):
             kwargs["async_execution"] = True
+        if doc.get("run_budget"):
+            # A run stopped at its cap names the tasks that finished and those that did not by the ids the
+            # owner wrote (crewaimeat.run_budget). crewai reads a task's name for its events only.
+            kwargs["name"] = tk["id"]
         if browsers and tk is doc["tasks"][-1]:
             # What the browser did is not the model's to retell: its own record goes under the crew's
             # result, in code (crewaimeat.fenced_browser.record_guardrail).
@@ -1064,6 +1071,8 @@ def crewspec_from_json(doc: dict, **overrides: Any):
         kwargs["record_spaces"] = [{k: sp[k] for k in _RECORD_SPACE_KEYS} for sp in doc["record_spaces"]]
     if doc.get("required_outcome") is not None:
         kwargs["required_outcome"] = dict(doc["required_outcome"])
+    if doc.get("run_budget") is not None:
+        kwargs["run_budget"] = dict(doc["run_budget"])  # the owner's cap on one run (crewaimeat.run_budget)
     if doc.get("skills") is not None:
         kwargs["skills"] = list(doc["skills"])  # run_crew loads+validates at start; ctx.skills at build
     offers = doc.get("offers")

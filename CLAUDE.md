@@ -234,6 +234,19 @@ status cells, append decisions), so the two sides stay synced without drifting p
   Schema each value is held to. A list wrong in any way (shape, or a key outside the prefix) stores
   NOTHING, because these records can be public: the first real run's list had its signals under the wrong
   keys. Only what the node refuses at the write fails by name after the good records are written.
+- **A definition can cap one run: `run_budget` (2026-12-20, Jouni's approval).** The top-level
+  `{"tokens": N, "model_calls": M}` (whole numbers above 0, either or both; agreed in spec
+  doc-mxjmoayizfx0 section 11, the node stores it unread). `crewaimeat.run_budget` counts exactly what
+  the run's statistics line counts (`run_stats.usage_of` over the crew: `tokens_total`, `llm_requests`)
+  and, before each model call, does not make the call once the run is at the cap: a call in flight is
+  never cut, so a run can end one call past it. The stop is crewai's `HookAborted`, which its agent does
+  not retry. `_ClosingCrew` then publishes the finished tasks' answers as the deliverable (not the
+  offer's sample) and FAILS the task with `RUN_BUDGET_REACHED`, the numbers and which tasks finished
+  and did not; the run is returned, not raised, so nothing runs it again. A message run replies with
+  the same. `required_outcome` is not checked on a stopped run. Stats: `outcome: "budget"` and `budget`.
+  **No default and no `usd`**: the cap is the owner's number ("NO OUTPUT LIMITS"), and a price is known
+  only when a provider reports one. Feature `run_budget`. Measured why: cve-vahti 0.7-2.06 M tokens per
+  run and kiikari 0.1-1.2 M before their definitions were fixed, unseen by the owner.
 - **A definition agent's browser is fenced by what the browser can do, not by what the model is
   told (2026-10-13).** The tool id `browser` needs the definition's top-level `browser_domains`, 1 to
   20 hostnames and nothing but hostnames; either one without the other is refused. It is

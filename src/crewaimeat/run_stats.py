@@ -268,8 +268,10 @@ def record(
     source: str | None = None,
     outcome: str = "ok",
     error: str | None = None,
+    budget: dict | None = None,
 ) -> dict:
-    """Append one run's line and return it. Never raises."""
+    """Append one run's line and return it. Never raises. A run stopped at its definition's cap has
+    `outcome` "budget" and carries the cap it was held to as `budget` (crewaimeat.run_budget)."""
     rec: dict[str, Any] = {
         "at": timer.at,
         "agent": agent,
@@ -290,6 +292,8 @@ def record(
     }
     if error:
         rec["error"] = error[:500]
+    if budget:
+        rec["budget"] = dict(budget)
     try:
         d = stats_dir()
         d.mkdir(parents=True, exist_ok=True)
@@ -348,6 +352,8 @@ def summarize(records: Iterable[dict]) -> dict[str, dict]:
         a[r.get("path") if r.get("path") in PATHS else "model"] += 1
         if r.get("outcome") != "ok":
             a["failed"] += 1
+        if r.get("outcome") == "budget":  # failed, and the reason is the definition's cap
+            a["budget"] = a.get("budget", 0) + 1
         for k in ("llm_requests", "tokens_in", "tokens_out", "tokens_total", "function_calls"):
             v = r.get(k)
             if isinstance(v, int):
