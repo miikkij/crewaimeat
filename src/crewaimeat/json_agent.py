@@ -405,6 +405,55 @@ class _EndWhen(threading.Event):
         return super().is_set() or bool(self._outer is not None and self._outer.is_set())
 
 
+def drain_record_queue(agent_name: str, *, max_items: int = 50) -> list[dict]:
+    """Take every event waiting on the connector's record queue for this agent (`GET
+    /local/records/next`, wait 0). [] when there is none or the serve daemon does not answer.
+
+    WHY THIS RUNTIME DRAINS IT. The connector puts the node's `crew.def_updated` on that queue for
+    every agent and signals the agent's wake, but aimeat-crewai's daemon drains the queue only for an
+    agent with record spaces (`records_on`). A node-defined agent without them therefore never saw a
+    publish until its next task: measured 2026-12-20 on a fresh Linux computer, an agent waiting for
+    its first definition logged nothing for two minutes after the publish answered revision 1.
+    """
+    from crewaimeat.aimeat_crew import _serve_api
+
+    api = _serve_api()
+    if api is None:
+        return []
+    base, session = api
+    out: list[dict] = []
+    for _ in range(max_items):
+        try:
+            r = session.get(f"{base}/local/records/next", params={"wait": 0, "agent": agent_name}, timeout=10)
+            event = ((r.json() or {}).get("data") or {}).get("event") if r.status_code == 200 else None
+        except Exception:  # noqa: BLE001 — the drain ends where the daemon stops answering
+            break
+        if not isinstance(event, dict):
+            break
+        out.append(event)
+    return out
+
+
+def _drain_hook(agent_name: str, on_record: Any, previous: Any = None, previous_every: float = 0.0) -> Any:
+    """An idle hook that hands each drained record event to `on_record`, then runs the hook it
+    replaces at that hook's own interval."""
+    import time
+
+    last = {"t": 0.0}
+
+    def _hook() -> None:
+        for event in drain_record_queue(agent_name):
+            try:
+                on_record(event)
+            except Exception as exc:  # noqa: BLE001 — one bad event must not end the idle cycle
+                print(f"[{agent_name}] record event not handled: {exc!r}", file=sys.stderr)
+        if previous is not None and time.time() - last["t"] > previous_every:
+            last["t"] = time.time()
+            previous()
+
+    return _hook
+
+
 def _wait_for_definition(agent_name: str, overrides: dict) -> bool:
     """Run the agent with no work half until a definition is published. True when one arrived and the
     caller should start on it; False when the daemon ended for any other reason (the caller's stop
@@ -480,6 +529,10 @@ def _wait_for_definition(agent_name: str, overrides: dict) -> bool:
         stop_event=ended,
         **kwargs,
     )
+    # The daemon drains the record queue only for an agent with record spaces, and a waiting agent has
+    # none, so the publish wake is taken on every idle cycle here (`drain_record_queue`).
+    spec.idle_hook = _drain_hook(spec.agent_name, _on_record, spec.idle_hook, spec.idle_hook_seconds)
+    spec.idle_hook_seconds = 0
     aimeat_crew.run_crew(spec)
     if not found["def"] or spec.one_shot or (ended._outer is not None and ended._outer.is_set()):
         return False
@@ -583,6 +636,12 @@ def _run_defined(
         return _caller_on_record(event) if _caller_on_record else None
 
     spec.on_record = _on_record
+    if not spec.record_spaces:
+        # No record spaces: the daemon never drains the record queue, so the publish wake would wait
+        # for the next task. Taken on every idle cycle instead, which keeps the Crew tab's "loaded
+        # revision" true within one cycle of a publish.
+        spec.idle_hook = _drain_hook(spec.agent_name, _on_record, spec.idle_hook, spec.idle_hook_seconds)
+        spec.idle_hook_seconds = 0
     print(
         f"[{agent_name}] JSON crew from {registry_key(agent_name)} (revision {revision}): "
         f"{len(doc.get('agents') or [])} agent(s), {len(doc.get('tasks') or [])} task(s) — "

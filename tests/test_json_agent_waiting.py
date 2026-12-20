@@ -111,6 +111,66 @@ def test_the_publish_wake_starts_the_agent_on_its_definition_without_a_restart(n
     assert status[-1]["ok"] is True and status[-1]["revision"] == 1
 
 
+def test_a_publish_alone_starts_the_waiting_agent(node, monkeypatch):
+    """THE WSL PROOF: publish answered revision 1 and the waiting agent logged nothing until a task.
+    aimeat-crewai drains the record queue only for an agent with record spaces, so the connector's
+    `crew.def_updated` stayed there; the runtime takes it on its idle cycle."""
+    queue: list = []
+    monkeypatch.setattr(ja, "drain_record_queue", lambda agent: [queue.pop(0)] if queue else [])
+
+    def _publish_and_idle(spec):
+        assert spec.record_spaces in (None, [], ()), "a waiting agent subscribes no space"
+        spec.idle_hook()  # an idle cycle with nothing on the queue
+        assert not spec.stop_event.is_set()
+        _publish(node)
+        queue.append({"type": "crew.def_updated", "agent_name": "node-agent"})
+        spec.idle_hook()  # the cycle the connector's wake starts
+        assert spec.stop_event.is_set(), "the publish ended the wait with no task"
+
+    specs = _runs(monkeypatch, _publish_and_idle)
+    ja.run_json_agent("node-agent")
+    assert len(specs) == 2 and specs[0].idle_hook_seconds == 0
+
+
+def test_a_defined_agent_without_record_spaces_takes_the_publish_wake_too(node, monkeypatch):
+    """The same queue, after the start: the Crew tab's 'loaded revision' follows a publish at once."""
+    _publish(node)
+    queue: list = []
+    monkeypatch.setattr(ja, "drain_record_queue", lambda agent: [queue.pop(0)] if queue else [])
+    specs = _runs(monkeypatch)
+    ja.run_json_agent("node-agent")
+
+    node["value"] = {"version": 1, "agent_name": "node-agent", "doc": {**DOC, "temperature": 0.2}, "revision": 2}
+    queue.append({"type": "crew.def_updated"})
+    specs[0].idle_hook()
+    status = [w["value"] for w in node["writes"] if w["key"] == ja.runtime_key("node-agent")]
+    assert status[-1]["ok"] is True and status[-1]["revision"] == 2
+
+
+def test_the_record_queue_is_read_from_the_connector_until_it_is_empty(monkeypatch):
+    calls: list = []
+    events = [{"type": "crew.def_updated"}, {"type": "workspace.record"}]
+
+    class _Resp:
+        def __init__(self, event):
+            self.status_code = 200 if event else 204
+            self._event = event
+
+        def json(self):
+            return {"data": {"event": self._event}}
+
+    class _Session:
+        def get(self, url, params=None, timeout=None):
+            calls.append((url, dict(params or {})))
+            return _Resp(events.pop(0) if events else None)
+
+    monkeypatch.setattr("crewaimeat.aimeat_crew._serve_api", lambda: ("http://127.0.0.1:9", _Session()))
+    got = ja.drain_record_queue("node-agent#alice@node-1")
+    assert [e["type"] for e in got] == ["crew.def_updated", "workspace.record"]
+    assert calls[0] == ("http://127.0.0.1:9/local/records/next", {"wait": 0, "agent": "node-agent#alice@node-1"})
+    assert len(calls) == 3, "it stops at the first empty answer"
+
+
 def test_another_record_or_a_wake_with_nothing_published_keeps_it_waiting(node, monkeypatch):
     def _noise(spec):
         spec.on_record({"type": "workspace.record"})
