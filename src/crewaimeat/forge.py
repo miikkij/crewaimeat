@@ -275,7 +275,7 @@ _VERIFY_URL_RE = re.compile(r"(https?://\S*(?:verif|activate|device|connect|auth
 # aimeat.io 2026-08-01 — see the aimeat-crewai note in pyproject.toml). Bumped 2026-08-22 from 2.0.0,
 # which sat BELOW that documented floor: every agent crew-forge registered went through a connector
 # that could not carry provenance.
-AIMEAT_CONNECTOR = "aimeat@4.7.0"  # bumped 2026-12-14 to npm latest by `crewaimeat connector --bump-pin`.
+AIMEAT_CONNECTOR = "aimeat@4.8.0"  # bumped 2026-12-20 to npm latest by `crewaimeat connector --bump-pin`.
 #   3.10.0 carries `vars` and `target` through the connector's workflow tool defs. Below it a
 #   workflow that takes input can only be run on its defaults, which makes a tool a constant — the
 #   whole point of a recipe is the argument. 3.9.0 remains the floor for the Crew tab: it is where
@@ -285,12 +285,14 @@ AIMEAT_CONNECTOR = "aimeat@4.7.0"  # bumped 2026-12-14 to npm latest by `crewaim
 AIMEAT_CONNECTOR_FLOOR = "3.13.4"  # below this a task can be created and produce NO wake, so a spawn-mode
 #   agent never runs and nothing says so (measured 2026-09-07/08; see the aimeat-crewai note in
 #   pyproject.toml). It supersedes 2.6.1, below which the provenance block is dropped silently.
-AIMEAT_CONNECTOR_WAKE_KINDS: str | None = None  # the first npm release whose /local/wake/next says
-#   what woke the agent (`data.wake.kinds`, aimeat-protocol cd3fd4bdd8, 2026-12-20). NOT A FLOOR: below
-#   it the spawner checks a tasks-only agent's wake against the node's task list (suositus 01 vaihe A),
-#   from it the spawner starts a worker only for a kind the agent listens for (spawner.WAKE_KINDS_HEARD).
-#   The code recognises the report by its field, never by this number. None while the change is
-#   unreleased (npm latest 4.7.0 on 2026-12-20); write the version here when the owner publishes it.
+AIMEAT_CONNECTOR_WAKE_KINDS = "4.8.0"  # the first npm release whose /local/wake/next says what woke
+#   the agent (`data.wake.kinds`, aimeat-protocol cd3fd4bdd8..958b662313; published 2026-12-20, its
+#   tarball read: local-channel.js counts the six kinds and `reconnects`). The same release sends an
+#   inbound owner message to the connector at once (`agent.message`, b0c465b3fd), so an agent that
+#   listens for messages is woken by it live and not at the next reconnect. NOT A FLOOR: below it the
+#   spawner checks a tasks-only agent's wake against the node's task list (suositus 01 vaihe A), from
+#   it the spawner starts a worker only for a kind the agent listens for (spawner.WAKE_KINDS_HEARD).
+#   The code recognises the report by its field, never by this number.
 
 
 def register_fleet(owner: str, url: str = "https://aimeat.io", agents: list[str] | None = None) -> str:

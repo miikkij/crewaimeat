@@ -141,7 +141,7 @@ PRECHECK_STATUSES = ("active", "stalled", "queued")
 TASKS_ONLY = frozenset({"tasks"})
 
 # WHAT EACH SURFACE AN AGENT LISTENS FOR HEARS IN THE CONNECTOR'S WAKE REPORT. A connector built from
-# aimeat-protocol cd3fd4bdd8 onward (unreleased on 2026-12-20; forge.AIMEAT_CONNECTOR_WAKE_KINDS) answers
+# aimeat-protocol cd3fd4bdd8 onward (npm aimeat 4.8.0, forge.AIMEAT_CONNECTOR_WAKE_KINDS) answers
 # a wake with `data.wake.kinds`: per kind, how many came `live` and how many in a reconnect's `backlog`
 # (aimeat-protocol, the same suositus 01). With it the spawner needs no node read to know a wake was for
 # nobody: a worker is started when a kind the agent listens for is in the report, and only then.
