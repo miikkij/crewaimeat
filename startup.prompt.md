@@ -99,7 +99,18 @@ profile is missing falls back to the file's `default`. When the file exists it o
 ## Step 4 — Register + approve agents (device authorization, RFC 8628)
 
 Every AIMEAT agent is **registered once** and **approved by the owner**. Register each crew the user
-wants live (start with one, or with `crew-forge`):
+wants live (start with one, or with `crew-forge`). The FIRST agent on this computer asks for
+`agent:write` beside the standard permissions:
+
+```
+npx aimeat@latest connect --url <NODE_URL> --owner <OWNER> --agent <name> --mode task-runner --scopes memory:read,memory:write,memory:delete,storage:read,storage:write,catalogue:read,social:read,messages:send,work:request,work:read,organism:read,organism:write,agent:read,agent:write
+```
+
+Why: the computer takes on the agents the owner later approves for it from AIMEAT through this first
+agent, and the node refuses that enrolment without `agent:write`. The same permission lets the agent
+approve new agents by itself, so the first agent must not be one that reads messages from strangers.
+Register every later agent without `--scopes`, or let `register_fleet.py` / crew-forge ask for what
+each crew needs:
 
 ```
 npx aimeat@latest connect --url <NODE_URL> --owner <OWNER> --agent <name> --mode task-runner

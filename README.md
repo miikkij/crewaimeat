@@ -88,7 +88,11 @@ uv sync
 
 # 2. Register your crew's identity on AIMEAT, then approve it in the dashboard
 #    (device auth: it prints a code + URL, you approve once)
-npx aimeat@latest connect --url https://aimeat.io --owner <your-aimeat-account> --agent research-crew --mode task-runner
+#    This first agent asks for agent:write beside the standard permissions: the computer takes on
+#    the agents you later approve for it from AIMEAT through this agent, and the node refuses that
+#    without agent:write. The same permission lets this agent approve new agents by itself, so do
+#    not make your first agent one that reads messages from strangers.
+npx aimeat@latest connect --url https://aimeat.io --owner <your-aimeat-account> --agent research-crew --mode task-runner --scopes memory:read,memory:write,memory:delete,storage:read,storage:write,catalogue:read,social:read,messages:send,work:request,work:read,organism:read,organism:write,agent:read,agent:write
 
 # 3. Create .env from .env.example and add your keys
 #    OPENROUTER_API_KEY=...                           (https://openrouter.ai/keys)
