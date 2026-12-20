@@ -120,6 +120,25 @@ WORK_POLL_S = float(os.environ.get("SPAWN_WORK_POLL_S", "120"))
 # waiting for a PERSON to press Start, which a wake cannot do.
 OPEN_WORK_STATUSES = ("active", "stalled")
 
+# THE STATES A WAKE IS CHECKED AGAINST, BEFORE A WORKER IS STARTED FOR AN AGENT THAT LISTENS FOR TASKS
+# ONLY. Every state a worker's one cycle acts on (aimeat-crewai 0.42.0, daemon.py: PROPOSE reads
+# `queued` and plan-less `active`, EXECUTE reads `active` and `stalled`), so the check can never hold
+# back a task the worker would have taken. `queued` is here and not in OPEN_WORK_STATUSES because
+# PROPOSE plans a queued task, and that plan is what an interactive agent's owner reads before Start.
+# Active first: a task-runner's new task is born active, so a real wake is answered by the first read.
+#
+# WHY THE CHECK EXISTS. The connector wakes an agent for every frame that carried anything, and the
+# node sends every pending owner message again in the backlog of each reconnect (aimeat 4.7.0,
+# local-channel.ts handleMessages, push.ts sendBacklog), on purpose, so a lost wake cannot hide a
+# message. An agent that does not listen for messages cannot read that message, so it is woken for it
+# at every reconnect for ever. Measured on this machine 2026-12-06..20: probability-creator and
+# sanity-checker had 370 worker starts each and not one run, about every 59 minutes, each 9-12 s and
+# ~330 MB, both holding one unread owner message from 2026-05-30 and listening for ['tasks'].
+# A wake does not say what woke it (local-channel.ts signalWake), so what the agent LISTENS FOR and
+# what the node HOLDS are what decide. Suositus 01, docs/internal/2026-12-20-suositus-01-*.md.
+PRECHECK_STATUSES = ("active", "stalled", "queued")
+TASKS_ONLY = frozenset({"tasks"})
+
 
 def _say(msg: str) -> None:
     """Every line this manager prints, with a date and a clock on it.
@@ -154,6 +173,7 @@ class AgentState:
     wakes: int = 0
     last_wake_at: float = 0.0
     invokes: int = 0
+    wakes_skipped: int = 0  # wakes that started no worker: tasks-only agent, no open task on the node
     retired: bool = False  # dropped from the roster; its loops exit after the park in flight
 
     @property
@@ -178,6 +198,7 @@ class Spawner:
     subscriptions_fn: object | None = None  # () -> (daemon start, {identity: count}) | None; default asks the daemon
     definition_fn: object | None = None  # (agent) -> its node definition dict | None; default reads crews.registry
     offers_fn: object | None = None  # (root, [agent]) -> None; default starts the offers publish pass
+    open_tasks_fn: object | None = None  # (agent, statuses) -> [id] | None (not read); default asks the daemon
     max_workers: int = MAX_WORKERS
     debounce_s: float = DEBOUNCE_S
     run_timeout_s: int = RUN_TIMEOUT_S
@@ -286,16 +307,30 @@ class Spawner:
         ($5.12 and 1 149 calls in one day, measured 2026-09-20). A task the spawner has already woken
         for is somebody else's problem to finish; this net exists for work nobody has heard about, not
         for work that will not move."""
+        seen = self._open_tasks(agent, OPEN_WORK_STATUSES)
+        if seen is None:
+            return []  # a missed round is weather; the next one is WORK_POLL_S away
+        woken = self._woken_tasks.setdefault(agent, set())
+        return [tid for tid in seen if tid not in woken]
+
+    def _open_tasks(self, agent: str, statuses: tuple[str, ...], *, first: bool = False) -> list[str] | None:
+        """The ids of the tasks the node holds for `agent` in `statuses`, through the TOOL door a
+        worker polls with. None when any read was not answered: NOT SEEN IS NOT "NONE THERE", and each
+        caller decides what an unread list means (the backlog poll waits a round; the wake check starts
+        the worker). `first` stops at the first status that holds a task, for the wake check, which
+        only asks whether there is any."""
+        if self.open_tasks_fn is not None:
+            return self.open_tasks_fn(agent, statuses)
         if "pytest" in sys.modules and not getattr(self, "_allow_http_in_tests", False):
-            return []
+            return None  # no live daemon from a test: inject open_tasks_fn
         port = self._port or self._serve_port()
         if port is None:
-            return []
+            return None
         self._port = port
         import requests
 
         seen: list[str] = []
-        for status in OPEN_WORK_STATUSES:
+        for status in statuses:
             try:
                 r = requests.post(
                     f"http://127.0.0.1:{port}/local/call/aimeat_task_list",
@@ -304,17 +339,99 @@ class Spawner:
                     timeout=20,
                 )
                 if r.status_code != 200:
-                    return []
-                data = (r.json() or {}).get("data") or {}
-            except Exception:  # noqa: BLE001 — a missed round is weather; the next one is WORK_POLL_S away
+                    return None
+                body = r.json() or {}
+                if body.get("ok") is False:
+                    return None
+                data = body.get("data") or {}
+            except Exception:  # noqa: BLE001 — an unanswered read is "not known", and the caller treats it so
                 self._port = None
-                return []
+                return None
             for task in data.get("tasks") or data.get("items") or []:
                 tid = str((task or {}).get("id") or "")
                 if tid:
                     seen.append(tid)
-        woken = self._woken_tasks.setdefault(agent, set())
-        return [tid for tid in seen if tid not in woken]
+            if first and seen:
+                break
+        return seen
+
+    def _tasks_only(self, agent: str) -> tuple[bool, str]:
+        """Whether `agent` listens for tasks and nothing else, and why not when it does not.
+
+        WHAT THE LAST WORKER LISTENED FOR, NOT WHAT A FILE SEEMS TO SAY. A crew's event surfaces are
+        `CrewSpec.listen_for` plus what the scaffold adds at the start ("dms" for a DM-serviceable crew,
+        "messages" for a self-monitor), and a Python crew may compute them; so the worker writes the
+        list its daemon was started with into its note (spawn_state.subscribed_file), and only that
+        list is read. Anything else is "not known", and an agent that is not known starts as before:
+          - no note, or a note from a worker older than this field;
+          - a note older than any crew file or crew definition on this computer (one of them may have
+            added a surface; the next worker writes a fresh note);
+          - a crew defined on the node: its definition is read now, and it must still list tasks only,
+            because the owner can change it on the node without anything here changing.
+        """
+        note = spawn_state.read_json(spawn_state.subscribed_file(agent))
+        listen = (note or {}).get("listen")
+        if not isinstance(listen, list):
+            return False, "its last worker left no note of what it listens for"
+        if set(listen) != TASKS_ONLY:
+            return False, f"it listens for {sorted(set(listen))}"
+        try:
+            noted_at = spawn_state.subscribed_file(agent).stat().st_mtime
+        except OSError:
+            return False, "its note could not be read"
+        for folder, pattern in (("crews", "*_crew.py"), ("crew_defs", "*.json")):
+            for path in (self.root / folder).glob(pattern):
+                try:
+                    if path.stat().st_mtime > noted_at:
+                        return False, f"{folder}/{path.name} changed after its last worker started"
+                except OSError:
+                    continue
+        man = agent_manifest.manifest_for(agent_manifest.agent_local_name(agent), self.root)
+        if man is None or man.kind == "node":
+            doc = (self.definition_fn or read_definition)(agent)
+            if doc is None:
+                return False, "its definition on the node could not be read"
+            surfaces = doc.get("listen_for") or ["tasks"]
+            if not isinstance(surfaces, list) or set(surfaces) != TASKS_ONLY:
+                return False, f"its definition on the node listens for {surfaces}"
+        return True, ""
+
+    def _wake_needs_worker(self, agent: str) -> bool:
+        """Before a WAKE starts a worker: is there anything that worker could do?
+
+        Answers False only when all of these hold: the agent listens for tasks only (`_tasks_only`),
+        and the node answered that it holds no queued, active or stalled task for it. Every other case
+        answers True and the wake goes to `on_wake` as before: a busy or queued agent (on_wake
+        coalesces or marks it dirty), a stopped one (on_wake says why it ignores it), an agent that
+        listens for anything else, and a task list that was not read.
+
+        Only the connector's wake comes here. The spawner's own starts (poll, records, dirty, queued)
+        go straight to `on_wake`/`_start`: each of them already knows why it starts a worker.
+        """
+        with self._lock:
+            st = self.state.get(agent)
+            if st is None or st.busy or st.queued_since or agent in STOPPED_ON_NODE:
+                return True
+        tasks_only, _why = self._tasks_only(agent)
+        if not tasks_only:
+            return True
+        found = self._open_tasks(agent, PRECHECK_STATUSES, first=True)
+        if found is None:
+            _say(
+                f"[spawner] {agent}: wake for a tasks-only agent, and its task list could not be read — starting a worker as before"
+            )
+            return True
+        if found:
+            return True
+        with self._lock:
+            st = self.state.get(agent)
+            if st is not None:
+                st.wakes_skipped += 1
+        _say(
+            f"[spawner] {agent}: wake skipped — it listens for tasks only and the node holds no "
+            f"{'/'.join(PRECHECK_STATUSES)} task for it"
+        )
+        return False
 
     def _work_poll_loop(self, agent: str) -> None:
         """Ask for work a push may never have announced. Skipped while a worker runs — it is already
@@ -367,7 +484,7 @@ class Spawner:
         while not self._stop.is_set():
             if self.state.get(agent) is not mine or mine is None or mine.retired:
                 return
-            if self._park(agent, WAKE_WAIT_MS / 1000.0):
+            if self._park(agent, WAKE_WAIT_MS / 1000.0) and self._wake_needs_worker(agent):
                 self.on_wake(agent)
 
     def _invoke_loop(self, agent: str) -> None:
@@ -807,6 +924,7 @@ class Spawner:
                         "run_id": s.run_id,
                         "runs": s.runs,
                         "wakes": s.wakes,
+                        "wakes_skipped": s.wakes_skipped,
                         "invokes": s.invokes,
                         "retired": s.retired,
                         "dirty": s.dirty,

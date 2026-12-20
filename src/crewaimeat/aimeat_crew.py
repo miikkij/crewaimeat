@@ -3613,7 +3613,7 @@ def run_crew(spec: CrewSpec) -> None:
     try:
         from crewaimeat import spawn_state as _spawn_state
 
-        _spawn_state.note_subscribed(list(_records or []) if "records" in _listen else [])
+        _spawn_state.note_subscribed(list(_records or []) if "records" in _listen else [], listen=list(_listen))
     except OSError as exc:
         print(f"[{spec.agent_name}] could not note the subscribed record spaces: {exc}", file=sys.stderr)
 

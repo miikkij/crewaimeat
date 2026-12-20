@@ -120,15 +120,23 @@ def subscribed_file(agent: str) -> Path:
     2026-10-12: subscriptions 0 after the restart, a published record started no worker). The worker
     cannot notice that, because it is not running. So it leaves the list here, and the spawner, which
     is running, compares it with what the daemon holds. An agent that watches no space leaves an
-    empty list, which also says: this agent has run on this computer."""
+    empty list, which also says: this agent has run on this computer.
+
+    The same note says what the worker LISTENED FOR (`listen`: the event surfaces its daemon was
+    started with, after the scaffold added "dms" and "messages" to the crew's own list). The spawner
+    reads it before it starts a worker for a wake: a wake does not say what woke it, and an agent that
+    listens for tasks only has nothing to do for any wake but a task (spawner.Spawner._wake_needs_worker)."""
     return spawn_dir() / "subscribed" / f"{_safe(agent)}.json"
 
 
-def note_subscribed(spaces: list[dict]) -> None:
+def note_subscribed(spaces: list[dict], listen: list[str] | None = None) -> None:
     """Called by a worker at start. Does nothing outside a spawned worker (no spawner reads it)."""
     agent = os.environ.get(SPAWN_AGENT_ENV)
     if agent:
-        write_json(subscribed_file(agent), {"spaces": list(spaces or [])})
+        note: dict = {"spaces": list(spaces or [])}
+        if listen is not None:
+            note["listen"] = [str(x) for x in listen]
+        write_json(subscribed_file(agent), note)
 
 
 def audit_file(agent: str, run_id: str) -> Path:
