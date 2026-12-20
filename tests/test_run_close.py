@@ -53,6 +53,8 @@ class _Harness:
         monkeypatch.setattr(ac, "_aimeat_call", call)
         monkeypatch.setattr(ac, "_aimeat_rest", rest)
         monkeypatch.setattr(ac, "get_llm", lambda *a, **k: self.model)
+        # The start says the model road to the node (llm.report_road); not what this test is about.
+        monkeypatch.setattr("crewaimeat.llm.report_road", lambda *_a: None)
         monkeypatch.setattr(ac, "run_crew_daemon", lambda *a, **k: captured.update(k))
         monkeypatch.setattr(ac, "_acquire_single_instance", lambda *_a: True)
         monkeypatch.setattr(ac, "_wait_for_auth", lambda *_a: None)

@@ -691,6 +691,11 @@ def publish_offers_any(agent: str, with_samples: bool = True) -> bool:
     if not doc["offers"]:
         print(f"[offers] {agent}: nothing to publish", file=sys.stderr)
         return False
+    return _publish_doc(agent, doc)
+
+
+def _publish_doc(agent: str, doc: dict) -> bool:
+    """PUT a built offers document (see `publish_offers_any` for why a 404 is a failure)."""
     n_wf = sum(1 for o in doc["offers"] if is_workflow_compatible(o))  # package's node-mirrored check
     if n_wf:
         print(f"[offers] {agent}: {n_wf}/{len(doc['offers'])} offer(s) workflow-compatible")
@@ -737,7 +742,11 @@ def publish_meta_offer(agent: str, meta: dict, with_sample: bool = False) -> tup
     aimeat-agency cockpit when an operator OPTS IN to advertise a brain's capability. Needs the agent's
     token (registered + approved). Returns (ok, detail) so the caller can show the REAL reason on failure
     (e.g. the node's validation message) rather than guessing."""
-    offer = crew_offer(agent, dict(meta), with_sample=with_sample)
+    return _put_meta_offer(agent, crew_offer(agent, dict(meta), with_sample=with_sample))
+
+
+def _put_meta_offer(agent: str, offer: dict) -> tuple[bool, str]:
+    """PUT one built offer as the agent's whole offers document; (ok, detail) as `publish_meta_offer`."""
     # Through the daemon, for the reason spelled out at the other PUT above: the stored bearer is the
     # one the enrolment replaced, and it expires.
     try:
@@ -763,6 +772,73 @@ def publish_meta_offer(agent: str, meta: dict, with_sample: bool = False) -> tup
 def publish_all(with_samples: bool = True) -> dict:
     agents = dict.fromkeys(PILOT_AGENTS + crew_offer_agents())
     return {agent: publish_offers_any(agent, with_samples=with_samples) for agent in agents}
+
+
+# ── at a worker's start, and after its run: write only what changed ──────────────────────────────
+# A worker's start PUT the agent's offers every time, with a fresh sample: two reads for the sample and
+# the PUT, about 46 ms on a local node and three node calls, on every start (measured 2026-12-20). The
+# offers change only when the crew file does, and the sample changes when the agent has WORKED, which is
+# after a run, not before the next one: at the start the sample it wrote was the previous run's. So a
+# start compares the offers WITHOUT their sample (built from the crew file, no node call) with what the
+# node last accepted (`crewaimeat.published`), and publishes only on a difference; the sample is
+# refreshed after a run that worked (`refresh_sample`), and written only when it differs.
+# The spawner's start-up pass below stays: it is what reaches an agent that no wake starts.
+
+
+def _built(agent: str, meta: dict | None, *, with_samples: bool) -> list[dict]:
+    """The offers the crew declares: one inline offer (`meta`, a forged crew's) or the agent's own."""
+    from crewaimeat.agent_manifest import agent_local_name
+
+    if meta:
+        return [crew_offer(agent, dict(meta), with_sample=with_samples)]
+    return offers_doc_any(agent_local_name(agent), with_samples=with_samples).get("offers") or []
+
+
+def _put(agent: str, offers: list[dict], meta: dict | None) -> bool:
+    if meta:
+        ok, detail = _put_meta_offer(agent, offers[0])
+        if not ok:
+            print(f"[offers] {agent}: inline offer publish failed: {detail}", file=sys.stderr)
+        return ok
+    now = datetime.datetime.now(ZoneInfo("Europe/Helsinki")).isoformat()
+    return _publish_doc(agent, {"version": 1, "updatedAt": now, "offers": offers})
+
+
+def publish_at_start(agent: str, meta: dict | None = None) -> str:
+    """At a worker's start: publish the agent's offers when they differ from what the node last took.
+
+    Returns "unchanged", "published", "no offers" or "FAILED". The comparison leaves the sample out;
+    a publish carries a fresh one. Nothing is remembered from a write the node did not take."""
+    from crewaimeat import published
+
+    shape = _built(agent, meta, with_samples=False)
+    if not shape:
+        return "no offers"
+    if published.unchanged(agent, "offers", shape):
+        return "unchanged"
+    full = _built(agent, meta, with_samples=True)
+    if not _put(agent, full, meta):
+        return "FAILED"
+    published.remember(agent, "offers", shape)
+    published.remember(agent, "offers_sample", full)
+    return "published"
+
+
+def refresh_sample(agent: str, meta: dict | None = None) -> str:
+    """After a run that worked: publish the offers again when their sample (the agent's latest real
+    output) differs from the one the node last took. Same answers as `publish_at_start`."""
+    from crewaimeat import published
+
+    full = _built(agent, meta, with_samples=True)
+    if not full:
+        return "no offers"
+    if published.unchanged(agent, "offers_sample", full):
+        return "unchanged"
+    if not _put(agent, full, meta):
+        return "FAILED"
+    published.remember(agent, "offers", _built(agent, meta, with_samples=False))
+    published.remember(agent, "offers_sample", full)
+    return "published"
 
 
 # ── at the spawner's start: publish what changed, and only that ──────────────────────────────────

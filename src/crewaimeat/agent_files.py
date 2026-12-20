@@ -63,6 +63,7 @@ def runtime_files(root: Path, idents: list[str]) -> list[Path]:
             found += [cache / f"{spelled}.hash", cache / f"{spelled}.md"]
             found.append(home / "logs" / ".locks" / f"onboarding_{spelled}.attempt")
         found.append(home / "logs" / ".locks" / f"capability_test_{stem}.attempt")
+        found.append(home / "logs" / ".published" / f"{stem}.json")  # crewaimeat.published
         found.append(root / "logs" / ".locks" / f"{stem}.lock")
         found.append(root / "logs" / ".explore" / f"{stem}.seq")
         audit = spawn_state.audit_dir(ident)
@@ -122,6 +123,7 @@ def look_alikes(root: Path, name: str, taken: list[Path]) -> list[Path]:
         (root / "logs" / ".explore", ""),
         (home / "logs" / ".locks", "onboarding_"),
         (home / "logs" / ".locks", "capability_test_"),
+        (home / "logs" / ".published", ""),
         (spawn / "audit", ""),
         (spawn / "logs", ""),
         (spawn / "running", ""),

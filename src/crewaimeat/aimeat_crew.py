@@ -2280,10 +2280,51 @@ def _make_publish_cb(
     clean: Callable[[str], str] | None = None,
     offer_id: str | None = None,
 ):
-    """Compatibility entry point for deterministic task lifecycle callbacks."""
-    return _lifecycle_callbacks().publish_callback(
+    """Compatibility entry point for deterministic task lifecycle callbacks.
+
+    A deliverable that was published is also what an offer's sample is read from, so the agent is noted
+    for `_refresh_offer_sample`, which runs after the run, off the task's path."""
+    publish = _lifecycle_callbacks().publish_callback(
         agent_name, primary_key, shared_key, tag, eval_info, task_id, clean, offer_id
     )
+
+    def _cb(out):
+        publish(out)
+        _SAMPLE_STALE.add(agent_name)
+
+    return _cb
+
+
+# Agents whose latest deliverable is newer than the sample their offers carry (`_refresh_offer_sample`).
+_SAMPLE_STALE: set[str] = set()
+
+
+def _offer_meta(spec: CrewSpec) -> tuple[bool, dict | None]:
+    """Whether this agent publishes offers, and the inline offer when it is a forged crew's one."""
+    if spec.offer:
+        return True, spec.offer
+    from crewaimeat.offers import CREW_AGENTS, PILOT_AGENTS
+
+    return spec.agent_name in CREW_AGENTS or spec.agent_name in PILOT_AGENTS, None
+
+
+def _refresh_offer_sample(spec: CrewSpec) -> None:
+    """After a run published a deliverable: put the new sample on the agent's offers, when it differs
+    from what the node holds (offers.refresh_sample). Best-effort: a sample is never a reason to fail."""
+    if spec.agent_name not in _SAMPLE_STALE:
+        return
+    _SAMPLE_STALE.discard(spec.agent_name)
+    try:
+        has, meta = _offer_meta(spec)
+        if has:
+            from crewaimeat.offers import refresh_sample
+
+            print(
+                f"[{spec.agent_name}] offer sample after the run: {refresh_sample(spec.agent_name, meta)}",
+                file=sys.stderr,
+            )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[{spec.agent_name}] offer sample refresh skipped ({exc!r})", file=sys.stderr)
 
 
 def _resolve_offer(agent_name: str, task: dict) -> dict | None:
@@ -2763,7 +2804,11 @@ def _publish_readme(agent_name: str, readme_md: str, commands: list[dict] | None
     if hash_file.is_file() and body_file.is_file() and hash_file.read_text(encoding="utf-8").strip() == src_hash:
         expanded = body_file.read_text(encoding="utf-8")  # unchanged -> reuse, no LLM call
     if expanded is None:
-        expanded = _expand_readme(readme_md, get_llm(for_tool_use=False, agent_name=agent_name), commands)
+        # The model is chosen only if an [[LLM]] directive asks it something (llm.DeferredLLM).
+        from crewaimeat.llm import DeferredLLM
+
+        readme_llm = DeferredLLM(lambda: get_llm(for_tool_use=False, agent_name=agent_name), "README model")
+        expanded = _expand_readme(readme_md, readme_llm, commands)
         try:
             cache_dir.mkdir(parents=True, exist_ok=True)
             body_file.write_text(expanded, encoding="utf-8")
@@ -2771,11 +2816,17 @@ def _publish_readme(agent_name: str, readme_md: str, commands: list[dict] | None
         except OSError as exc:
             print(f"[{agent_name}] README cache write failed: {exc}; publishing without cache", file=sys.stderr)
 
-    res = _aimeat_call(
-        agent_name,
-        "aimeat_memory_write",
-        {"key": f"{agent_key(agent_name)}.readme", "value": expanded, "visibility": "owner"},
-    )
+    # WRITTEN ONLY WHEN IT CHANGED: the node keeps a memory record until it is overwritten, and nothing
+    # reads when it was written (crewaimeat.published). A write the node did not take is not remembered.
+    from crewaimeat import published
+
+    payload = {"key": f"{agent_key(agent_name)}.readme", "value": expanded, "visibility": "owner"}
+    if published.unchanged(agent_name, "readme", payload):
+        print(f"[{agent_name}] README unchanged on the node ({agent_key(agent_name)}.readme)", file=sys.stderr)
+        return
+    res = _aimeat_call(agent_name, "aimeat_memory_write", payload)
+    if published.accepted(res):
+        published.remember(agent_name, "readme", payload)
     print(f"[{agent_name}] published README to {agent_key(agent_name)}.readme: {bool(res)}", file=sys.stderr)
 
 
@@ -2984,6 +3035,11 @@ def run_crew(spec: CrewSpec) -> None:
     if _ob_drove:
         _mark_onboarding_attempt(spec.agent_name, n_drivable=_ob_drivable, attempts=_ob_attempts + 1)
         _run_onboarding_only(spec.agent_name, services=spec.services, commands=spec.commands)
+        # Hello Integration reports the liaison's generic capabilities and declares services of its own,
+        # over whatever this runtime wrote before: what was remembered as written no longer holds.
+        from crewaimeat import published
+
+        published.forget(spec.agent_name, "capabilities", "services")
 
     # 1a) The node's capability test, once, at the start that drove Hello Integration, on a node that offers
     #     it (crewaimeat.capability_test). After onboarding, because one of its items is the test task done.
@@ -3041,22 +3097,32 @@ def run_crew(spec: CrewSpec) -> None:
         verdict = _set_tags_if_changed(spec.agent_name, list(_tags))
         print(f"[{spec.agent_name}] capability tags {list(_tags)}: {verdict}", file=sys.stderr)
 
-    # 1b3) Re-declare this agent's services (capabilities) on EVERY start — idempotent — so a plain
-    #      restart refreshes them with no full re-onboard. The onboarding-only path declares them the
-    #      first time; this keeps an already-onboarded agent's capabilities current (the ecosystem-app
-    #      picker reads capabilities + tags), so newly-added services appear after a restart.
-    if spec.services and _onboarding_completed(spec.agent_name):
+    # 1b3) Re-declare this agent's services when they CHANGED, so a plain restart brings newly-added
+    #      services with no full re-onboard. The onboarding-only path declares them the first time; this
+    #      keeps an already-onboarded agent's services current (the ecosystem-app picker reads
+    #      capabilities + tags). Compared with what the node last took (crewaimeat.published) before the
+    #      onboarding read, so an unchanged start asks the node nothing.
+    from crewaimeat import published
+
+    if (
+        spec.services
+        and not published.unchanged(spec.agent_name, "services", spec.services)
+        and _onboarding_completed(spec.agent_name)
+    ):
         res = _aimeat_call(
             spec.agent_name,
             "aimeat_onboarding_declare_services",
             {"services": spec.services},
         )
+        if published.accepted(res):
+            published.remember(spec.agent_name, "services", spec.services)
         print(f"[{spec.agent_name}] re-declared {len(spec.services)} services: {bool(res)}", file=sys.stderr)
 
-    # 1b4) Report this agent's SPECIFIC capabilities on every start (OVERWRITES the set) so the record
-    #      advertises what it actually does — the picker's matcher reads technical + domain — instead of
-    #      the liaison's generic onboarding defaults (AIMEAT integration / coordination, which are
-    #      implied by completing Hello Integration anyway). Idempotent.
+    # 1b4) Report this agent's SPECIFIC capabilities (OVERWRITES the set) so the record advertises what
+    #      it actually does — the picker's matcher reads technical + domain — instead of the liaison's
+    #      generic onboarding defaults (AIMEAT integration / coordination, which are implied by
+    #      completing Hello Integration anyway). Written when the set differs from what the node last
+    #      took; a start that drove Hello Integration forgot that (above), so it writes again.
     if _caps:
         payload = {k: _caps[k] for k in ("technical", "domain", "languages") if _caps.get(k)}
         # REJECT AT THE BOUNDARY. `technical` entries must be {name, type} objects; `domain` and
@@ -3065,26 +3131,27 @@ def run_crew(spec: CrewSpec) -> None:
         # and the node's matcher could not match on them — with every call returning ok. A shape the
         # node cannot use is a silent capability loss, which is exactly what fail-loud exists for.
         _validate_capabilities(spec.agent_name, payload)
-        res = _aimeat_call(spec.agent_name, "aimeat_agent_capabilities_report", payload)
-        print(f"[{spec.agent_name}] reported capabilities {list(payload)}: {bool(res)}", file=sys.stderr)
+        if published.unchanged(spec.agent_name, "capabilities", payload):
+            print(f"[{spec.agent_name}] capabilities unchanged on the node", file=sys.stderr)
+        else:
+            res = _aimeat_call(spec.agent_name, "aimeat_agent_capabilities_report", payload)
+            if published.accepted(res):
+                published.remember(spec.agent_name, "capabilities", payload)
+            print(f"[{spec.agent_name}] reported capabilities {list(payload)}: {bool(res)}", file=sys.stderr)
 
-    # 1b5) Publish this agent's OFFERS (with golden samples) on EVERY start — idempotent — so the
-    #      Tarjoama / "what can I do" surface shows a real last-run sample. Offers are otherwise only
-    #      pushed by a manual publish_all, so a plain restart never refreshed them (the samples stayed
-    #      'untested'). Only agents with an authored offer publish; best-effort — a publish failure is
-    #      logged loud but never blocks the daemon start. Lazy import avoids an import cycle with offers.
+    # 1b5) Publish this agent's OFFERS (with golden samples) when they CHANGED, so the Tarjoama / "what
+    #      can I do" surface shows what the crew file declares. The comparison is with what the node last
+    #      took, without the sample, and needs no node call (offers.publish_at_start); the sample is put
+    #      on after a run that published a deliverable (`_refresh_offer_sample`), which is when it
+    #      changes. Only agents with an authored offer publish; a forged / template crew advertises its
+    #      ONE inline offer. Best-effort — a publish failure is logged loud but never blocks the daemon
+    #      start. Lazy import avoids an import cycle with offers.
     try:
-        from crewaimeat.offers import CREW_AGENTS, PILOT_AGENTS, publish_meta_offer, publish_offers_any
+        _has_offers, _inline = _offer_meta(spec)
+        if _has_offers:
+            from crewaimeat.offers import publish_at_start
 
-        if spec.offer:
-            # A forged / template crew advertises its ONE inline offer without a central offers.py entry.
-            ok, detail = publish_meta_offer(spec.agent_name, spec.offer, with_sample=True)
-            print(
-                f"[{spec.agent_name}] inline offer {'published' if ok else 'publish failed: ' + detail}",
-                file=sys.stderr,
-            )
-        elif spec.agent_name in CREW_AGENTS or spec.agent_name in PILOT_AGENTS:
-            publish_offers_any(spec.agent_name, with_samples=True)
+            print(f"[{spec.agent_name}] offers: {publish_at_start(spec.agent_name, _inline)}", file=sys.stderr)
     except Exception as exc:  # noqa: BLE001
         print(f"[{spec.agent_name}] offer publish skipped ({exc!r})", file=sys.stderr)
 
@@ -3096,6 +3163,12 @@ def run_crew(spec: CrewSpec) -> None:
         spec.readme_md or _default_readme(spec.agent_name),
         spec.commands,
     )
+
+    # 1d) Which road the agent's model calls take, said to the node when it changed (llm.report_road). The
+    #     liaison's model below is chosen at its first use, so building it no longer says this.
+    from crewaimeat.llm import DeferredLLM, model_of, report_road
+
+    report_road(spec.agent_name)
 
     # 2) Per-task crew builder handed to the daemon.
     def _build(task: dict, liaison: Agent) -> Crew:
@@ -3175,32 +3248,6 @@ def run_crew(spec: CrewSpec) -> None:
         # A coordinator may ask us to also publish into a shared tag area it can read.
         shared_key, shared_tag, prompt = _parse_publish_directive(raw_prompt)
         verify_override, prompt = _parse_verify_directive(prompt)
-        # Task-nature gate: fact work runs cool + grounded + faithfulness-verified; creative runs warm.
-        gate = (
-            _classify_task_nature(prompt, get_llm(for_tool_use=False, agent_name=spec.agent_name))
-            if spec.adapt_to_task
-            else None
-        )
-        if gate:
-            print(
-                f"[{spec.agent_name}] task nature={gate['nature']} temp={gate['temperature']} verify={gate['verify']}",
-                file=sys.stderr,
-            )
-        # A crew-level enforced temperature wins over the per-task gate (a creative service declares its
-        # warmth once); otherwise use the gate's temp, otherwise the .env default.
-        _temp = spec.temperature if spec.temperature is not None else (gate["temperature"] if gate else None)
-        if spec.temperature is not None:
-            print(
-                f"[{spec.agent_name}] enforced temperature={spec.temperature} (creative-nature crew)", file=sys.stderr
-            )
-        # Per-crew provider routing: the domain agents (ctx.llm) use this crew's profile in llm_providers.json
-        # (e.g. content crews -> grok, code crews -> a real coder).
-        llm = (
-            get_llm(temperature=_temp, agent_name=spec.agent_name, owner=spec.owner)
-            if _temp is not None
-            else get_llm(agent_name=spec.agent_name, owner=spec.owner)
-        )
-        verify_mode = verify_override or (gate["verify"] if gate else None) or spec.verify
         mem_key = _memory_key(spec.agent_name, spec.memory_key_prefix, {"id": tid, "description": prompt})
         scope_block = ""
         if spec.task_scope:
@@ -3223,6 +3270,54 @@ def run_crew(spec: CrewSpec) -> None:
 
         # Bind the progress bridge: kickoff starts a 5s heartbeat writing live status.
         progress.bind(tid, prompt[:80])
+
+        # A CREW THAT ANSWERS IN CODE IS ASKED FIRST, before a model is chosen. `CrewSpec.on_task` takes
+        # only the task; its answer decides whether this run needs a model at all, so the task-nature
+        # gate (itself a model call), the temperature and `get_llm` (1.2-3.5 s of client construction,
+        # measured 2026-12-20) come after it, and only for a None answer. A run answered in code builds
+        # its domain with a DeferredLLM that is never used, because the domain is still where its
+        # deliverable's publish chain is attached (below).
+        # A TOOL MAY WRITE WITH A MODEL (the newspaper's writers call `get_llm()` inside theirs). Those
+        # calls are counted here, and the model that answered the last one is what the close reports:
+        # until 2026-12-19 such a run was closed with no model and its stats line said zero requests.
+        from crewaimeat.run_stats import code_calls
+
+        answer = None
+        with code_calls() as in_code:
+            answer = spec.on_task(task) if spec.on_task is not None else None
+        if answer is not None:
+            gate = None
+            llm = DeferredLLM(
+                lambda: get_llm(agent_name=spec.agent_name, owner=spec.owner), "not used: answered in code"
+            )
+        else:
+            # Task-nature gate: fact work runs cool + grounded + faithfulness-verified; creative runs warm.
+            gate = (
+                _classify_task_nature(prompt, get_llm(for_tool_use=False, agent_name=spec.agent_name))
+                if spec.adapt_to_task
+                else None
+            )
+            if gate:
+                print(
+                    f"[{spec.agent_name}] task nature={gate['nature']} temp={gate['temperature']} verify={gate['verify']}",
+                    file=sys.stderr,
+                )
+            # A crew-level enforced temperature wins over the per-task gate (a creative service declares its
+            # warmth once); otherwise use the gate's temp, otherwise the .env default.
+            _temp = spec.temperature if spec.temperature is not None else (gate["temperature"] if gate else None)
+            if spec.temperature is not None:
+                print(
+                    f"[{spec.agent_name}] enforced temperature={spec.temperature} (creative-nature crew)",
+                    file=sys.stderr,
+                )
+            # Per-crew provider routing: the domain agents (ctx.llm) use this crew's profile in
+            # llm_providers.json (e.g. content crews -> grok, code crews -> a real coder).
+            llm = (
+                get_llm(temperature=_temp, agent_name=spec.agent_name, owner=spec.owner)
+                if _temp is not None
+                else get_llm(agent_name=spec.agent_name, owner=spec.owner)
+            )
+        verify_mode = verify_override or (gate["verify"] if gate else None) or spec.verify
 
         # Owner-set directives (GET /v1/agents/me/directives) bind this run's behavior. Fetched per
         # task so an owner edit takes effect on the next task with no restart.
@@ -3321,9 +3416,9 @@ def run_crew(spec: CrewSpec) -> None:
         _short = (tid or "manual").split("-", 1)[0] if tid else "manual"
         _crew_holder: dict = {}
         eval_info = {
-            "model": getattr(llm, "model", None),
-            "llm": llm,  # read at publish: the model that actually answered (_eval_ctx)
-            "temperature": getattr(llm, "temperature", None),
+            "model": model_of(llm),
+            "llm": None if model_of(llm) is None else llm,  # read at publish: who actually answered (_eval_ctx)
+            "temperature": None if model_of(llm) is None else getattr(llm, "temperature", None),
             "nature": gate["nature"] if gate else None,
             "task": _short,
             "crew_holder": _crew_holder,
@@ -3406,7 +3501,7 @@ def run_crew(spec: CrewSpec) -> None:
                 mem_key,
                 task.get("_original") or {},
                 tasks[-1] if tasks else None,
-                getattr(llm, "model", None),
+                model_of(llm),
             )
         else:
             # Guarantee the task is closed even if the liaison never calls aimeat_task_complete; when
@@ -3470,7 +3565,7 @@ def run_crew(spec: CrewSpec) -> None:
             crew_kwargs["manager_agent"] = spec.manager_agent
         # Opt-in CrewAI memory: hand Crew a scoped Memory (its analysis LLM = this crew's chain, embedder =
         # cascade, storage = per-instance scoped path). Fails loud if no embedder is reachable.
-        if spec.memory:
+        if spec.memory and answer is None:  # a run answered in code has no kickoff to remember
             crew_kwargs["memory"] = _build_crew_memory(spec, task)
         # DETERMINISTIC EXECUTE. Everything above still ran — the domain was built, the directives
         # applied, and both callback chains wired — because those chains ARE the deliverable semantics
@@ -3481,13 +3576,7 @@ def run_crew(spec: CrewSpec) -> None:
         # below runs exactly as it would with no handler. That is how a crew pays for the model only
         # when there is something for it to do (feedback-wisdom: only for new statistics).
         # A run that came as a MESSAGE is offered too: its close replies with the answer, in code.
-        # A TOOL MAY WRITE WITH A MODEL (the newspaper's writers call `get_llm()` inside theirs). Those
-        # calls are counted here, and the model that answered the last one is what the close reports:
-        # until 2026-12-19 such a run was closed with no model and its stats line said zero requests.
-        from crewaimeat.run_stats import code_calls
-
-        with code_calls() as in_code:
-            answer = spec.on_task(task) if spec.on_task is not None else None
+        # (`answer` was asked of `CrewSpec.on_task` above, before a model was chosen.)
         if answer is not None or not crew_kwargs["tasks"]:
             result = str(answer) if answer is not None else ""
             outcome, error = "ok", None
@@ -3536,7 +3625,7 @@ def run_crew(spec: CrewSpec) -> None:
             agent_name=spec.agent_name,
             task_id=tid,
             timer=run_timer,
-            model=getattr(llm, "model", None),
+            model=model_of(llm),
             source=run_source,
         )
 
@@ -3553,6 +3642,8 @@ def run_crew(spec: CrewSpec) -> None:
         if now - pub["last"] > 600:
             pub["last"] = now
             _publish_selection_rollup(spec.agent_name, spec.owner, _state=pub)
+        # A long-running daemon puts a finished run's sample on its offers between tasks.
+        _refresh_offer_sample(spec)
         # Optional DETERMINISTIC per-crew idle work (e.g. a CLOCK check). NO LLM; throttled. Record-driven
         # contracts use listen_for="records" + on_record instead of polling here.
         if spec.idle_hook is not None and now - hook["last"] > spec.idle_hook_seconds:
@@ -3691,7 +3782,9 @@ def run_crew(spec: CrewSpec) -> None:
                 on_record=spec.on_record,  # handler for a pushed record event (or None -> synthetic task)
                 on_dm=_on_dm,  # federated-inbox DM wake: caller's on_dm, else the dm_serviceable generic, else None
                 on_invoke=spec.on_invoke,  # the node ASKING this agent something and waiting (Crew tab)
-                llm=get_llm(agent_name=spec.agent_name),
+                # CHOSEN AT FIRST USE. A task-runner's liaison plans in code and its runs are closed in
+                # code, so most runs never call this model; building it cost 1.2-3.5 s of every start.
+                llm=DeferredLLM(lambda: get_llm(agent_name=spec.agent_name), "liaison model, chosen at first use"),
                 owner=_daemon_owner,
                 on_idle=_on_idle,
                 max_concurrent_tasks=spec.max_concurrent_tasks,  # None = read owner-set value from AIMEAT
@@ -3705,6 +3798,7 @@ def run_crew(spec: CrewSpec) -> None:
                 # worker at daemon start. A worker never has a handle, so it never sends one.
                 **({"stop_event": spec.stop_event} if spec.stop_event is not None else {}),
             )
+            _refresh_offer_sample(spec)  # a spawned worker's run is over; the task is already closed
             return
         except AimeatLiaisonError as exc:
             # The connector did not offer one of the EXTRA tools. Start without it and say so; a

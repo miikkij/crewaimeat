@@ -6,10 +6,15 @@ only say "your key reaches your crews" when every one of them reported the node 
 (GET /v1/chat/status `own_key.agents`, the owner's AI page). Nothing in crewaimeat reported it, so the
 answer was always "unknown" (aimeat-protocol brief doc-muqud1ah2zvl, 2026-10-02).
 
-WHEN. `llm.get_llm` resolves the road on every build; this reports it the first time and again only
-when it changes (the owner switched the place to the node, or back). A report the node refuses is
-logged and not repeated for the same road: since aimeat-protocol 6e999056d an agent reports ITSELF with
-no permission word, and an older node that still wants agent:write will want it next time too.
+WHEN. `llm.report_road` resolves the road at a worker's start and `llm.get_llm` on every build; this
+reports it only when what it would say differs from what the node last ACCEPTED, which is kept on disk
+(`crewaimeat.published`, kind `llm_road`), so a new process does not say it again. Until 2026-12-20 the
+memory was the process's own, and every spawned worker (one per run) reported its road anew. What it
+says changes when the owner switches the agent to the node or back, when a JSON definition's revision
+moves, or with the runtime's version. A report the node refuses is logged, not repeated by the same
+process, and not remembered, so the next process tries again: since aimeat-protocol 6e999056d an agent
+reports ITSELF with no permission word, and an older node that still wants agent:write will want it
+next time too.
 
 WHAT. `aimeat_agent_runtime_report` replaces the agent's runtime record, so it carries everything this
 side knows: the kind (a JSON crew-def, or a python crew file), the runtime and its version, the road,
@@ -66,6 +71,10 @@ def report(agent_name: str | None, road: str) -> bool:
     }
     if is_def and revision is not None:
         payload["definition_revision"] = revision
+    from crewaimeat import published
+
+    if published.unchanged(agent_name, "llm_road", payload):
+        return False  # the node holds exactly this already
     try:
         answer = _aimeat_call(agent_name, "aimeat_agent_runtime_report", payload, return_error=True)
     except Exception as exc:  # noqa: BLE001 -- a status report must never take the agent down
@@ -78,12 +87,14 @@ def report(agent_name: str | None, road: str) -> bool:
             file=sys.stderr,
         )
         return False
+    published.remember(agent_name, "llm_road", payload)
     print(f"[llm] {agent_name}: reported model road '{road}' to the node", file=sys.stderr)
     return True
 
 
 def forget() -> None:
-    """For tests: report everything again."""
+    """For tests: forget what this process reported. What the node accepted stays on disk in the home
+    (`crewaimeat.published`); a test that wants a second report clears that with `published.forget`."""
     with _LOCK:
         _REPORTED.clear()
         _DEFINITIONS.clear()

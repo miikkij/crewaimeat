@@ -257,6 +257,8 @@ class _Run:
         monkeypatch.setattr(ac, "_aimeat_call", call)
         monkeypatch.setattr(ac, "_aimeat_rest", rest)
         monkeypatch.setattr(ac, "get_llm", lambda *a, **k: model)
+        # The start says the model road to the node (llm.report_road); not what this test is about.
+        monkeypatch.setattr("crewaimeat.llm.report_road", lambda *_a: None)
         monkeypatch.setattr(ac, "run_crew_daemon", lambda *a, **k: captured.update(k))
         # The start-up before the daemon: it waits for the owner's approval and onboards, and is not this test's.
         monkeypatch.setattr(ac, "_acquire_single_instance", lambda *_a: True)

@@ -556,6 +556,15 @@ edition shipped with 21 articles and no front page. `write-a`/`write-b`/`editori
   capabilities are still pushed at a WORKER's start, so for a spawn agent an identity edit is
   invisible on the node until the agent next runs. By hand, for one agent:
   `publish_offers_any("<agent>")` (the bare name or the full identity).
+  **A worker's start writes only what changed (2026-12-20).** Capabilities, services, offers (sample
+  aside), README and the model road are compared with the digest of what the node last ACCEPTED,
+  kept in `<home>/logs/.published/<stem>.json` (`crewaimeat.published`); a refused write keeps no
+  digest, so the next start tries again, and a start that drove Hello Integration forgets the
+  capability and service digests. The offer's sample is put on after a run that published a
+  deliverable (`offers.refresh_sample`). The liaison's model, and the model of a run `on_task`
+  answered, are `llm.DeferredLLM`: chosen at first use, because `get_llm` costs 1.2-3.5 s of client
+  construction (measured; `docs/internal/2026-12-20-suositus-02-...`). To force a full rewrite for
+  one agent, delete its file there.
 
 ## Cross-organism display — a different org shows another's data
 - A different organism (even the SAME owner) reads another's data via a **public memory key** +

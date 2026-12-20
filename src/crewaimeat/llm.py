@@ -27,7 +27,10 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+from collections.abc import Callable
 from contextvars import ContextVar
+from typing import Any
 
 from crewai import LLM
 from crewai.llms.base_llm import BaseLLM
@@ -679,6 +682,91 @@ def get_llm(
 
     watch_llm(llm)
     return llm
+
+
+class DeferredLLM(BaseLLM):
+    """An LLM that is chosen at its first use, not when it is handed out.
+
+    WHY. Choosing a model is not free: `get_llm` builds the profile's whole fallback chain, one crewai
+    `LLM` per endpoint, and each builds two HTTP clients whose SSL context loads the CA bundle. Measured
+    2026-12-20 on this machine: 1.2 to 3.5 s per `get_llm`, and a worker's start called it for the
+    liaison, whose model a task-runner's run never calls (its plan is made in code and its run is
+    closed in code), and again for a run that `CrewSpec.on_task` answered in code. Handed this instead,
+    such a run chooses nothing; a run that does call the model chooses at that call, as before.
+
+    `resolve` is the call that chooses (a `get_llm(...)`); it runs once, under a lock, and what it
+    raises (an owner's choice that cannot run here) is raised at that first use. Until then `model` is
+    a label, `chosen` is False and the usage is zero; once chosen, `model` names the real model."""
+
+    _resolve: Any = PrivateAttr(default=None)
+    _real: Any = PrivateAttr(default=None)
+    _choose_lock: Any = PrivateAttr(default=None)
+
+    def __init__(self, resolve: Callable[[], BaseLLM], label: str = "chosen at first use"):
+        super().__init__(model=label)
+        self._resolve = resolve
+        self._choose_lock = threading.Lock()
+
+    @property
+    def chosen(self) -> bool:
+        return self._real is not None
+
+    def _llm(self) -> BaseLLM:
+        if self._real is None:
+            with self._choose_lock:
+                if self._real is None:
+                    real = self._resolve()
+                    self._real = real
+                    try:
+                        self.model = real.model
+                    except Exception:  # noqa: BLE001 — a label left in place names nothing wrong
+                        pass
+        return self._real
+
+    def call(self, *args, **kwargs):
+        return self._llm().call(*args, **kwargs)
+
+    async def acall(self, *args, **kwargs):
+        return await self._llm().acall(*args, **kwargs)
+
+    def supports_function_calling(self) -> bool:
+        return self._llm().supports_function_calling()
+
+    def supports_stop_words(self) -> bool:
+        return self._llm().supports_stop_words()
+
+    def get_context_window_size(self) -> int:
+        return self._llm().get_context_window_size()
+
+    def get_token_usage_summary(self):
+        if self._real is None:
+            return super().get_token_usage_summary()
+        return self._real.get_token_usage_summary()
+
+
+def model_of(llm: Any) -> str | None:
+    """The model an LLM runs, or None for a DeferredLLM nothing has used: it has chosen none."""
+    if isinstance(llm, DeferredLLM) and not llm.chosen:
+        return None
+    return getattr(llm, "model", None)
+
+
+def report_road(agent_name: str | None) -> None:
+    """Tell the node which road this agent's model calls take, without building a model.
+
+    A worker's start used to say it as a side effect of building the liaison's model. That model is now
+    chosen at its first use (DeferredLLM), and a run that calls no model never builds one, so the start
+    says it here: one read of the owner's choice (`llm_choice.node_choice`, cached for the process), and
+    a report only when it differs from what the node last accepted (`llm_road.report`). A status report
+    never stops a start: what goes wrong is said, and the start goes on."""
+    if not agent_name:
+        return
+    from crewaimeat import llm_road
+
+    try:
+        llm_road.report(agent_name, "node" if _node_road_choice(agent_name) else "machine")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[llm] {agent_name}: model road not reported ({exc!r})", file=sys.stderr)
 
 
 class OwnerChoiceUnavailable(RuntimeError):
