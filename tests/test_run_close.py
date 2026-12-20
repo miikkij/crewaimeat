@@ -12,7 +12,7 @@ pytest.importorskip("crewai")
 
 
 class _Harness:
-    def __init__(self, monkeypatch, tmp_path, *, on_task=None):
+    def __init__(self, monkeypatch, tmp_path, *, on_task=None, mode=None):
         from crewai import Agent, BaseLLM
         from crewai.events.listeners.tracing.utils import set_suppress_tracing_messages
 
@@ -69,13 +69,33 @@ class _Harness:
         spec = crewspec_from_json(doc, owner="o")
         if on_task is not None:
             spec.on_task = on_task
+        if mode is not None:
+            spec.mode = mode
         ac.run_crew(spec)
         self.build = captured["build_crew"]
+        self.propose = captured["build_propose_crew"]
         self.liaison = Agent(role="liaison", goal="g", backstory="b", llm=self.model)
+        self.handle = None
+
+    def _handle(self):
+        # The daemon's own handle (aimeat-crewai 0.45.0): it loads the liaison at the first get().
+        from contextlib import nullcontext
+
+        from aimeat_crewai.liaison_handle import LiaisonHandle
+
+        self.handle = LiaisonHandle(lambda: nullcontext(self.liaison), label="closer")
+        return self.handle
 
     def run(self, task: dict):
-        phase = self.build(task, self.liaison)
+        from aimeat_crewai.liaison_handle import liaison_for
+
+        phase = self.build(task, liaison_for(self.build, self._handle()))
         return phase, phase.kickoff()
+
+    def plan(self, task: dict):
+        from aimeat_crewai.liaison_handle import liaison_for
+
+        return self.propose(task, liaison_for(self.propose, self._handle()))
 
     def tools(self, *names: str) -> list[str]:
         return [t for t, _ in self.calls if t in names]
@@ -129,6 +149,48 @@ def test_a_run_answered_in_code_asks_no_model_and_is_counted(monkeypatch, tmp_pa
     assert h.tools("aimeat_task_complete") == ["aimeat_task_complete"]
     [line] = h.lines()
     assert line["path"] == "deterministic" and line["llm_requests"] == 0
+
+
+# THE LIAISON IS LOADED ONLY WHERE A CREW IS BUILT (aimeat-crewai 0.45.0, `@lazy_liaison`). Its load is
+# an MCP session, a tool list and a tool object per tool: 2.6-3.0 s and 5 requests per run, measured.
+
+
+def test_both_builders_take_the_daemons_handle(monkeypatch, tmp_path):
+    from aimeat_crewai.liaison_handle import wants_handle
+
+    h = _Harness(monkeypatch, tmp_path)
+    assert wants_handle(h.build) and wants_handle(h.propose)
+
+
+def test_a_run_answered_in_code_loads_no_liaison(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch, tmp_path, on_task=lambda task: "done in code")
+    _, result = h.run(dict(TASK))
+    assert result == "done in code"
+    assert not h.handle.loaded, "no crew was built, so the liaison's tools were never listed"
+
+
+def test_a_run_the_model_does_loads_the_liaison_once_and_puts_it_first(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch, tmp_path, on_task=lambda task: None)  # None: the model does this one
+    phase, _ = h.run(dict(TASK))
+    assert h.handle.loaded
+    assert phase.agents[0] is h.liaison and len(phase.agents) == 2
+
+
+def test_a_task_runners_plan_loads_no_liaison(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch, tmp_path, mode="task-runner")
+    h.plan({"id": "t1", "title": "do it", "description": "do it", "status": "active"}).kickoff()
+    assert not h.handle.loaded
+    assert h.tools("aimeat_task_propose_todos") == ["aimeat_task_propose_todos"], "the plan is sent in code"
+
+
+def test_a_plan_a_person_reads_first_is_written_with_the_liaison(monkeypatch, tmp_path):
+    from crewaimeat import aimeat_crew as ac
+
+    seen: list = []
+    monkeypatch.setattr(ac, "_default_propose_crew", lambda task, liaison: seen.append(liaison) or "crew")
+    h = _Harness(monkeypatch, tmp_path, mode="interactive")
+    assert h.plan({"id": "t1", "title": "do it", "description": "do it", "status": "queued"}) == "crew"
+    assert seen == [h.liaison], "the package's propose crew is handed the loaded Agent, not the handle"
 
 
 def _tool_that_writes(monkeypatch, calls: int):

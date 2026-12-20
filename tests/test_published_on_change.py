@@ -283,10 +283,15 @@ TASK = {"id": "t1", "description": "do it", "title": "do it", "status": "active"
 
 
 def _run(start, task=None):
+    from contextlib import nullcontext
+
+    from aimeat_crewai.liaison_handle import LiaisonHandle, liaison_for
     from crewai import Agent
 
     liaison = Agent(role="liaison", goal="g", backstory="b", llm=start.daemon["llm"])
-    phase = start.daemon["build_crew"](dict(task or TASK), liaison)
+    build = start.daemon["build_crew"]
+    # The daemon's own handle (aimeat-crewai 0.45.0): it loads the liaison at the first get().
+    phase = build(dict(task or TASK), liaison_for(build, LiaisonHandle(lambda: nullcontext(liaison))))
     return phase.kickoff()
 
 

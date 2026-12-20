@@ -130,6 +130,13 @@ status cells, append decisions), so the two sides stay synced without drifting p
   from the crew, so for them an attached server is the tool id. Add a tool to the list only with its
   measured size: it is sent on every liaison call (about 18 500 tokens for the 25, 2 400 more for the
   five).
+  **The liaison is loaded only by a run that builds a Crew** (2026-12-20, `aimeat-crewai>=0.45.0`):
+  `_build` and `_propose` are marked `@lazy_liaison` and take a `LiaisonHandle`; `liaison.get()` is
+  called on the branch that builds `Crew(**crew_kwargs)` and before `_default_propose_crew`, nowhere
+  else. A run `on_task` answers, and a task-runner's plan, open no MCP session (2.5-3 s locally, 7 s
+  on a Solo place). A new path that needs the liaison calls `get()` there. The package's
+  `aimeat_hello_test` (0.44.0) is left out of the liaison's list (`_TAKEN_IN_CODE`): the capability
+  test is taken in code, once, and the node counts every try.
 - **A node AI function: the tool id `function:aifn:<owner>/<name>` (2026-12-12).** An AI function is a
   named, versioned AI work unit on the node (a capability row, source `ai-function`), called with
   `aimeat_capabilities_invoke { id, input, version? }` and run AS THE CALLER (the agent's key and cap,

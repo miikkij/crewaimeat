@@ -80,7 +80,12 @@ class _Harness:
         self.liaison = Agent(role="liaison", goal="g", backstory="b", llm=self.model)
 
     def run(self, task: dict):
-        phase = self.build(task, self.liaison)
+        # The builder is marked @lazy_liaison (aimeat-crewai 0.45.0): it takes the daemon's handle.
+        from contextlib import nullcontext
+
+        from aimeat_crewai.liaison_handle import LiaisonHandle, liaison_for
+
+        phase = self.build(task, liaison_for(self.build, LiaisonHandle(lambda: nullcontext(self.liaison))))
         return phase, phase.kickoff()
 
     def tools(self, *names: str) -> list[str]:

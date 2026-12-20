@@ -72,6 +72,7 @@ from aimeat_crewai import (  # noqa: E402
 )
 from aimeat_crewai.daemon import DAEMON_DEFAULT_TOOL_FILTER, DAEMON_TOOLS_IF_OFFERED, _default_propose_crew  # noqa: E402
 from aimeat_crewai.liaison import AimeatLiaisonError  # noqa: E402 — raised when a filtered tool is not offered
+from aimeat_crewai.liaison_handle import LiaisonHandle, lazy_liaison  # noqa: E402 — 0.45.0, the floor
 from aimeat_crewai.mcp_client import AimeatServeError  # noqa: E402 — raised when no live serve daemon
 from crewai import Agent, Crew, Process, Task  # noqa: E402
 
@@ -2773,15 +2774,24 @@ _DROPPABLE_TOOLS: tuple[str, ...] = (
 )
 
 
+# What the package's list carries and this liaison is never shown, because crewaimeat does it in code.
+# aimeat-crewai 0.44.0 put `aimeat_hello_test` in its default list and tells the liaison's model to take
+# the capability test when the onboarding step is pending. Here the test is taken by
+# crewaimeat.capability_test, once, at the start that drove Hello Integration, and the node counts each
+# try: a liaison that also held the tool could take it again in any run its model plays a part in.
+_TAKEN_IN_CODE: tuple[str, ...] = ("aimeat_hello_test",)
+
+
 def _liaison_tool_filter(without: Iterable[str] = ()) -> tuple[str, ...]:
-    """The daemon liaison's MCP tool allowlist: the package's default list plus LIAISON_EXTRA_TOOLS.
+    """The daemon liaison's MCP tool allowlist: the package's default list, less _TAKEN_IN_CODE, plus
+    LIAISON_EXTRA_TOOLS.
 
     `without` names extras to leave out, for a connector that does not expose them (see
     `_extras_not_exposed`). An extra is left out also where the package's own list carries it (0.35.0
     on); any other name of that list is never cut here.
     """
     gone = set(without) & set(_DROPPABLE_TOOLS)
-    base = tuple(t for t in DAEMON_DEFAULT_TOOL_FILTER if t not in gone)
+    base = tuple(t for t in DAEMON_DEFAULT_TOOL_FILTER if t not in gone and t not in _TAKEN_IN_CODE)
     return (*base, *(t for t in LIAISON_EXTRA_TOOLS if t not in gone and t not in base))
 
 
@@ -3221,7 +3231,13 @@ def run_crew(spec: CrewSpec) -> None:
     report_road(spec.agent_name)
 
     # 2) Per-task crew builder handed to the daemon.
-    def _build(task: dict, liaison: Agent) -> Crew:
+    # THE LIAISON IS LOADED ONLY FOR A RUN THAT BUILDS A CREW (aimeat-crewai 0.45.0). `@lazy_liaison`
+    # makes the daemon hand these two builders a LiaisonHandle in place of the liaison Agent, and the
+    # load (an MCP session to the serve daemon, the tool list, a tool object for each: 2.6-3.0 s and 5
+    # requests, measured 2026-12-20) happens at `liaison.get()`. A run answered in code, the smoke
+    # test, the capability test and a task-runner's plan never call it.
+    @lazy_liaison
+    def _build(task: dict, liaison: LiaisonHandle) -> Crew:
         # THE RUN STARTS HERE, before anything below touches the node: the smoke test and the
         # deterministic on_task path complete the task INSIDE this builder, before any kickoff, and a
         # refusal met on the way belongs to this run. Every completion below is handed this `since`.
@@ -3613,10 +3629,11 @@ def run_crew(spec: CrewSpec) -> None:
                     except Exception:  # noqa: BLE001 — never break the build if the model rejects the assignment
                         pass
 
-        # The liaison stays among the agents (a domain agent may delegate to it, and a hierarchical
-        # manager may choose it) but has no task of its own: every run is closed in code.
+        # The liaison stays among the agents of a crew that runs (a domain agent may delegate to it,
+        # and a hierarchical manager may choose it) but has no task of its own: every run is closed in
+        # code. It is put in front of them only below, where a Crew is built.
         crew_kwargs: dict[str, Any] = {
-            "agents": [liaison, *agents],
+            "agents": list(agents),
             "tasks": list(tasks),
             "process": spec.process,
             "verbose": True,
@@ -3678,6 +3695,7 @@ def run_crew(spec: CrewSpec) -> None:
                 )
             return _DeterministicPhase(result)
 
+        crew_kwargs["agents"] = [liaison.get(), *crew_kwargs["agents"]]
         crew = Crew(**crew_kwargs)
         _crew_holder["crew"] = crew  # so the publish callback can read usage_metrics after kickoff
         return _ClosingCrew(
@@ -3792,7 +3810,8 @@ def run_crew(spec: CrewSpec) -> None:
     # (the node's accept_test_task step passes on exactly this call — leaving it to the LLM propose crew
     # made the step hostage to provider health/model quality). Every other task keeps the package's
     # LLM propose crew.
-    def _propose(task: dict, liaison: Agent):
+    @lazy_liaison
+    def _propose(task: dict, liaison: LiaisonHandle):
         """PROPOSE without a model wherever the plan is not a decision anybody makes.
 
         A task costs TWO crew runs, PROPOSE and EXECUTE, and both are ReAct loops. The second one
@@ -3807,7 +3826,7 @@ def run_crew(spec: CrewSpec) -> None:
         """
         smoke = _is_onboarding_smoke(task)
         if not smoke and _effective_mode(spec) != "task-runner":
-            return _default_propose_crew(task, liaison)
+            return _default_propose_crew(task, liaison.get())
         todos = [dict(t) for t in _TEST_TASK_TODOS] if smoke else _task_runner_plan(task)
         label = "onboarding smoke test task" if smoke else "task-runner task"
         return _propose_deterministically(spec.agent_name, task, todos, label)

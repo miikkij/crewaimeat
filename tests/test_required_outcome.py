@@ -268,8 +268,14 @@ class _Run:
         monkeypatch.setattr(ac, "_onboarding_state", lambda *_a: (True, 0))
         ac.run_crew(crewspec_from_json(_doc(required_outcome=required), owner="o"))
         task = {"id": "t1", "description": "do it", "title": "do it", "status": "active"}
+        from contextlib import nullcontext
+
+        from aimeat_crewai.liaison_handle import LiaisonHandle, liaison_for
+
         liaison = Agent(role="l", goal="g", backstory="b", llm=model)
-        captured["build_crew"](task, liaison).kickoff()
+        build = captured["build_crew"]
+        # The daemon's own handle (aimeat-crewai 0.45.0): it loads the liaison at the first get().
+        build(task, liaison_for(build, LiaisonHandle(lambda: nullcontext(liaison)))).kickoff()
 
     def tools(self) -> list[str]:
         return [t for t, _ in self.calls if t in ("aimeat_task_fail", "aimeat_task_complete")]

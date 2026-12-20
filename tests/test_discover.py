@@ -8,7 +8,16 @@ from __future__ import annotations
 
 from aimeat_crewai.daemon import DAEMON_DEFAULT_TOOL_FILTER
 
-from crewaimeat.aimeat_crew import LIAISON_EXTRA_TOOLS, CrewSpec, _extras_not_exposed, _liaison_tool_filter
+from crewaimeat.aimeat_crew import (
+    _TAKEN_IN_CODE,
+    LIAISON_EXTRA_TOOLS,
+    CrewSpec,
+    _extras_not_exposed,
+    _liaison_tool_filter,
+)
+
+# The package's list as this liaison is shown it: less what crewaimeat does in code.
+_SHOWN = tuple(t for t in DAEMON_DEFAULT_TOOL_FILTER if t not in _TAKEN_IN_CODE)
 
 
 def test_the_packages_default_carries_the_extras_since_0_35():
@@ -18,9 +27,9 @@ def test_the_packages_default_carries_the_extras_since_0_35():
 
 def test_every_crew_gets_the_default_list_and_the_extras_once_each():
     f = _liaison_tool_filter()
-    assert f[: len(DAEMON_DEFAULT_TOOL_FILTER)] == DAEMON_DEFAULT_TOOL_FILTER, "the package's list, untouched"
+    assert f[: len(_SHOWN)] == _SHOWN, "the package's list, in its order, less what is done in code"
     assert set(LIAISON_EXTRA_TOOLS) <= set(f)
-    assert len(f) == len(set(f)) == len({*DAEMON_DEFAULT_TOOL_FILTER, *LIAISON_EXTRA_TOOLS})
+    assert len(f) == len(set(f)) == len({*_SHOWN, *LIAISON_EXTRA_TOOLS})
     assert LIAISON_EXTRA_TOOLS == (
         "aimeat_discover",
         "aimeat_invoke",
@@ -28,6 +37,12 @@ def test_every_crew_gets_the_default_list_and_the_extras_once_each():
         "aimeat_mcp_tools",
         "aimeat_mcp_call",
     )
+
+
+def test_the_capability_test_is_not_the_liaisons_to_take():
+    # aimeat-crewai 0.44.0 lists aimeat_hello_test for the liaison; crewaimeat.capability_test takes it.
+    assert "aimeat_hello_test" in DAEMON_DEFAULT_TOOL_FILTER, "if the package dropped it, so can this"
+    assert "aimeat_hello_test" not in _liaison_tool_filter()
 
 
 def test_an_extra_can_be_left_out_and_a_default_tool_cannot():
