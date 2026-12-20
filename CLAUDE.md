@@ -472,7 +472,8 @@ edition shipped with 21 articles and no front page. `write-a`/`write-b`/`editori
   fleet** (`scripts/start_fleet.ps1`) so it attaches to the ONE shared loopback serve daemon. WHERE it
   runs is the node's `run_mode` (the owner's setting): `spawn` → the spawner parks it and starts one
   worker process per wake (the whole fleet here is spawn); otherwise → a THREAD in `fleet_host`. Only
-  APPROVED agents come online; an unapproved one waits and joins itself once approved.
+  APPROVED agents come online. The whole-fleet host leaves out a crew whose agent has no credential in
+  AIMEAT_HOME, names it in one line, and starts it in its 30 s pass once the credential appears.
 - **A spawned run has a time limit, and a crew may state its own.** The spawner ends a worker after
   `SPAWN_RUN_TIMEOUT_S` (an hour), re-runs it ONCE, then leaves the task for a person: that is the guard
   against a model stuck in a loop. An agent whose honest work is longer declares `RUN_TIMEOUT_S` in its
