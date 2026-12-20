@@ -29,6 +29,11 @@ AGENT_NAME = "workflow-manager"
 # offers.py) that nothing kept in step, so an agent could — and did — come online missing from
 # all of them. crewaimeat.agent_manifest reads these statically; the lists are derived.
 LLM_PROFILE = "coding"
+
+# What it calls on the node, as rows of agent_scopes.TOOL_NEEDS (`crewaimeat scopes --crew workflow-manager`):
+# it hands subtasks to other crews and rates their work ("delegate"), sets up node schedules ("schedule")
+# and answers its federated inbox ("dm", listen_for dms).
+TOOLS = ["delegate", "schedule", "dm"]
 TAGS = ["orchestration", "delegation", "reputation-routing", "role.task-runner"]
 CAPABILITIES = {
     "technical": [{"name": "workflow-manager", "type": "skill"}],

@@ -18,9 +18,10 @@ from __future__ import annotations
 
 import sys
 
+from crewaimeat.agent_scopes import TOOL_NEEDS
 from crewaimeat.aimeat_crew import _aimeat_call
 
-SCOPES: tuple[str, ...] = ("notifications:send",)
+SCOPES: tuple[str, ...] = TOOL_NEEDS["notify"].scopes  # agent_scopes.TOOL_NEEDS, the one table
 
 # The node's limits (POST /v1/notifications): a longer text is refused there, so it is cut here.
 TITLE_MAX = 200

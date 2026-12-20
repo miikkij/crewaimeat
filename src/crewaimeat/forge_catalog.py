@@ -53,13 +53,21 @@ class Capability:
     # --- the preflight taxonomy: what gates HERE vs. what is surfaced later ---
     env_required: tuple[str, ...] = ()  # env vars that must be set → PREFLIGHT gate (checkable now)
     deps: tuple[str, ...] = ()  # importable packages the tool needs → PREFLIGHT gate (checkable now)
-    scopes: tuple[str, ...] = ()  # AIMEAT token scopes → SURFACED at registration (unknown until approval)
     owner_action: str = ""  # a manual owner/node step → SURFACED, never silently assumed
     notes: str = ""
     # An AI capability the NODE can serve in place of `env_required` (crewaimeat.node_ai): when the owner's
     # road is the node and the node reports this capability on, the env prerequisite does not apply,
     # because the generated crew's calls go to the node with its own credential and the node's key pays.
     node_capability: str = ""
+
+    @property
+    def scopes(self) -> tuple[str, ...]:
+        """AIMEAT token scopes → SURFACED at registration (unknown until approval). Read from
+        agent_scopes.TOOL_NEEDS, the one table: this catalog kept its own copy until 2026-12-20, and
+        its `exchange` row said "no scope" long after the node's EXCHANGE routes asked exchange:write."""
+        from crewaimeat.agent_scopes import tool_scope_words
+
+        return tool_scope_words(self.id)
 
 
 # The v1 catalog: capabilities whose factory exists today and is safe to construct during validation.
@@ -93,10 +101,8 @@ CATALOG: tuple[Capability, ...] = (
         when_to_use="the agent must run itself or another agent on a recurring clock",
         imports=("from crewaimeat.scheduler import make_schedule_tools",),
         expr="[*make_schedule_tools(AGENT_NAME)]",
-        # Node scope words, read off the routes: GET /v1/schedules needs workflow:read, and creating an
-        # `agent_task` schedule needs task:write (services/schedule-gate.ts). This said "schedule", which
-        # is not a scope the node knows, so the registration checklist asked the owner for nothing real.
-        scopes=("workflow:read", "task:write"),
+        # Its node words are agent_scopes.TOOL_NEEDS["schedule"] (this said "schedule" once, which is
+        # not a scope the node knows, so the registration checklist asked the owner for nothing real).
     ),
     Capability(
         id="delegate",
@@ -127,10 +133,8 @@ CATALOG: tuple[Capability, ...] = (
         imports=("from crewaimeat.author_tool import make_author_tools",),
         setup=("_author_tools, _author_state = make_author_tools(AGENT_NAME, task_id=tid)",),
         expr="[*_author_tools]",
-        # POST /v1/apps needs app:write; installing and activating a cortex needs cortex:write, an
-        # extension's activation ext:write (routes/apps/publish.ts, cortex.ts, extensions/crud.ts). This
-        # said "generator", which is not a scope the node knows.
-        scopes=("app:write", "cortex:write", "ext:write"),
+        # Its node words are agent_scopes.TOOL_NEEDS["app_build"] (this said "generator" once, which
+        # is not a scope the node knows).
         owner_action="install_cortex / install_extension are owner-gated on the node until granted; publish_app works for agents.",
         notes="Start the app HTML from read_app_template() (correct auth/boot order) and end on a verify_render gate.",
     ),
@@ -147,9 +151,9 @@ CATALOG: tuple[Capability, ...] = (
         ),
         imports=("from crewaimeat.exchange_tools import make_exchange_tools",),
         expr="[*make_exchange_tools(AGENT_NAME)]",
-        # No env / no extra scope: the ACCEPTED CONTRACT (metered entitlement) authorises every metered call
-        # on the agent's own owner-scoped token — there is no separate API key, and the node routes use a
-        # bare requireAuth() (any valid token of the owner). Nothing to gate at preflight.
+        # No env to gate at preflight: the ACCEPTED CONTRACT (metered entitlement) authorises every metered
+        # call on the agent's own token, with no separate API key. The node words are no longer nothing:
+        # the EXCHANGE routes ask exchange:read / exchange:write (agent_scopes.TOOL_NEEDS["exchange"]).
         notes=(
             "Every metered run is charged to the accepted contract's budget at the provider price. "
             "In 'auto' mode gate selection AND incoming proposals with exchange_band_decide; drive matching "

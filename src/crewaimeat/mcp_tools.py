@@ -38,12 +38,13 @@ from __future__ import annotations
 import json
 import re
 
+from crewaimeat.agent_scopes import TOOL_NEEDS
 from crewaimeat.aimeat_crew import _aimeat_call
 
 # What the node asks (see the module docstring for where each is enforced). Listing accepts either
 # word; calling needs `mcp:use`, which therefore covers everything the tool id does.
 READ_SCOPES = ("mcp:read",)
-USE_SCOPES = ("mcp:use",)
+USE_SCOPES = TOOL_NEEDS["mcp"].scopes  # agent_scopes.TOOL_NEEDS, the one table
 
 # A server is named by its slug (`^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$`, models/mcp-server-schemas.ts)
 # or by its id, and the node resolves either. A selector that could be neither is refused when the

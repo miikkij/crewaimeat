@@ -58,6 +58,16 @@ AGENT_NAME = "concierge"
 # all of them. crewaimeat.agent_manifest reads these statically; the lists are derived.
 LLM_PROFILE = "coding"
 
+# What it calls on the node, as rows of agent_scopes.TOOL_NEEDS: `crewaimeat scopes --crew concierge` adds
+# these up with their reasons (a sold place's first start asks it, instead of keeping its own list).
+# web search and image search, find_file and fetch_file are plain HTTP from this computer ("web"); what
+# they find is attached to the reply ("dm_attach"); an attached image is read by the node's vision
+# ("vision"); a specialist is handed a request by DM ("delegate_dm"); a proposal reads the owner's
+# workspaces first ("workspace") and is made with aimeat_agent_propose ("propose_agent"). How WIDE its
+# proposals may be is the place's choice, not this file's: `--role proposer` holds every word a
+# proposable tool needs, and without it a proposal names the words it left out for the owner to give.
+TOOLS = ["web", "dm", "dm_attach", "image", "vision", "delegate_dm", "workspace", "propose_agent", "decline"]
+
 
 # ── Delegation directory: the fleet specialists the concierge can hand a request to (the SERVICE MESH).
 # {agent_name: "use-when description"}. Only those whose daemon is LIVE are ever offered (orchestrator

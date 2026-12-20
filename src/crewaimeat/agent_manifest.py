@@ -199,6 +199,10 @@ _CONSTANTS = {
     "MAX_CONCURRENT": "max_concurrent",
     "RUN_TIMEOUT_S": "run_timeout_s",
     "MODE": "mode",
+    # The definition's tool ids (crew_def.TOOL_REGISTRY, or a crew-file-only row of agent_scopes.TOOL_NEEDS)
+    # and the roles the agent always has (agent_scopes.ROLE_NEEDS): what `crewaimeat scopes` adds up.
+    "TOOLS": "tools",
+    "ROLES": "roles",
 }
 # The same fields as a JSON crew doc names them.
 _JSON_KEYS = {
@@ -211,6 +215,7 @@ _JSON_KEYS = {
     "run_mode": "run_mode",
     "max_concurrent": "max_concurrent",
     "mode": "mode",
+    "roles": "roles",
 }
 
 
@@ -242,6 +247,8 @@ class Manifest:
     #   with "records" in `listen_for`), False when it is not, None when this file cannot say: a crew
     #   whose definition lives on the node (CREW_DEF_SOURCE = "node"). The spawner subscribes a True one
     #   at every connector start without waiting for its first run (spawner.start_unsubscribed).
+    tools: list | None = None  # tool ids: TOOLS in a crew file, every agent's `tools` in a JSON definition
+    roles: list | None = None  # agent_scopes.ROLE_NEEDS ids the agent always has (ROLES / "roles")
     has_build_domain: bool = False
     has_run: bool = False
     is_brain_stub: bool = False
@@ -382,6 +389,16 @@ def doc_declares_records(doc) -> bool:
     return isinstance(spaces, list) and bool(spaces) and isinstance(listen, list) and "records" in listen
 
 
+def doc_tools(doc) -> list[str]:
+    """Every tool id the definition's agents name, each once, in order."""
+    out: list[str] = []
+    for a in (doc.get("agents") if isinstance(doc, dict) else None) or []:
+        for t in (a.get("tools") if isinstance(a, dict) else None) or []:
+            if isinstance(t, str) and t not in out:
+                out.append(t)
+    return out
+
+
 def _crewspec_declares_records(tree: ast.AST) -> bool:
     """A Python crew whose CrewSpec(...) passes `record_spaces=` (not None) and lists "records" in
     `listen_for`. Read from the call's keywords, statically: the value itself is usually a callable
@@ -435,6 +452,7 @@ def read(path: Path, root: Path) -> Manifest | None:
             if doc.get(json_key) is not None:
                 fields[field] = doc[json_key]
         fields["record_spaces"] = doc_declares_records(doc)
+        fields["tools"] = doc_tools(doc)
     else:
         for const, field in _CONSTANTS.items():
             if const in literals:

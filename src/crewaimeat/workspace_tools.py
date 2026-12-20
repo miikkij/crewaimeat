@@ -44,11 +44,13 @@ import json
 import sys
 import uuid
 
+from crewaimeat.agent_scopes import TOOL_NEEDS
 from crewaimeat.aimeat_crew import _aimeat_call
 
 # What the node asks of each tool id (see the module docstring for where each one is enforced).
-READ_SCOPES = ("organism:read",)
-WRITE_SCOPES = ("organism:read", "memory:write", "organism:write")
+# The words are agent_scopes.TOOL_NEEDS's rows "workspace" / "workspace_write" (the one table).
+READ_SCOPES = TOOL_NEEDS["workspace"].scopes
+WRITE_SCOPES = TOOL_NEEDS["workspace_write"].scopes
 
 
 class WorkspaceWriteError(RuntimeError):

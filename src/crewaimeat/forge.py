@@ -347,15 +347,24 @@ def _has_credential(agent_name: str, owner: str) -> bool:
 
 
 def _crew_capability_scopes(agent_name: str) -> list[str]:
-    """The node scopes the catalog tools in this agent's crew file need, or [] when it has none here."""
+    """The node scopes this agent's crew file needs (its TOOLS and ROLES, or the catalog tools forge
+    wired), from agent_scopes.agent_needs, the one answer; [] when the file is not here or says nothing,
+    which asks for the defaults alone, as before."""
     path = _project_root() / "crews" / _fname(agent_name)
-    try:
-        source = path.read_text(encoding="utf-8")
-    except OSError:
+    if not path.exists():
         return []
-    from crewaimeat.forge_catalog import capabilities_in_source, required_scopes
+    from crewaimeat import agent_manifest
+    from crewaimeat.agent_scopes import agent_needs, scope_list
+    from crewaimeat.scopes_cli import NoAnswer, manifest_needs
 
-    return required_scopes(capabilities_in_source(source))
+    m = agent_manifest.read(path, _project_root())
+    if m is None:
+        return []
+    try:
+        tools, roles, fields = manifest_needs(m)
+    except NoAnswer:
+        return []
+    return scope_list(agent_needs(tools=tools, roles=roles, fields=fields, node_road=False))
 
 
 def register_agent(

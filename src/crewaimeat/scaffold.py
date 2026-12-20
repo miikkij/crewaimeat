@@ -39,7 +39,9 @@ def _usage() -> str:
         "  crewaimeat quality [--days N]          published-article grounding + completeness, by MODEL\n"
         "  crewaimeat stats [--days N] [--agent A]  runs by path (model / in code), model calls, tokens, time\n"
         "  crewaimeat orphans [--apply]           agents the NODE holds that no crew file backs\n"
-        "  crewaimeat connector [--install] [--bump-pin]  npm latest vs installed aimeat vs the repo pin\n\n"
+        "  crewaimeat connector [--install] [--bump-pin]  npm latest vs installed aimeat vs the repo pin\n"
+        "  crewaimeat scopes (--crew X | --def F | --tools a,b) --road node|local [--role R] [--defaults]\n"
+        "                                         an agent's permissions with their reasons, as JSON\n\n"
         "Examples:\n"
         "  crewaimeat new-crew support-bot\n"
         "  -> creates ./support_bot_crew.py for the AIMEAT agent 'support-bot'.\n"
@@ -198,6 +200,10 @@ def main(argv: list[str] | None = None) -> int:
         from crewaimeat.connector_version import main as connector_main
 
         return connector_main(argv[1:])
+    if argv and argv[0] == "scopes":
+        from crewaimeat.scopes_cli import main as scopes_main
+
+        return scopes_main(argv[1:])
     if argv and argv[0] == "retire":
         from crewaimeat.retire import main as retire_main
 

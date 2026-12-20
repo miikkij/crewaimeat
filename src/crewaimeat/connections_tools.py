@@ -41,13 +41,15 @@ import re
 from datetime import UTC, datetime
 from urllib.parse import urlencode
 
+from crewaimeat.agent_scopes import TOOL_NEEDS
 from crewaimeat.aimeat_crew import _aimeat_rest
 
 # The words the node asks for (see the module docstring). `connections:read` opens the history,
 # `connections:read-through` the replies, and `connections:read-as-owner` adds the owner's items to
 # both; none of them publishes. The last one is outside every wildcard, so `*` does not hold it.
 READ_AS_OWNER = "connections:read-as-owner"
-READ_SCOPES = ("connections:read", "connections:read-through", READ_AS_OWNER)
+READ_SCOPES = TOOL_NEEDS["connections"].scopes  # agent_scopes.TOOL_NEEDS, the one table
+assert READ_AS_OWNER in READ_SCOPES
 
 HISTORY_PATH = "/v1/connections/attempts"
 NODE_HISTORY_MAX = 200  # the route's own ceiling (routes/connections.ts)

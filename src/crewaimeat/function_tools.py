@@ -43,7 +43,9 @@ import re
 import time
 from typing import Any
 
-USE_SCOPES = ("work:request", "ai:use")
+from crewaimeat.agent_scopes import SELECTOR_NEEDS
+
+USE_SCOPES = SELECTOR_NEEDS["function"].scopes  # agent_scopes.SELECTOR_NEEDS, the one table
 
 # `aifn:<owner>/<name>`. The owner is an account name; the name is the function's own slug. Anything else
 # is refused when the definition is validated, before anything is built.

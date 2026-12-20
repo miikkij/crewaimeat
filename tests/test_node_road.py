@@ -473,8 +473,10 @@ def test_what_every_run_writes_with_no_longer_includes_agent_write():
     from crewaimeat.agent_scopes import RUNTIME_WRITE_SCOPES, runtime_scopes
 
     assert RUNTIME_WRITE_SCOPES == ("memory:write",)
-    assert runtime_scopes(node_road=False) == ["memory:write"]
-    assert runtime_scopes(node_road=True) == ["memory:write", "ai:use"]
+    # memory:read joined the runtime's answer on 2026-12-20 (it reads the owner's model choice); agent:write
+    # is still not in it.
+    assert runtime_scopes(node_road=False) == ["memory:read", "memory:write"]
+    assert runtime_scopes(node_road=True) == ["memory:read", "memory:write", "ai:use"]
 
 
 def test_the_menu_asks_for_ai_use_when_the_owners_default_is_the_node(monkeypatch):
@@ -483,7 +485,7 @@ def test_the_menu_asks_for_ai_use_when_the_owners_default_is_the_node(monkeypatc
     monkeypatch.setattr("crewaimeat.llm_choice.default_is_node_road", lambda a: True)
     monkeypatch.setattr("crewaimeat.crew_invoke._decide_rule_rows", lambda a: [])
     ok, menu = ci.handle("crew.menu", {}, agent_name="concierge")
-    assert ok and menu["required_scopes"] == ["memory:write", "ai:use"]
+    assert ok and menu["required_scopes"] == ["memory:read", "memory:write", "ai:use"]
 
 
 def test_a_proposal_asks_for_ai_use_on_the_node_road():

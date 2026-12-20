@@ -39,15 +39,16 @@ import sys
 import time
 
 from crewaimeat.agent_manifest import agent_route
-from crewaimeat.agent_scopes import runtime_scopes
+from crewaimeat.agent_scopes import (
+    OUTSIDE_WILDCARD,
+    PROPOSABLE_TOOL_IDS,
+    SELECTOR_NEEDS,
+    TOOL_NEEDS,
+    agent_needs,
+    scope_list,
+)
 from crewaimeat.aimeat_crew import _aimeat_call, _aimeat_rest
-from crewaimeat.connections_tools import READ_AS_OWNER as CONNECTIONS_READ_AS_OWNER
-from crewaimeat.connections_tools import READ_SCOPES as CONNECTIONS_READ_SCOPES
 from crewaimeat.function_tools import FUNCTION_ID_RE
-from crewaimeat.function_tools import USE_SCOPES as FUNCTION_USE_SCOPES
-from crewaimeat.mcp_tools import USE_SCOPES as MCP_USE_SCOPES
-from crewaimeat.notify_tool import SCOPES as NOTIFY_SCOPES
-from crewaimeat.workspace_tools import READ_SCOPES, WRITE_SCOPES
 
 # Every proposed agent gets `decline_request`: asked for something outside its purpose, it says so and the
 # task ends as declined rather than done (crewaimeat.decline). It needs no scope, so it is not a choice.
@@ -91,19 +92,9 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9-]{2,39}$")
 #               function, named in the definition          call; without it 403 SCOPE_DENIED and no model
 #                                                          is asked). Measured on aimeat.io 2026-12-12.
 #               function_tools.USE_SCOPES is the one source.
-PROPOSABLE_TOOLS: dict[str, tuple[str, ...]] = {
-    "memory": ("memory:read", "memory:write"),
-    "workspace": READ_SCOPES,
-    "workspace_write": WRITE_SCOPES,
-    "web": (),
-    "news": (),
-    "article_fetch": (),
-    "schedule": ("workflow:read", "task:write"),
-    "dm": ("messages:read", "messages:send"),
-    "mcp": MCP_USE_SCOPES,
-    "connections": CONNECTIONS_READ_SCOPES,
-    "notify": NOTIFY_SCOPES,
-}
+# The words themselves are agent_scopes.TOOL_NEEDS's rows: the one table every place that names an
+# agent's permissions reads (suositus 05). This is the subset a proposal may offer, with their words.
+PROPOSABLE_TOOLS: dict[str, tuple[str, ...]] = {t: TOOL_NEEDS[t].scopes for t in PROPOSABLE_TOOL_IDS}
 
 
 def tool_scopes(tool: str) -> tuple[str, ...] | None:
@@ -120,7 +111,7 @@ def tool_scopes(tool: str) -> tuple[str, ...] | None:
     if head == "mcp" and sep and selector:
         return PROPOSABLE_TOOLS["mcp"]
     if head == "function" and sep and FUNCTION_ID_RE.match(selector):
-        return FUNCTION_USE_SCOPES
+        return SELECTOR_NEEDS["function"].scopes
     return None
 
 
@@ -143,7 +134,7 @@ def _plain(text: str) -> str:
 # The node's words that no wildcard carries (`*` or `<area>:*`): the owner gives each by hand. A proposal
 # that asked for one the concierge does not hold BY NAME would be wider than the concierge and refused whole
 # (SCOPE_ESCALATION), so it is left out and named instead, also when the concierge's own list is unknown.
-NO_WILDCARD = frozenset({CONNECTIONS_READ_AS_OWNER})
+NO_WILDCARD = OUTSIDE_WILDCARD
 
 
 def _covered(held: list[str], scope: str) -> bool:
@@ -174,11 +165,9 @@ def compute_scopes(tools: list[str], held: list[str] | None, *, node_road: bool 
     Always memory:read (an agent reads its own work) and the runtime's write scopes -- with ai:use when
     the new agent will think through the node (`node_road`: the owner's default) -- then each tool's.
     """
-    wanted: list[str] = []
-    runtime = runtime_scopes(node_road=node_road)
-    for s in ("memory:read", *runtime, *(s for t in tools for s in tool_scopes(t) or ())):
-        if s not in wanted:
-            wanted.append(s)
+    # agent_scopes.agent_needs is the one answer; only the proposable tools reach it (a tool id the
+    # proposer may not offer was refused before this, and adds nothing here).
+    wanted = scope_list(agent_needs(tools=[t for t in tools if tool_scopes(t) is not None], node_road=node_road))
     if held is None:  # the node's own ceiling decides, except for a word no wildcard carries
         return [s for s in wanted if s not in NO_WILDCARD], [s for s in wanted if s in NO_WILDCARD]
     return [s for s in wanted if _covered(held, s)], [s for s in wanted if not _covered(held, s)]

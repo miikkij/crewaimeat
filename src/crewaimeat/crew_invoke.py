@@ -48,7 +48,7 @@ def handle(capability: str, payload: dict, *, agent_name: str) -> tuple[bool, di
     # picked. A list the node does not own can only ever be behind, so it asks. Takes no `doc`, which
     # is why it is answered before the doc check below.
     if capability == "crew.menu":
-        from crewaimeat.agent_scopes import runtime_scopes
+        from crewaimeat.agent_scopes import FIELD_NEEDS, SELECTOR_NEEDS, SPEC, runtime_scopes, tool_need
         from crewaimeat.crew_def import BROWSER_TOOL, TOOL_PURPOSES, TOOL_REGISTRY
         from crewaimeat.llm import available_models, known_profiles
         from crewaimeat.llm_choice import default_is_node_road
@@ -58,10 +58,20 @@ def handle(capability: str, payload: dict, *, agent_name: str) -> tuple[bool, di
         # A tool this computer cannot run is not offered: the browser needs a browser installed here,
         # and a definition given one on a computer without it would only ever answer "could not run".
         offered = [n for n in sorted(TOOL_REGISTRY) if n != BROWSER_TOOL or BROWSER_FEATURE in honoured]
-        tools = [{"id": name, "purpose": TOOL_PURPOSES.get(name, "")} for name in offered]
+        # EACH TOOL'S WORDS, so the node can add a definition's permissions up itself: required_scopes, then
+        # every tool's `scopes`, then `field_scopes` for the fields the definition sets. The same rows
+        # `crewaimeat scopes` prints (agent_scopes.TOOL_NEEDS); a tool with no row raises here, and
+        # tests/test_agent_scopes.py fails before such a tool ships.
+        tools = [_tool_row(name, TOOL_PURPOSES.get(name, ""), tool_need(name)) for name in offered]
         return True, {
             "spec": "aimeat.crew-menu/1",
             "tools": tools + _decide_rule_rows(agent_name),
+            "scopes_spec": SPEC,
+            # `mcp:<server>`, `function:<id>`, `decide:<rule>`: the head's words, whatever the selector names.
+            "selector_tools": {
+                head: {"scopes": list(row.scopes), "because": row.why} for head, row in SELECTOR_NEEDS.items()
+            },
+            "field_scopes": {f: {"scopes": list(row.scopes), "because": row.why} for f, row in FIELD_NEEDS.items()},
             "llm": {"profiles": known_profiles(), "models": available_models()},
             # What EVERY agent this runtime runs writes with, whatever its job -- so a proposer reads it
             # from the runtime instead of the node's guidance carrying a copy that can fall behind. Measured
@@ -99,6 +109,14 @@ def handle(capability: str, payload: dict, *, agent_name: str) -> tuple[bool, di
     return False, {"code": "UNKNOWN_CAPABILITY", "message": f"{capability!r} is not one of {list(_CAPABILITIES)}"}
 
 
+def _tool_row(tool_id: str, purpose: str, need) -> dict:
+    """One `crew.menu` tool row with its node words. A tool the permission table has no row for is a
+    bug that would let the node approve an agent short of a word, so it raises instead of sending []."""
+    if need is None:
+        raise KeyError(f"no permission row for the tool {tool_id!r}: add it to agent_scopes.TOOL_NEEDS")
+    return {"id": tool_id, "purpose": purpose, "scopes": list(need.scopes), "scopes_because": need.why}
+
+
 def _decide_rule_rows(agent_name: str) -> list[dict]:
     """One `decide:<ruleId>` row per DECISION RULE the owner allows this agent, for the Crew tab.
 
@@ -132,6 +150,8 @@ def _decide_rule_rows(agent_name: str) -> list[dict]:
     except Exception as exc:  # noqa: BLE001 -- every reason is the same answer here: no rule rows
         print(f"[crew.menu:{agent_name}] decision rules not listed: {exc}")
         return []
+    from crewaimeat.agent_scopes import tool_need
+
     rows: list[dict] = []
     for r in allowed:
         rule_id = str(r.get("id") or "").strip()
@@ -140,10 +160,11 @@ def _decide_rule_rows(agent_name: str) -> list[dict]:
         title = str(r.get("title") or rule_id).strip()
         decides = str(r.get("decides") or "").strip()
         rows.append(
-            {
-                "id": f"decide:{rule_id}",
-                "purpose": f"{title} — decides {decides}" if decides else title,
-            }
+            _tool_row(
+                f"decide:{rule_id}",
+                f"{title} — decides {decides}" if decides else title,
+                tool_need(f"decide:{rule_id}"),
+            )
         )
     return rows
 

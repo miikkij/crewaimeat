@@ -349,7 +349,8 @@ def test_crew_menu_states_the_scopes_every_agent_writes_with():
 
     ok, menu = ci.handle("crew.menu", {}, agent_name="concierge")
     assert ok
-    assert menu["required_scopes"] == list(RUNTIME_WRITE_SCOPES)
+    assert set(RUNTIME_WRITE_SCOPES) <= set(menu["required_scopes"])
+    assert "memory:read" in menu["required_scopes"], "every run reads the owner's model choice"
     assert "workspace" in {t["id"] for t in menu["tools"]}
 
 
