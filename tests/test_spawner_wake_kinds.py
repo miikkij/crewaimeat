@@ -60,8 +60,9 @@ def _crew_file(root: Path, name: str = "solo") -> None:
     )
 
 
-def _spawner(root: Path, wakes: list, *, open_tasks=(), definition=None):
-    """A spawner whose single agent is woken once per item of `wakes` (each what `_park` returns)."""
+def _spawner(root: Path, wakes: list, *, open_tasks=(), definition=None, queued=None):
+    """A spawner whose single agent is woken once per item of `wakes` (each what `_park` returns).
+    `queued` is the node's queued task rows (None: not read)."""
     from crewaimeat.spawner import Spawner
 
     started: list[float] = []
@@ -90,6 +91,7 @@ def _spawner(root: Path, wakes: list, *, open_tasks=(), definition=None):
         spawn_fn=spawn_fn,
         wake_fn=wake_fn,
         open_tasks_fn=open_tasks_fn,
+        queued_tasks_fn=lambda agent: (asked.append(("queued",)), queued)[1],
         definition_fn=lambda agent: definition if definition is not None else {"listen_for": ["tasks"]},
         debounce_s=0.0,
     )
@@ -127,15 +129,105 @@ def test_a_task_in_the_report_starts_a_worker_within_a_second_without_a_node_rea
     assert asked == []
 
 
-def test_a_task_resent_in_the_backlog_still_starts_a_worker(tmp_path):
-    """`backlog` without `new` is an open task already told once: the last worker may have left it
-    unfinished, so it is work for a tasks agent."""
+PLANNED = {"id": "t-wait", "status": "queued", "todos": [{"id": "todo-1", "status": "pending"}]}
+UNPLANNED = {"id": "t-new", "status": "queued", "todos": []}
+
+
+def test_a_resent_task_that_waits_for_a_person_starts_nothing(tmp_path, capsys):
+    """web-researcher 2026-12-20: its contract-check task held at the owner's start (exchange:write),
+    planned at 04:01, re-sent in every reconnect's backlog: 23 worker starts in one day."""
+    _crew_file(tmp_path)
+    _note(AGENT, ["tasks", "records"])
+    sp, started, asked, _ = _spawner(tmp_path, [report(task=(0, 1), message=(0, 1))], open_tasks=[], queued=[PLANNED])
+    sp._wake_loop(AGENT)
+    assert started == []
+    assert asked == [("active", "stalled"), ("queued",)]
+    assert sp.state[AGENT].wakes_skipped == 1
+    line = _skipped_lines(capsys)[0]
+    assert "re-sent tasks it had already told" in line and "wait for a person" in line
+
+
+@pytest.mark.parametrize(
+    "open_tasks, queued",
+    [
+        (["t-active"], [PLANNED]),  # an active or stalled task: EXECUTE has work (the last worker may have left it)
+        ([], [PLANNED, UNPLANNED]),  # a queued task with no plan: PROPOSE has work
+        (None, [PLANNED]),  # the active/stalled list was not read
+        ([], None),  # the queued list was not read
+    ],
+)
+def test_a_resent_task_a_worker_could_act_on_or_could_not_be_read_starts(tmp_path, open_tasks, queued):
     _crew_file(tmp_path)
     _note(AGENT, ["tasks"])
-    sp, started, asked, _ = _spawner(tmp_path, [report(task=(0, 1), message=(0, 1))])
+    sp, started, _, _ = _spawner(tmp_path, [report(task=(0, 1))], open_tasks=open_tasks, queued=queued)
+    sp._wake_loop(AGENT)
+    assert len(started) == 1
+
+
+def test_a_task_new_to_the_connector_starts_without_a_node_read(tmp_path):
+    """After a connector restart every backlog item is new: the first worker plans what it finds."""
+    _crew_file(tmp_path)
+    _note(AGENT, ["tasks"])
+    r = report(task=(0, 1))
+    r["kinds"]["task"]["new"] = 1
+    sp, started, asked, _ = _spawner(tmp_path, [r], open_tasks=[], queued=[PLANNED])
     sp._wake_loop(AGENT)
     assert len(started) == 1
     assert asked == []
+
+
+def test_a_resent_task_beside_a_record_starts_without_a_node_read(tmp_path):
+    _crew_file(tmp_path)
+    _note(AGENT, ["tasks", "records"])
+    sp, started, asked, _ = _spawner(tmp_path, [report(task=(0, 1), record=(1, 0))], open_tasks=[], queued=[PLANNED])
+    sp._wake_loop(AGENT)
+    assert len(started) == 1
+    assert asked == []
+
+
+def test_a_report_without_new_is_not_read_as_resent(tmp_path):
+    _crew_file(tmp_path)
+    _note(AGENT, ["tasks"])
+    r = report(task=(0, 1))
+    del r["kinds"]["task"]["new"]
+    sp, started, asked, _ = _spawner(tmp_path, [r], open_tasks=[], queued=[PLANNED])
+    sp._wake_loop(AGENT)
+    assert len(started) == 1
+    assert asked == []
+
+
+def test_a_resent_waiting_task_while_a_worker_runs_does_not_mark_it_dirty(tmp_path):
+    _crew_file(tmp_path)
+    _note(AGENT, ["tasks"])
+    sp, started, _, _ = _spawner(tmp_path, [report(task=(0, 1))], open_tasks=[], queued=[PLANNED])
+    sp.on_wake(AGENT, trigger="poll")
+    sp.state[AGENT].started_at -= 10
+    sp._wake_loop(AGENT)
+    assert len(started) == 1
+    assert sp.state[AGENT].dirty is False
+
+
+def test_the_queued_read_keeps_the_rows_and_a_refusal_is_not_none(tmp_path, monkeypatch):
+    import requests
+
+    from crewaimeat.spawner import Spawner
+
+    class Resp:
+        status_code = 200
+
+        def __init__(self, body):
+            self._body = body
+
+        def json(self):
+            return self._body
+
+    monkeypatch.setattr(requests, "post", lambda *a, **k: Resp({"ok": True, "data": {"tasks": [PLANNED, UNPLANNED]}}))
+    sp = Spawner(agents=[AGENT], root=tmp_path, wake_fn=lambda *_: False)
+    sp._allow_http_in_tests = True
+    sp._port = 12345
+    assert sp._unplanned_queued(AGENT) == ["t-new"]
+    monkeypatch.setattr(requests, "post", lambda *a, **k: Resp({"ok": False, "error": {"code": "FORBIDDEN"}}))
+    assert sp._unplanned_queued(AGENT) is None
 
 
 def test_a_cancellation_alone_starts_nothing(tmp_path, capsys):

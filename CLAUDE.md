@@ -197,9 +197,11 @@ status cells, append decisions), so the two sides stay synced without drifting p
   worker**, so a connector restart drops it with nothing to announce that: each worker leaves the
   spaces it asked for in `<home>/spawn/subscribed/`, and the spawner starts one worker (once per
   agent per connector start, `Spawner.start_unsubscribed`) when the daemon's `/local/status` holds
-  none of them, and for a node-defined agent that has not run on this computer. A retired
-  engagement still starts a worker for each record (the node pushes regardless); the package's gate
-  then skips it, so no task is made and no model runs. `crew.menu` answers `features` from
+  none of them, and for a node-defined agent that has not run on this computer. The node pushes no
+  record from a workspace where every engagement of the agent is retired (push.ts, 2026-10-12); one
+  where only some are retired is pushed, and the package's gate skips it, so no task is made and no
+  model runs. A worker's start-up catch-up still reads every subscribed space, retired ones included,
+  and logs each skip: those lines say nothing about what woke the worker. `crew.menu` answers `features` from
   `crewaimeat.runtime_features.FEATURES` (`record_spaces`, `record_backfill`), and `serve_guard`
   starts the daemon with the same list in `AIMEAT_RUNTIME_FEATURES` for the connector to send per
   computer, which is how the page knows the runtime honours a field before any agent exists there.

@@ -218,6 +218,7 @@ class Spawner:
     definition_fn: object | None = None  # (agent) -> its node definition dict | None; default reads crews.registry
     offers_fn: object | None = None  # (root, [agent]) -> None; default starts the offers publish pass
     open_tasks_fn: object | None = None  # (agent, statuses) -> [id] | None (not read); default asks the daemon
+    queued_tasks_fn: object | None = None  # (agent) -> [task row] | None (not read); default asks the daemon
     max_workers: int = MAX_WORKERS
     debounce_s: float = DEBOUNCE_S
     run_timeout_s: int = RUN_TIMEOUT_S
@@ -478,7 +479,7 @@ class Spawner:
             busy = st.busy or bool(st.queued_since)
         counts = self._report_kinds(wake) if isinstance(wake, dict) else None
         if counts is not None:
-            return self._report_needs_worker(agent, counts)
+            return self._report_needs_worker(agent, counts, wake)
         if busy:
             return True
         tasks_only, _why = self._tasks_only(agent)
@@ -502,8 +503,19 @@ class Spawner:
         )
         return False
 
-    def _report_needs_worker(self, agent: str, counts: dict[str, int]) -> bool:
-        """The decision of `_wake_needs_worker` for a wake the connector described (`_report_kinds`)."""
+    def _report_needs_worker(self, agent: str, counts: dict[str, int], report: dict | None = None) -> bool:
+        """The decision of `_wake_needs_worker` for a wake the connector described (`_report_kinds`).
+
+        A TASK THE CONNECTOR HAD ALREADY TOLD, AND NOTHING ELSE THE AGENT HEARS (`task` with `live` 0
+        and `new` 0: a reconnect's backlog re-sending what this connector process has seen): the node
+        is asked whether a worker could do anything with it (`_only_waiting_tasks`). The backlog
+        carries every queued task at every reconnect, also one that waits for a PERSON: a task held
+        at the owner's start (an agent holding a permission on the node's task start floor, such as
+        exchange:write) or an interactive agent's task, each already planned by the worker that first
+        saw it. Measured 2026-12-20: web-researcher holds exchange:write, its 06:00 contract-check
+        task stayed queued from 04:00 UTC, and the agent had 23 worker starts that day (134 min, ~455
+        MB each) against 1-4 a day before, each one unable to start the task.
+        """
         came = {kind: n for kind, n in counts.items() if n > 0}
         known = {k for kinds in WAKE_KINDS_HEARD.values() for k in kinds} | set(WAKE_KINDS_FOR_NOBODY)
         if not came or any(kind not in known for kind in came):
@@ -512,7 +524,10 @@ class Spawner:
         if heard is None:
             return True
         listened = {k for surface in heard for k in WAKE_KINDS_HEARD.get(surface, ())}
-        if any(kind in listened for kind in came):
+        heard_kinds = [kind for kind in came if kind in listened]
+        if heard_kinds == ["task"] and self._resent_only(report, "task"):
+            return self._only_waiting_tasks(agent)
+        if heard_kinds:
             return True
         with self._lock:
             st = self.state.get(agent)
@@ -523,6 +538,79 @@ class Spawner:
             f"[spawner] {agent}: wake skipped — the connector says it came for {what}, and it listens for {sorted(heard)}"
         )
         return False
+
+    @staticmethod
+    def _resent_only(report: dict | None, kind: str) -> bool:
+        """Whether the report's `kind` came only in a backlog and none of it was new to the connector.
+        False when `live` or `new` is missing or not a number: that is not known."""
+        row = ((report or {}).get("kinds") or {}).get(kind)
+        if not isinstance(row, dict):
+            return False
+        live, new = row.get("live"), row.get("new")
+        return isinstance(live, int) and isinstance(new, int) and live == 0 and new == 0
+
+    def _only_waiting_tasks(self, agent: str) -> bool:
+        """For a wake of re-sent tasks only: True (start a worker) unless the node answered that it
+        holds no active or stalled task for `agent` and every queued one already carries a plan.
+
+        A worker's one cycle acts on an active or stalled task (EXECUTE) and on a queued task with no
+        plan (PROPOSE); a planned queued task waits for a person, and nothing a worker does moves it.
+        When the person starts it, the task is active, and the next backlog or the spawner's own poll
+        for open tasks (`_work_poll_loop`, every WORK_POLL_S) starts the worker. A list that was not
+        read starts the worker as before."""
+        active = self._open_tasks(agent, OPEN_WORK_STATUSES, first=True)
+        if active is None or active:
+            return True
+        unplanned = self._unplanned_queued(agent)
+        if unplanned is None or unplanned:
+            return True
+        with self._lock:
+            st = self.state.get(agent)
+            if st is not None:
+                st.wakes_skipped += 1
+        _say(
+            f"[spawner] {agent}: wake skipped — the connector re-sent tasks it had already told, and the node "
+            f"holds no active or stalled task for it and no queued task without a plan (those wait for a person)"
+        )
+        return False
+
+    def _unplanned_queued(self, agent: str) -> list[str] | None:
+        """The ids of `agent`'s queued tasks that carry no plan (no todos), or None when the list was
+        not read. Through the TOOL door a worker polls with, like `_open_tasks`."""
+        fn = self.queued_tasks_fn
+        rows = fn(agent) if fn is not None else self._task_rows(agent, "queued")
+        if rows is None:
+            return None
+        return [str(t.get("id")) for t in rows if isinstance(t, dict) and t.get("id") and not t.get("todos")]
+
+    def _task_rows(self, agent: str, status: str) -> list[dict] | None:
+        """The task rows the node lists for `agent` in `status`, or None when the read was not answered."""
+        if "pytest" in sys.modules and not getattr(self, "_allow_http_in_tests", False):
+            return None  # no live daemon from a test: inject queued_tasks_fn
+        port = self._port or self._serve_port()
+        if port is None:
+            return None
+        self._port = port
+        import requests
+
+        try:
+            r = requests.post(
+                f"http://127.0.0.1:{port}/local/call/aimeat_task_list",
+                json={"status": status},
+                headers=self._daemon_headers(agent),
+                timeout=20,
+            )
+            if r.status_code != 200:
+                return None
+            body = r.json() or {}
+            if body.get("ok") is False:
+                return None
+            data = body.get("data") or {}
+        except Exception:  # noqa: BLE001 — an unanswered read is "not known", and the caller treats it so
+            self._port = None
+            return None
+        rows = data.get("tasks") or data.get("items") or []
+        return [t for t in rows if isinstance(t, dict)]
 
     def _work_poll_loop(self, agent: str) -> None:
         """Ask for work a push may never have announced. Skipped while a worker runs — it is already
