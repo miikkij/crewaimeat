@@ -27,9 +27,16 @@ def test_the_daemon_s_environment_names_the_features_crew_menu_answers(tmp_path,
     _ok, menu = ci.handle("crew.menu", {}, agent_name="node-agent")
     assert (
         os.environ[FEATURES_ENV]
-        == "record_spaces,record_backfill,task_scope,required_outcome,required_outcome_write,ai_functions"
+        == "crew_def,record_spaces,record_backfill,task_scope,required_outcome,required_outcome_write,ai_functions"
     )
     assert os.environ[FEATURES_ENV].split(",") == menu["features"] == list(FEATURES)
+
+
+def test_the_computer_says_it_runs_crew_definitions():
+    """The node shows an agent's Crew tab, and lets it validate, try and publish, only for an agent on
+    a computer that names `crew_def`; without it a computer that runs crewaimeat reads as one that
+    cannot run a definition."""
+    assert FEATURES[0] == "crew_def"
 
 
 def test_a_computer_with_a_browser_says_so_and_one_without_does_not(tmp_path, monkeypatch):

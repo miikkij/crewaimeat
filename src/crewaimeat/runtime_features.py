@@ -20,6 +20,11 @@ say it has one, or the page would offer an agent that cannot do its work.
 from __future__ import annotations
 
 FEATURES = (
+    # This runtime runs JSON crew definitions: it answers `crew.validate` and `crew.try` and loads the
+    # published one (crewaimeat.crew_invoke, run_json_agent). The node shows an agent's Crew tab, and
+    # lets it validate, try and publish, only for an agent on a computer that says this
+    # (aimeat-protocol services/crews/runtime-presence.ts, 2026-12-20).
+    "crew_def",
     "record_spaces",  # a definition names workspace spaces whose records become tasks (record_wake)
     "record_backfill",  # a record space may ask for the records already there: {"backfill": true}
     # A definition crew can be a workflow step: its deliverable is published at the task scope's
