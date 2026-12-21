@@ -372,7 +372,9 @@ ROLE_NEEDS: dict[str, ToolNeed] = {
         ("agent:write",),
         "the connector's ONLY principal takes the approved agents' enrolment (POST /v1/agents/v2/enrol "
         "asks agent:write from node 4.0); it is also the word that approves an agent, so it belongs to a "
-        "crewless anchor and not to an agent that reads strangers' messages (suositus 09)",
+        "crewless anchor and not to an agent that reads strangers' messages (suositus 09). A node that has "
+        "the connector anchor (`aimeat connect anchor`, aimeat-protocol 2026-12-21) takes the enrolment "
+        "with agent:enrol from the anchor itself, and then no agent needs this role",
     ),
     "proposer": ToolNeed(
         _proposer_ceiling(),

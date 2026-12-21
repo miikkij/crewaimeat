@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from crewaimeat.agent_manifest import PARKED_PREFIX, Manifest, agent_local_name, all_manifests
@@ -33,6 +33,9 @@ class Inventory:
     connector_pin: str | None  # forge.AIMEAT_CONNECTOR, e.g. "aimeat@3.5.0"
     connector_floor: str | None
     fallback_identity: dict  # fleet_identity.FLEET_IDENTITY — the library fallback, normally empty
+    # The computer's connector anchor(s), set aside from `served`: an anchor holds the connection and
+    # does no work, so no check here takes it for an agent (crewaimeat._home, ANCHOR_MARK).
+    anchors: dict[str, dict] = field(default_factory=dict)
 
     @property
     def live(self) -> list[Manifest]:
@@ -102,27 +105,35 @@ def serve_path(root: Path) -> Path | None:
     return p if p.exists() else None
 
 
-def _read_serve(root: Path) -> dict[str, dict]:
-    """serve.json's agent list, WITHOUT tokens.
+def _read_serve(root: Path) -> tuple[dict[str, dict], dict[str, dict]]:
+    """serve.json's agent list, WITHOUT tokens, as `(agents, anchors)`.
 
     THE ROOT WINS when it has its own `.aimeat/`. The connector home is per-repo and every entrypoint
     pins `AIMEAT_HOME=<repo>/.aimeat`, so the file belonging to the tree being examined is the right
     answer — resolving through the ambient env instead would make `doctor --root <other-checkout>`
     silently report THIS machine's fleet.
+
+    The computer's connector anchor goes into the second dict, by its row's mark or its config in the
+    same home (`crewaimeat._home.anchor_names`): the node leaves it out of every roster and it has no
+    crew file, so among the agents it would read as a ghost whose fix deletes its key.
     """
     p = serve_path(root)
     if p is None:
-        return {}
+        return {}, {}
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
-    out = {}
+        return {}, {}
+    from crewaimeat._home import anchor_names
+
+    anchored = anchor_names(p.parent, data if isinstance(data, dict) else None)
+    agents: dict[str, dict] = {}
+    anchors: dict[str, dict] = {}
     for entry in data.get("agents") or []:
         name = entry.get("agent")
         if name:
-            out[name] = {k: v for k, v in entry.items() if k != "token"}
-    return out
+            (anchors if name in anchored else agents)[name] = {k: v for k, v in entry.items() if k != "token"}
+    return agents, anchors
 
 
 def _read_routing(root: Path) -> dict:
@@ -199,10 +210,12 @@ def gather(root: Path) -> Inventory:
     except Exception:  # noqa: BLE001
         pin, floor = None, None
     roster, roster_at, roster_unread = _read_node_roster(root)
+    served, anchors = _read_serve(root)
     return Inventory(
         root=root,
         crews=all_manifests(root, refresh=True),
-        served=_read_serve(root),
+        served=served,
+        anchors=anchors,
         serve_found=serve_path(root) is not None,
         spare=_read_spare(root),
         node_roster=roster,

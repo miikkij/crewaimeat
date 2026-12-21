@@ -78,6 +78,24 @@ def _serve_doc() -> dict:
         return {}
 
 
+def _anchor_refusal(agent: str) -> str | None:
+    """Why `agent` is not retired here, when it is this computer's connector anchor; else None.
+
+    An anchor holds the computer's connection and takes on the agents the owner approves. Moving its
+    key aside would cut the computer off, and `--forget` would delete a key the node still accepts
+    (the node leaves an anchor out of every agent list, so "not listed" is no proof it is gone).
+    """
+    from crewaimeat._home import anchor_names
+
+    if agent not in anchor_names(_home(), _serve_doc()):
+        return None
+    return (
+        f"'{agent}' is this computer's connector anchor: it keeps the computer connected and is not an "
+        "agent. To remove it, delete it on the node (DELETE /v1/agents/<name>, or the agent's page); the "
+        "connector then drops it."
+    )
+
+
 def _identities(agent: str) -> list[str]:
     """Every identity this home can file the agent under: see `agent_files.identities_of`.
 
@@ -141,6 +159,9 @@ def _forget_local(root: Path, agent: str, idents: list[str]) -> Step:
 
 
 def plan(root: Path, agent: str, *, purge_node: bool, forget: bool = False) -> list[Step]:
+    refused = _anchor_refusal(agent)
+    if refused:
+        return [Step(f"nothing: {refused}")]
     steps: list[Step] = []
     path = _crew_path(root, agent)
     if path is None:
@@ -312,6 +333,9 @@ def _purge_node_schedules(agent: str) -> Step:
 
 
 def apply(root: Path, agent: str, *, purge_node: bool, forget: bool = False) -> list[Step]:
+    refused = _anchor_refusal(agent)
+    if refused:
+        return [Step("anchor", False, f"{refused} Nothing was changed.")]
     idents = _identities(agent)  # before the registration goes: it is where the identity is written
     if forget:
         listed, why = _node_still_lists(agent)

@@ -1802,15 +1802,26 @@ def _owner_callers(doc: dict) -> dict[str, list[str]]:
 
     An owner whose agents here are ALL refused is in the answer with an empty list: the owner is
     known, and nobody can ask for them. The reader says so and makes no call.
+
+    THE COMPUTER'S CONNECTOR ANCHOR ASKS FIRST. It exists to hold the connection and read the owner's
+    agent list (scopes agent:enrol and agent:read, nothing else; crewaimeat._home, ANCHOR_MARK), while
+    an agent may lack agent:read, and only the first `CALLER_TRIES` candidates are ever asked. So the
+    owner's anchor leads the list and the agents follow in serve.json order, as before; a home with
+    no anchor reads exactly as it did.
     """
-    callers: dict[str, list[str]] = {}
+    from crewaimeat._home import anchor_names
+
+    anchored = anchor_names(spawn_state.aimeat_home(), doc)
+    leads: dict[str, list[str]] = {}
+    rest: dict[str, list[str]] = {}
     for a in doc.get("agents") or []:
         owner, ident = a.get("owner"), (a.get("gaii") or a.get("agent"))
         if owner and ident:
-            mine = callers.setdefault(str(owner), [])
+            leads.setdefault(str(owner), [])
+            rest.setdefault(str(owner), [])
             if a.get("transport") != REFUSED:
-                mine.append(str(ident))
-    return callers
+                (leads if a.get("agent") in anchored else rest)[str(owner)].append(str(ident))
+    return {owner: leads[owner] + rest[owner] for owner in leads}
 
 
 def _ask_node_as(doc: dict, candidates: list[str], path: str, params: dict | None = None):
@@ -1853,6 +1864,12 @@ def node_still_lists(agent: str) -> tuple[bool | None, str]:
     """
     name = agent_manifest.agent_local_name(agent)
     doc = _serve_doc()
+    from crewaimeat._home import anchor_names
+
+    # The node leaves the connector anchor out of every agent list on purpose, so "not listed" says
+    # nothing about it: answered None, which every caller reads as "touch nothing".
+    if name in anchor_names(spawn_state.aimeat_home(), doc):
+        return None, f"'{name}' is this computer's connector anchor, which the node never lists as an agent"
     if not doc.get("port"):
         return None, "no serve daemon is running here, so the node cannot be asked"
     callers = _owner_callers(doc)

@@ -48,7 +48,9 @@ def check(inv: Inventory, report: Report, *, runtime: bool = False) -> None:
     _agent_mode(inv, report)
     report.note(
         f"crews: {len(inv.live)} live, {len(inv.crews) - len(inv.live)} parked · "
-        f"serve.json: {len(inv.served)} registered · "
+        f"serve.json: {len(inv.served)} registered"
+        + (f" (and the connector anchor {', '.join(sorted(inv.anchors))})" if inv.anchors else "")
+        + " · "
         f"declared: {sum(1 for a in inv.live_agents if inv.declares_identity(a))} identity, "
         f"{sum(1 for a in inv.live_agents if inv.declares_offer(a))} offers, "
         f"{sum(1 for a in inv.live_agents if inv.declared_profile(a))} routing · "

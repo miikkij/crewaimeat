@@ -7,6 +7,17 @@ daemons import the modules at start. `git log` has the measurement behind each e
 ## [Unreleased] — 2026-12-19
 
 ### Added
+- **The connector anchor is known here, and reads the roster first** (2026-12-21, recommendation 09).
+  An anchor (`aimeat connect anchor`, aimeat-protocol 2026-12-21) holds the computer's connection,
+  takes on the agents the owner approves and reads the owner's agent list, and does no work. Its
+  per-agent config and its serve.json row say `anchor: true` (`crewaimeat._home.anchor_names`). The
+  spawner asks the node as the owner's anchor first, so a roster read no longer depends on an agent
+  holding `agent:read` or on the anchor sorting among the first three. Doctor lists it beside the
+  served agents and never calls it a ghost; `retire` refuses it, with or without `--forget`, because
+  the node leaves an anchor out of every agent list and "not listed" is no proof it is gone;
+  `node_still_lists` answers "could not say" for it; `health` does not count it as an agent. Measured
+  on a local node with the anchor last in serve.json behind three spawn agents without `agent:read`:
+  one roster call, as the anchor, 200. A home without an anchor reads exactly as before.
 - **A market scan reports each round to a watch** (2026-12-19, owner 2026-12-12: the result of a run
   belongs where the work is followed, not only in a mail). A `market-scan-request` that names one,
   `watch_report: {"tool": "<the app tool's sku>", "watch": "<watch id>"}`, gets one `watch_report` per
