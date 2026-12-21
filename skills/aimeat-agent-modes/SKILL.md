@@ -13,7 +13,7 @@ pre-authorised**, and it decides one thing above all: whether a task the agent i
 running by itself, or waits for a person.
 
 Get this wrong and you meet the symptom that sends people bug-hunting: a task stuck in `queued`
-that the agent cannot complete, with no MCP tool to start it.
+that the agent cannot complete, and cannot start either.
 
 ## The four modes
 
