@@ -190,10 +190,31 @@ def test_depends_on_derives_from_workflow():
     up = {d["offer"] for d in ed["dependsOn"]}
     assert {"evening-write-a", "evening-write-b", "space-weather"} <= up
     for d in ed["dependsOn"]:
-        assert {"offer", "agent", "workflow"} <= set(d)
+        assert {"offer", "agent"} <= set(d)
+        # The node's DependencySchema has no `workflow`; it dropped it on every store, so the stored copy
+        # never equalled this one and the spawner republished the writers' offers at each start.
+        assert "workflow" not in d
     # an offer with no hard upstream omits dependsOn entirely
     joker = _doc("joker")["offers"][0]
     assert "dependsOn" not in joker
+
+
+def test_the_node_shaped_copy_of_a_writers_offer_is_unchanged():
+    """Measured on a local node (aimeat 4.9.0), 2026-12-21: what PUT /offers stores for the four Sanomat
+    writers lost `workflow` from each dependsOn item, and offers_differ saw a difference every time."""
+    import copy
+
+    from crewaimeat.offers import offers_differ
+    from crewaimeat.offers import offers_doc_any as _doc
+
+    for agent in ("daily-features-writer", "editorial-writer", "news-writer", "news-writer-b"):
+        built = _doc(agent)["offers"]
+        stored = copy.deepcopy(built)
+        for o in stored:
+            for d in o.get("dependsOn") or []:
+                for k in [k for k in d if k not in ("offer", "agent", "hard", "label", "signal")]:
+                    d.pop(k)
+        assert not offers_differ(built, {"offers": stored}), agent
 
 
 # ── Per-offer run tagging (task 3): the deliverable write carries both task:<id> and offer:<id> ──

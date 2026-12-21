@@ -612,7 +612,11 @@ def crew_offer(agent: str, meta: dict, with_sample: bool = False) -> dict:
     # source = workflow_spec). Pure data — the aimeat-side renderer shows prerequisites / gates runnability.
     from crewaimeat.workflow_spec import offer_dependencies
 
-    deps = offer_dependencies(meta["id"])
+    # Only the fields the node's dependency schema keeps (offer-schemas.ts DependencySchema). It drops
+    # the rest when it stores the offer, and `workflow` was in every item: the node's copy then never
+    # equalled the built one, so the spawner published the four Sanomat writers' offers again at every
+    # start (offers_differ), 2026-12-21.
+    deps = [{k: v for k, v in d.items() if k in _NODE_DEPENDENCY_FIELDS} for d in offer_dependencies(meta["id"])]
     if deps:
         offer["dependsOn"] = deps
     # Workflow-compatibility: an offer that declares its signals can be wired into a workflow step.
@@ -848,6 +852,10 @@ def refresh_sample(agent: str, meta: dict | None = None) -> str:
 # fleet, runs `python -m crewaimeat.offers --publish-changed <agents>` once (spawner.launch_offer_publish):
 # a short process that pays the crewai import this module needs (aimeat_crewai.workflow_spec) and
 # exits, so the spawner stays light. It is not a worker: no task, no model, no agent run.
+
+# What the node keeps of one `dependsOn` item (aimeat offer-schemas.ts DependencySchema: an upstream offer,
+# or a signal). Anything else is dropped when the offer is stored.
+_NODE_DEPENDENCY_FIELDS = ("offer", "agent", "hard", "label", "signal")
 
 _UNREAD = object()  # the node's copy could not be read, which is not the same as "it holds none"
 
