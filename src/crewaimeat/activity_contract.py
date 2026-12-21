@@ -26,7 +26,8 @@ import sys
 
 from crewai.tools import tool
 
-from crewaimeat.aimeat_crew import _aimeat_call, member_workspaces
+from crewaimeat.aimeat_crew import _aimeat_call
+from crewaimeat.contract_workspaces import contract_pairs
 from crewaimeat.llm import get_llm
 from crewaimeat.workspace_tools import read_workspace_objects
 
@@ -73,8 +74,8 @@ def _call(tool_name: str, payload: dict):
 
 
 def _member_workspaces(org_id: str | None = None) -> list[tuple[str, str]]:
-    """Workspaces this agent serves (organism_list + AIMEAT_CONTRACT_ORGS home organisms)."""
-    pairs = member_workspaces(AGENT)
+    """Workspaces this agent serves: those whose manifest declares the contract's spaces."""
+    pairs = contract_pairs(AGENT, CONTRACT)
     return [p for p in pairs if p[0] == org_id] if org_id else pairs
 
 

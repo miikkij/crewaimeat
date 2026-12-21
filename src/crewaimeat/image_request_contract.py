@@ -16,7 +16,8 @@ restart-surviving guard, backed by a per-run processed-set, a bounded batch per 
 
 from __future__ import annotations
 
-from crewaimeat.aimeat_crew import _aimeat_call, member_workspaces, today_local
+from crewaimeat.aimeat_crew import _aimeat_call, today_local
+from crewaimeat.contract_workspaces import contract_pairs
 from crewaimeat.seedream_gen import generate_image
 from crewaimeat.workspace_tools import read_workspace_objects
 
@@ -82,7 +83,7 @@ def process_image_requests(max_items: int = 3, targets: list[tuple[str, str]] | 
     Deterministic: discover -> claim -> generate_image (Seedream 4.5, public upload) -> write the
     image-gallery document -> advance. Bounded (max_items per pass — each image costs ~$0.04);
     output-dedup settles a request whose gallery doc already exists. Returns counts."""
-    pairs = targets if targets is not None else member_workspaces(AGENT)
+    pairs = targets if targets is not None else contract_pairs(AGENT, CONTRACT)
     if targets is None:  # gate the discovery path on engagements (0.14.0 gates only the push path)
         from crewaimeat.engagements import engaged_pairs
 

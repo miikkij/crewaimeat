@@ -1012,51 +1012,29 @@ def _aimeat_call_subprocess(agent_name: str, tool: str, payload: dict) -> dict |
 
 
 def member_workspaces(agent_name: str) -> list[tuple[str, str]]:
-    """(organism_id, ws_id) pairs a contract agent should serve: every organism from
-    organism_list PLUS the ids in AIMEAT_CONTRACT_ORGS (comma-separated env).
+    """(organism_id, ws_id) pairs of every organism the agent is listed in (organism_list PLUS the ids
+    in AIMEAT_CONTRACT_ORGS), archived workspaces left out. The lists are read a few at a time
+    (`contract_workspaces.member_workspaces`).
 
-    Since aimeat 1.23.2 organism_list includes same-owner/implicit memberships natively
-    (the connector merges ?member={owner}; verified: image-scout discovers crewaimeat without
-    the env). The env extension remains as belt-and-suspenders — it dedups against the list,
-    and covers serving an organism the agent is not yet listed in."""
-    data = _aimeat_call(agent_name, "aimeat_organism_list", {}) or {}
-    orgs = data.get("organisms") or (data if isinstance(data, list) else [])
-    org_ids = [o.get("id") for o in orgs if isinstance(o, dict) and o.get("id")]
-    for extra in (os.getenv("AIMEAT_CONTRACT_ORGS") or "").split(","):
-        if extra.strip() and extra.strip() not in org_ids:
-            org_ids.append(extra.strip())
-    pairs: list[tuple[str, str]] = []
-    for oid in org_ids:
-        # quiet: probing an org the agent doesn't serve (or that doesn't exist on this node) returns
-        # "not an active member" / "organism not found" — an EXPECTED outcome of scanning, not a fault
-        # to spam every idle poll. A real problem still surfaces through the agent's own deliverable.
-        wl = _aimeat_call(agent_name, "aimeat_workspace_list", {"organism_id": oid}, quiet=True) or {}
-        # Not an archived one: archiving takes its manifest away, so the node refuses both the read and
-        # the record subscription. Two of the four the connector logged as "rejected (access)" on every
-        # worker start were archived (2026-11-06); a scan read each of them in vain as well.
-        workspaces = wl.get("workspaces") or []
-        pairs.extend((oid, w["id"]) for w in workspaces if w.get("id") and not w.get("archived"))
-    return pairs
+    NOT what a contract agent serves: that is `contract_workspaces.contract_pairs` (the workspaces whose
+    manifest declares the contract's spaces). Scanning every member workspace for a contract's records
+    cost image-maker 76 s of every start for 141 workspaces that held none (2026-12-21)."""
+    from crewaimeat.contract_workspaces import member_workspaces as _member_workspaces
+
+    return _member_workspaces(agent_name)[0]
 
 
 def contract_record_spaces(agent_name: str, *contracts: dict) -> list[dict]:
-    """The subscription list for `listen_for=("records",)` — one {organism_id, ws, space} per
-    (member workspace) × (the RECORD/input spaces of the given contract(s)). `space` is the namespace
-    key segment (e.g. "shared.moodboard_requests"), what the node matches in keys. Pass one contract or
-    several (an agent serving multiple contracts) — member workspaces are discovered ONCE. Resolved at
-    daemon start; the connector re-sends the subscribe on reconnect, and a per-space catch-up event
-    covers anything written while the socket was down. Replaces a record-scanning idle_hook."""
-    namespaces: list[str] = []
-    for contract in contracts:
-        for s in contract.get("spaces") or []:
-            if s.get("mode") == "records" and s.get("namespace"):
-                namespaces.append(s["namespace"])
-    namespaces = list(dict.fromkeys(namespaces))  # dedup, preserve order
-    out: list[dict] = []
-    for oid, wid in member_workspaces(agent_name):  # discover member workspaces ONCE
-        for ns in namespaces:
-            out.append({"organism_id": oid, "ws": wid, "space": ns})
-    return out
+    """The subscription list for `listen_for=("records",)`: one {organism_id, ws, space} per workspace
+    whose manifest declares one of the contracts' RECORD namespaces, without the workspaces the agent
+    was retired from (`contract_workspaces.record_spaces`). `space` is the namespace key segment (e.g.
+    "shared.moodboard_requests"), what the node matches in keys. Resolved at daemon start; the
+    connector re-sends the subscribe on reconnect, and the package's start-up catch-up takes each
+    space once, which is why the list holds only workspaces where a request can be written: until
+    2026-12-21 it held every member workspace (141), and the catch-up took 78-492 s of every start."""
+    from crewaimeat.contract_workspaces import record_spaces
+
+    return record_spaces(agent_name, *contracts)
 
 
 def record_event_targets(event: dict) -> list[tuple[str, str]] | None:

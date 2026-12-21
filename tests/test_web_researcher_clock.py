@@ -59,7 +59,7 @@ def wr(tmp_path, monkeypatch):
     monkeypatch.setattr("crewaimeat.research_contract.process_research_requests", lambda **kw: {"processed": 0})
     monkeypatch.setattr("crewaimeat.company_contract.process_company_research", lambda **kw: {"processed": 0})
     monkeypatch.setattr("crewaimeat.engagements.engaged_pairs", lambda agent, pairs, contract: pairs)
-    monkeypatch.setattr(mc, "member_workspaces", lambda agent: [("org-1", "ws-1")])
+    monkeypatch.setattr(mc, "contract_pairs", lambda agent, contract: [("org-1", "ws-1")])
     return mod
 
 

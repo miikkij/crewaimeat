@@ -65,8 +65,9 @@ import sys
 
 from crewai.tools import tool
 
-from crewaimeat.aimeat_crew import _aimeat_call, member_workspaces, today_local
+from crewaimeat.aimeat_crew import _aimeat_call, today_local
 from crewaimeat.article_extract import _trafilatura_text
+from crewaimeat.contract_workspaces import contract_pairs
 from crewaimeat.llm import get_llm
 from crewaimeat.workspace_tools import read_workspace_objects
 
@@ -409,7 +410,7 @@ def _reported(req: dict, round_: tuple[str, str]) -> dict:
 
 def process_market_scans(max_items: int = 2, targets: list[tuple[str, str]] | None = None) -> dict:
     """Fulfil DUE `market-scan-request` records (one-shot 'requested' + recurring 'active')."""
-    pairs = targets if targets is not None else member_workspaces(AGENT)
+    pairs = targets if targets is not None else contract_pairs(AGENT, CONTRACT)
     if targets is None:  # gate the discovery path on engagements (0.14.0 gates only the push path)
         from crewaimeat.engagements import engaged_pairs
 

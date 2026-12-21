@@ -29,7 +29,8 @@ import os
 import re
 
 from crewaimeat import local_marks
-from crewaimeat.aimeat_crew import _aimeat_call, member_workspaces
+from crewaimeat.aimeat_crew import _aimeat_call
+from crewaimeat.contract_workspaces import contract_pairs
 from crewaimeat.workspace_tools import read_workspace_objects
 
 AGENT = "feedback-wisdom"
@@ -405,7 +406,7 @@ def mirror_targets() -> list[tuple[str, str]]:
     # (open question for the node dev: is engagement modelled per-organism for a memory-discovered contract?).
     from crewaimeat.engagements import engaged_pairs
 
-    for oid, wid in engaged_pairs(AGENT, member_workspaces(AGENT), contract=CONTRACT["id"]):
+    for oid, wid in engaged_pairs(AGENT, contract_pairs(AGENT, CONTRACT), contract=CONTRACT["id"]):
         data = read_workspace_objects(_call, oid, wid, spaces=())
         if data and data.get("manifest") is not None and _ws_has_space(data):
             out.append((oid, wid))

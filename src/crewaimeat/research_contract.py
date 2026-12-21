@@ -19,8 +19,9 @@ import sys
 
 from crewai.tools import tool
 
-from crewaimeat.aimeat_crew import _aimeat_call, member_workspaces, today_local
+from crewaimeat.aimeat_crew import _aimeat_call, today_local
 from crewaimeat.article_extract import _MIN_CHARS, _trafilatura_text
+from crewaimeat.contract_workspaces import contract_pairs
 from crewaimeat.fetch_pipeline import _searxng_urls
 from crewaimeat.llm import get_llm
 from crewaimeat.workspace_tools import read_workspace_objects
@@ -67,8 +68,8 @@ def _call(tool_name: str, payload: dict):
 
 
 def _member_workspaces() -> list[tuple[str, str]]:
-    """Workspaces this agent serves (organism_list + AIMEAT_CONTRACT_ORGS home organisms)."""
-    return member_workspaces(AGENT)
+    """Workspaces this agent serves: those whose manifest declares the contract's spaces."""
+    return contract_pairs(AGENT, CONTRACT)
 
 
 def do_research(brief: str, depth: int = 5, focus: str = "") -> tuple[str | None, list[str]]:

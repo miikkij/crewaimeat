@@ -65,9 +65,14 @@ def adopt_contract(agent: str, contract: dict, organism_id: str, ws: str) -> str
             f"FAILED: workspace_update returned nothing for {ws} — the agent may lack access to "
             f"organism {organism_id} (grant access first), or the workspace id is wrong."
         )
+    # The run's subscription was made at its start, from the workspaces whose manifest declared the
+    # contract then; this one does now (contract_workspaces.subscribe_adopted).
+    from crewaimeat.contract_workspaces import subscribe_adopted
+
+    pushed = subscribe_adopted(agent, contract, organism_id, ws)
     return (
         f"contract '{contract['id']}' adopted into {ws}: "
-        f"added={r.get('added')}, skipped={r.get('skipped')} (joined={bool(join)})"
+        f"added={r.get('added')}, skipped={r.get('skipped')} (joined={bool(join)}); record push: {pushed}"
     )
 
 

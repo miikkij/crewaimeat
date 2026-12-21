@@ -31,7 +31,8 @@ import sys
 
 from crewai.tools import tool
 
-from crewaimeat.aimeat_crew import _aimeat_call, member_workspaces, today_local
+from crewaimeat.aimeat_crew import _aimeat_call, today_local
+from crewaimeat.contract_workspaces import contract_pairs
 from crewaimeat.workspace_tools import read_workspace_objects
 
 AGENT = "cadence-followup"
@@ -474,7 +475,7 @@ def process_cadence_followups(
     picks the autonomy level. Bounded to `max_items` created tasks per pass. Output-dedup on the
     deterministic task id makes every pass idempotent. Returns counts."""
     band = _resolve_band(band)
-    pairs = targets if targets is not None else member_workspaces(AGENT)
+    pairs = targets if targets is not None else contract_pairs(AGENT, CONTRACT)
     if targets is None:  # gate the discovery/poll path on engagements (the push path is gated by the daemon)
         from crewaimeat.engagements import engaged_pairs
 

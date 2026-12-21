@@ -37,7 +37,20 @@ def test_an_archived_workspace_is_not_served(monkeypatch):
 
 
 def test_the_subscription_list_leaves_archived_workspaces_out(monkeypatch):
+    from crewaimeat import contract_workspaces
+
+    contract_workspaces.forget()
     _node(monkeypatch, {"org-a": [{"id": "ws-old", "archived": True}, {"id": "ws-new", "archived": False}]})
+
+    class _Resp:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            kinds = [{"name": "image-request", "namespace": "shared.image_requests"}]
+            return {"data": {"manifest": {"objectTypes": kinds}, "engagements": []}}
+
+    monkeypatch.setattr(aimeat_crew, "_aimeat_request", lambda *a, **k: _Resp())
     contract = {"spaces": [{"mode": "records", "namespace": "shared.image_requests"}]}
     assert aimeat_crew.contract_record_spaces("image-maker", contract) == [
         {"organism_id": "org-a", "ws": "ws-new", "space": "shared.image_requests"}
