@@ -14,6 +14,18 @@ Layer 2 — the morning report (07:00 Europe/Helsinki):
   pass then sends. Dedup = the record's existence (restart-safe, canon rule 5).
 
 SMTP env (.env): AIMEAT_SMTP_HOST / _PORT / _USER / _PASS / _FROM + AIMEAT_MAIL_TO (allowlist).
+
+TWO ROADS, CHOSEN BY THE MACHINE (owner's decision 2026-12-21, suositus 11 osa D). With all four of
+AIMEAT_SMTP_HOST / _USER / _PASS and AIMEAT_MAIL_TO set, mail goes over SMTP as above: the owner's own
+fleet keeps the morning report's inline image and the reply-to-ingest loop (IMAP). With none of them
+set, which is a hosted place (its crew is given no SMTP variable, aimeat-commercial crew-env.py), mail
+goes to the OWNER through the node: aimeat_notify with email true, the node's own mail to the owner's
+verified address, plain text, at most 10 a day per sender (the node's limit). Every send here went to
+the owner already (measured: the allowlist holds the owner's address alone), so nothing is lost but
+the image and the formatting; a request that names a `to` cannot be honoured by a road that reaches
+only the owner, and fails with that reason. Some of the four set and some not is a broken setup and
+fails loud: guessing a road would mail the wrong way or not at all. The notify road needs the agent's
+notifications:send; a refusal carries the node's one-press allow address into the request's error.
 """
 
 from __future__ import annotations
@@ -115,13 +127,59 @@ def _md_to_html(md: str) -> str:
     return "\n".join(html_lines)
 
 
+_SMTP_VARS = ("AIMEAT_SMTP_HOST", "AIMEAT_SMTP_USER", "AIMEAT_SMTP_PASS", "AIMEAT_MAIL_TO")
+
+
+def mail_road() -> str:
+    """`"smtp"` when this machine has all of _SMTP_VARS, `"notify"` when it has none of them. Some but
+    not all raises: that is a setup to repair, and a guessed road mails the wrong way or not at all."""
+    have = [v for v in _SMTP_VARS if (os.getenv(v) or "").strip()]
+    if len(have) == len(_SMTP_VARS):
+        return "smtp"
+    if not have:
+        return "notify"
+    missing = ", ".join(v for v in _SMTP_VARS if v not in have)
+    raise RuntimeError(
+        f"SMTP is half set up: {missing} missing from .env (set all four for SMTP, or none for the node's mail)"
+    )
+
+
+def _notify_owner_mail(subject: str, body_md: str, to: str | None) -> str | None:
+    """The node road: the owner's own verified address, through aimeat_notify. None when it was emailed."""
+    from crewaimeat.notify_tool import BODY_MAX, notify_owner
+
+    if to:
+        return (
+            f"recipient '{to}' cannot be reached: this place has no SMTP, and the node's mail reaches only "
+            "the owner. Leave `to` out to mail the owner."
+        )
+    body = body_md.strip()
+    if len(body) > BODY_MAX:
+        # The node refuses a longer text; cut at a line and say so in the mail itself.
+        note = f"\n\n(The rest was cut here: the node's mail takes at most {BODY_MAX} characters.)"
+        body = body[: BODY_MAX - len(note)].rsplit("\n", 1)[0] + note
+        print(f"[{AGENT}] mail '{subject[:60]}' was cut to the node's {BODY_MAX} characters", file=sys.stderr)
+    outcome, sentence = notify_owner(AGENT, subject, body, email=True)
+    return None if outcome == "sent" else f"not emailed ({outcome}): {sentence}"
+
+
 def send_mail(
     subject: str, body_md: str, to: str | None = None, image: bytes | None = None, image_mime: str = "image/jpeg"
 ) -> str | None:
-    """Send one email over SMTP. Returns None on success, an error string on failure.
+    """Send one email. Returns None on success, an error string on failure.
 
-    The recipient is forced through the AIMEAT_MAIL_TO allowlist — a `to` not on the list is
-    REFUSED (fail loud), and when `to` is omitted the first allowlisted address is used."""
+    Over SMTP when the machine has it (mail_road): the recipient is forced through the AIMEAT_MAIL_TO
+    allowlist, a `to` not on the list is REFUSED (fail loud), and when `to` is omitted the first
+    allowlisted address is used. Otherwise to the owner through the node (_notify_owner_mail), without
+    the image."""
+    try:
+        road = mail_road()
+    except RuntimeError as exc:
+        return str(exc)
+    if road == "notify":
+        if image:
+            print(f"[{AGENT}] mail '{subject[:60]}' goes through the node, which carries no image", file=sys.stderr)
+        return _notify_owner_mail(subject, body_md, to)
     host, user = os.getenv("AIMEAT_SMTP_HOST"), os.getenv("AIMEAT_SMTP_USER")
     pwd, sender = os.getenv("AIMEAT_SMTP_PASS"), os.getenv("AIMEAT_SMTP_FROM") or os.getenv("AIMEAT_SMTP_USER")
     port = int(os.getenv("AIMEAT_SMTP_PORT") or 587)
@@ -666,6 +724,12 @@ def build_morning_report() -> dict:
         print(f"[{AGENT}] pulse unavailable ({exc!r}) — analysis falls back to events only", file=sys.stderr)
         pulse = None
     extra = _extra_sections(now)
+    # The image is searched and picked by a vision model, so it is fetched only where the mail can carry
+    # it: the node's road sends text. A half set-up SMTP is answered by send_mail below.
+    try:
+        smtp = mail_road() == "smtp"
+    except RuntimeError:
+        smtp = False
     body = (
         f"# Huomenta! ☀️ {now.strftime('%A %d.%m.%Y')}\n\n"
         + _activity_section(now)
@@ -678,16 +742,17 @@ def build_morning_report() -> dict:
         + _grok_section(now.date().isoformat())
         + "\n"
         + _competitor_section()
-        + "\n*— postman · crewaimeat · kuva: SearXNG + qwen-vl*"
+        + ("\n*— postman · crewaimeat · kuva: SearXNG + qwen-vl*" if smtp else "\n*— postman · crewaimeat*")
     )
     subject = f"Aamuraportti · {now.date().isoformat()} {_SUBJECT_TOKEN.format(date=now.date().isoformat())}"
-    img = _day_image()
-    img_note = ""
+    img = _day_image() if smtp else None
+    img_note = "" if smtp else " (sent through the node, without the day image)"
     if img:  # attach inline via the record? Records carry no bytes — send directly with the image.
         err = send_mail(subject, body, image=img[0], image_mime=img[1])
     else:
         err = send_mail(subject, body)
-        img_note = " (no day image found)"
+        if smtp:
+            img_note = " (no day image found)"
     # The record IS the audit trail + the once-per-day dedup — written done/failed after the send.
     rec = {
         "id": rid,

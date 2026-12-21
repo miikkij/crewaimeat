@@ -197,9 +197,10 @@ _OFFER_META: dict[str, dict] = {
         "agent": "postman",
         "title": "Send a mail from a workspace record",
         "ask": (
-            "Write a mail-request record (subject + markdown body) and I send it over SMTP. "
-            "Recipients are restricted to the owner-configured allowlist — I refuse any "
-            "address outside it, and I don't fetch content or compose on my own."
+            "Write a mail-request record (subject + markdown body) and I send it: over SMTP to the "
+            "owner-configured allowlist where my computer has SMTP (I refuse any address outside "
+            "it), otherwise to my owner through the node, as text. I don't fetch content or "
+            "compose on my own."
         ),
         "example": "subject: 'Weekly status', body_md: '## Done this week …'",
         "dataHandling": "third-party",  # the record content leaves the platform as email

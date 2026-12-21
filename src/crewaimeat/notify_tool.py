@@ -38,30 +38,45 @@ _EMAILED = {
 }
 
 
-def send_notification(agent_name: str, title: str, body: str, link: str | None = None, email: bool = True) -> str:
-    """One aimeat_notify call; the outcome as a sentence. Never raises."""
+def notify_owner(
+    agent_name: str, title: str, body: str, link: str | None = None, email: bool = True
+) -> tuple[str, str]:
+    """One aimeat_notify call: `(outcome, sentence)`. Never raises.
+
+    `outcome` is the node's `emailed` (sent | not_asked | no_address | mail_off | limit | failed | muted),
+    or what kept the call from being made: `invalid` (no title or text), `no_answer`, `refused`. Code that
+    must know whether the mail went (postman's mail path) reads it; a model reads the sentence."""
     title = " ".join(str(title or "").split())[:TITLE_MAX]
     body = str(body or "").strip()[:BODY_MAX]
     if not title or not body:
-        return "Nothing was sent: a notification needs a title and a text."
+        return "invalid", "Nothing was sent: a notification needs a title and a text."
     payload: dict = {"title": title, "body": body, "email": bool(email)}
     # Only a path on the owner's own node: the node refuses anything else, and a link outside it is not ours to give.
     if link and str(link).startswith("/"):
         payload["link"] = str(link)
     answer = _aimeat_call(agent_name, "aimeat_notify", payload, retries=2, return_error=True)
     if answer is None:
-        return "Nothing was sent: the node did not answer. Say so in your reply; do not claim it was sent."
+        return "no_answer", "Nothing was sent: the node did not answer. Say so in your reply; do not claim it was sent."
     if isinstance(answer, dict) and answer.get("ok") is False:
         err = answer.get("error") or {}
         print(f"[{agent_name}] notify refused: {err.get('code', '')} {err.get('message', '')}", file=sys.stderr)
-        return (
+        allow = (err.get("details") or {}).get("allow_url")
+        return "refused", (
             f"Nothing was sent: the node refused it ({err.get('code', 'refused')}): {err.get('message', '')}. "
-            "Say so in your reply; do not claim it was sent."
+            + (f"The owner allows it at {allow}. " if allow else "")
+            + "Say so in your reply; do not claim it was sent."
         )
     if isinstance(answer, dict) and answer.get("muted"):
-        return _EMAILED["muted"]
+        return "muted", _EMAILED["muted"]
     emailed = str(answer.get("emailed") or ("not_asked" if not email else "")) if isinstance(answer, dict) else ""
-    return "Sent to the owner's notifications. " + _EMAILED.get(emailed, "Whether it was emailed is not known.")
+    return emailed or "unknown", "Sent to the owner's notifications. " + _EMAILED.get(
+        emailed, "Whether it was emailed is not known."
+    )
+
+
+def send_notification(agent_name: str, title: str, body: str, link: str | None = None, email: bool = True) -> str:
+    """One aimeat_notify call; the outcome as a sentence. Never raises."""
+    return notify_owner(agent_name, title, body, link, email)[1]
 
 
 def make_notify_tool(agent_name: str):

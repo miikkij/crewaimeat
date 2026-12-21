@@ -2,7 +2,9 @@
 
 Layer 1 — any agent gets email by writing ONE `mail-request` record ({subject, body_md, image_key?});
 postman sends it over SMTP with the AIMEAT_MAIL_TO allowlist enforced on every send (a recipient not
-on the list is refused — the structural spam risk is zero). Sending is plain smtplib, zero LLM.
+on the list is refused — the structural spam risk is zero). Sending is plain smtplib, zero LLM. On a
+machine with no SMTP settings (a hosted place) the mail goes to the OWNER through the node instead
+(aimeat_notify, email true; mail_contract.mail_road), as text without the image.
 
 Layer 2 — every morning at 07:00 (Europe/Helsinki) the idle hook composes yesterday's digest:
 the organism-wide activity delta (who did what, distilled), the SOME radar's fresh opportunities,
@@ -45,7 +47,8 @@ README = """[[FIGLET:slant]["Postman"]]
 
 Email-out as a **workspace contract**: write a `mail-request` record ({subject, body_md, image_key?})
 and I send it over SMTP — with a **recipient allowlist enforced on every send** (anything off-list is
-refused). Sending is deterministic smtplib, zero LLM. I also compose and send the **07:00 morning
+refused). Where this computer has no SMTP, I mail it to my owner through the node instead, as text.
+Sending is deterministic, zero LLM. I also compose and send the **07:00 morning
 report**: yesterday's organism activity (distilled), the SOME radar's fresh finds, and a
 day-brightening image picked by a vision model. Once per day, restart-safe.
 
