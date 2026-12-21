@@ -148,15 +148,18 @@ TASKS_ONLY = frozenset({"tasks"})
 # `definition` (crew.def_updated) goes to the same queue a records worker drains, so it is heard by
 # `records`; for an agent defined on the node a changed definition is also caught by `_listening`, which
 # reads the definition at the wake. `cancelled` is heard by no surface: a cancellation alone is nothing to
-# start a worker for (the worker reads cancellations before it starts a task). A kind not named here is
-# one this code does not know, and a wake that carries one starts a worker as before.
+# start a worker for (the worker reads cancellations before it starts a task). `v2` (an agent v2 turn or
+# task handle) and `reaction` (a mark on a message the agent wrote) are heard by no surface either: no
+# crew here reads them (aimeat-protocol, suositus 12 part D, 2026-12-21: the connector counts them and
+# queues them on /local/notices/next). A kind not named here is one this code does not know, and a wake
+# that carries one starts a worker as before.
 WAKE_KINDS_HEARD = {
     "tasks": ("task",),
     "records": ("record", "definition"),
     "dms": ("dm",),
     "messages": ("message",),
 }
-WAKE_KINDS_FOR_NOBODY = ("cancelled",)
+WAKE_KINDS_FOR_NOBODY = ("cancelled", "v2", "reaction")
 
 
 def _say(msg: str) -> None:

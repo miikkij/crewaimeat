@@ -20,7 +20,7 @@ import pytest
 from crewaimeat import spawn_state
 
 AGENT = "solo#owner1@node1"
-KINDS = ("task", "record", "dm", "message", "definition", "cancelled")
+KINDS = ("task", "record", "dm", "message", "definition", "cancelled", "v2", "reaction")
 
 
 @pytest.fixture(autouse=True)
@@ -237,6 +237,18 @@ def test_a_cancellation_alone_starts_nothing(tmp_path, capsys):
     sp._wake_loop(AGENT)
     assert started == []
     assert "came for cancelled 1" in _skipped_lines(capsys)[0]
+
+
+@pytest.mark.parametrize("kind", ["v2", "reaction"])
+def test_a_v2_notice_or_a_mark_alone_starts_nothing(tmp_path, capsys, kind):
+    """The connector counts an agent v2 turn or task and a mark on the agent's message (aimeat-protocol,
+    suositus 12 part D); no crew here reads them, so they start no worker for any listener."""
+    _crew_file(tmp_path)
+    _note(AGENT, ["tasks", "records", "dms", "messages"])
+    sp, started, _, _ = _spawner(tmp_path, [report("live", **{kind: (1, 0)})])
+    sp._wake_loop(AGENT)
+    assert started == []
+    assert f"came for {kind} 1" in _skipped_lines(capsys)[0]
 
 
 @pytest.mark.parametrize(
