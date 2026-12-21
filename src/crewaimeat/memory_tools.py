@@ -22,6 +22,7 @@ import re
 from crewai.tools import tool
 
 from crewaimeat.aimeat_crew import _aimeat_call
+from crewaimeat.memory_update import MemoryUpdateFailed, update_key
 
 # The codes a node answers when the CALLER may not read, as against the key holding nothing. The
 # connector's /local/call passes the node's envelope through, so these are the node's own words
@@ -147,6 +148,26 @@ def read_owner_key(agent_name: str, key: str):
     if val is not None:
         return val
     return owner_scope_value(agent_name, key)
+
+
+def _merged_index(current, clean: list[dict], cap: int) -> list[dict]:
+    """The front-page index `current` with the entries `clean` merged in, newest edition first.
+
+    Deduplicated by the body's CONCRETE identity (gaii, key). The pipeline's body keys are deterministic
+    per (date, edition, category), news.<date>.<edition>.article.<category>, so a re-run of the
+    editorial overwrites each entry IN PLACE and the same body can never be indexed twice. (The old
+    logical-slot key drifted when 'kind'/'category' varied between runs: that was the tuplauutiset bug,
+    where a second editorial run appended a second copy of every article.) Pure: memory_update calls it
+    again with the newer index after a version conflict."""
+    merged: dict = {}
+    for e in current if isinstance(current, list) else []:
+        if isinstance(e, dict) and e.get("gaii") and e.get("key"):
+            merged[(e.get("gaii"), e.get("key"))] = e
+    for e in clean:  # incoming overrides any stale entry for the same body
+        merged[(e.get("gaii"), e.get("key"))] = e
+    return sorted(merged.values(), key=lambda e: (str(e.get("date") or ""), str(e.get("edition") or "")), reverse=True)[
+        :cap
+    ]
 
 
 def make_memory_tools(agent_name: str) -> list:
@@ -286,31 +307,12 @@ def make_memory_tools(agent_name: str) -> list:
                 "FAILED: each entry needs at least gaii + key (the body's owner GAII + its exact public "
                 "key, both from list_memory). Nothing had both."
             )
-        # Read the current index (own GAII). _aimeat_call returns None for an unset key — start empty.
-        cur = _aimeat_call(agent_name, "aimeat_memory_read", {"key": index_key})
-        curval = cur.get("value") if isinstance(cur, dict) else None
-        existing = curval if isinstance(curval, list) else []
-
-        def _slot(e: dict):
-            # Dedup by the body's CONCRETE identity (gaii, key). The pipeline's body keys are deterministic
-            # per (date, edition, category) — news.<date>.<edition>.article.<category> — so a re-run of the
-            # editorial overwrites each entry IN PLACE and the same body can never be indexed twice. (The old
-            # logical-slot key drifted when 'kind'/'category' varied between runs → that was the tuplauutiset
-            # bug: a second editorial run appended a second copy of every article.)
-            return ("bykey", e.get("gaii"), e.get("key"))
-
-        merged: dict = {}
-        for e in existing:
-            if isinstance(e, dict) and e.get("gaii") and e.get("key"):
-                merged[_slot(e)] = e
-        for e in clean:  # incoming overrides any stale entry for the same slot
-            merged[_slot(e)] = e
-        out = sorted(
-            merged.values(), key=lambda e: (str(e.get("date") or ""), str(e.get("edition") or "")), reverse=True
-        )[:80]
-        w = _aimeat_call(agent_name, "aimeat_memory_write", {"key": index_key, "value": out, "visibility": "public"})
-        if w is None:
-            return f"FAILED to write the front-page index '{index_key}' (no result from memory_write)."
+        # The index (own GAII) is read, merged and written back under the node's version lock: another
+        # run that indexes an edition at the same time would otherwise lose its entries (memory_update).
+        try:
+            out = update_key(agent_name, index_key, lambda cur: _merged_index(cur, clean, 80), visibility="public")
+        except MemoryUpdateFailed as exc:
+            return f"FAILED to write the front-page index '{index_key}': {exc}"
         # Discover our own GAII (the PUBLISHER) from the just-written key's owner_gaii.
         pub = ""
         lr = _aimeat_call(agent_name, "aimeat_memory_list", {"prefix": index_key})
@@ -412,20 +414,10 @@ def make_memory_tools(agent_name: str) -> list:
             clean.append(entry)
         if not clean:
             return f"FAILED: no article/editorial keys found for {date} {edition}."
-        cur = _aimeat_call(agent_name, "aimeat_memory_read", {"key": index_key})
-        existing = cur.get("value") if isinstance(cur, dict) else None
-        merged: dict = {}
-        for e in existing if isinstance(existing, list) else []:
-            if isinstance(e, dict) and e.get("gaii") and e.get("key"):
-                merged[(e.get("gaii"), e.get("key"))] = e
-        for e in clean:
-            merged[(e.get("gaii"), e.get("key"))] = e
-        out = sorted(
-            merged.values(), key=lambda e: (str(e.get("date") or ""), str(e.get("edition") or "")), reverse=True
-        )[:120]
-        w = _aimeat_call(agent_name, "aimeat_memory_write", {"key": index_key, "value": out, "visibility": "public"})
-        if w is None:
-            return f"FAILED to write the front-page index '{index_key}'."
+        try:
+            out = update_key(agent_name, index_key, lambda cur: _merged_index(cur, clean, 120), visibility="public")
+        except MemoryUpdateFailed as exc:
+            return f"FAILED to write the front-page index '{index_key}': {exc}"
         pub = ""
         for it in ((_aimeat_call(agent_name, "aimeat_memory_list", {"prefix": index_key}) or {}).get("items")) or []:
             if isinstance(it, dict) and it.get("key") == index_key and it.get("owner_gaii"):
