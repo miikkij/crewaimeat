@@ -44,6 +44,24 @@ def test_not_sold_and_no_agent_is_healthy(tmp_path):
     assert code == 0 and line.startswith("idle:")
 
 
+def test_a_smoke_boot_requires_the_spawner_even_with_no_agent(tmp_path):
+    # An empty container's spawner still writes its heartbeat (measured on crew119, 2026-12-21), so an
+    # image whose spawner never starts fails its smoke boot, not its first sale.
+    code, line = health.check(sold=False, home=tmp_path, now=NOW, require_spawner=True)
+    assert code == 1 and "spawner is not running" in line
+    _heartbeat(tmp_path, health.SPAWNER_STALE_S + 50)
+    code, line = health.check(sold=False, home=tmp_path, now=NOW, require_spawner=True)
+    assert code == 1 and "350s old" in line
+    _heartbeat(tmp_path, 20)
+    code, line = health.check(sold=False, home=tmp_path, now=NOW, require_spawner=True)
+    assert code == 0 and "the spawner runs (heartbeat 20s)" in line
+    # main() reads the real clock, so the heartbeat it judges is written against it.
+    (tmp_path / "spawn" / ".spawner_status.json").write_text(
+        json.dumps({"updated": datetime.now(UTC).isoformat()}), encoding="utf-8"
+    )
+    assert health.main(["--home", str(tmp_path), "--not-sold", "--require-spawner"]) == 0
+
+
 def test_sold_without_an_agent_is_unhealthy(tmp_path):
     code, line = health.check(sold=True, home=tmp_path, now=NOW)
     assert code == 1 and "first credential was never written" in line

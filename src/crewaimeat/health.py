@@ -21,6 +21,8 @@ THE FOUR CASES (the container's own rules since 2026-10-02):
     2. serve.json names a live pid that is not provably another program (serve_guard.is_foreign_pid):
        the tunnel is up. A pid whose command line cannot be read counts as alive, as before.
 
+`--require-spawner` asks for a fresh spawner heartbeat even when no agent is there: an image's smoke boot.
+
 SOLD comes from `--sold` / `--not-sold`, else from the environment: AIMEAT_BASE_URL is set on a sold
 place only (AFCS sets it from the place's address; crewaimeat.public_url reads the same variable).
 
@@ -102,13 +104,27 @@ def _serve_state(home: Path) -> tuple[int | None, int | None, str]:
     return pid, port, ""
 
 
-def check(*, sold: bool, home: Path | None = None, now: datetime | None = None) -> tuple[int, str]:
-    """(exit code, one line). Reads files under `home` (default: this process's connector home)."""
+def check(
+    *, sold: bool, home: Path | None = None, now: datetime | None = None, require_spawner: bool = False
+) -> tuple[int, str]:
+    """(exit code, one line). Reads files under `home` (default: this process's connector home).
+
+    `require_spawner`: the spawner's heartbeat must be fresh even with no agent. An image's smoke boot
+    asks it, because the spawner runs and writes its heartbeat in an empty container too (about every
+    20 s, `agents: {}`; measured 2026-12-21 on aimeat-fleet crew119), so an image whose spawner never
+    starts fails there instead of on its first sale."""
     home = Path(home) if home is not None else spawn_state.aimeat_home()
     now = now or datetime.now(UTC)
     agents = credential_count(home)
     if agents == 0:
         if not sold:
+            if require_spawner:
+                age, why = _heartbeat_age(home, now)
+                if age is None:
+                    return 1, f"idle, but the spawner is not running: {why}"
+                if age > SPAWNER_STALE_S:
+                    return 1, f"idle, but the spawner heartbeat is {age:.0f}s old (stale after {SPAWNER_STALE_S}s)"
+                return 0, f"idle: not sold yet, no agent to run; the spawner runs (heartbeat {age:.0f}s)"
             return 0, "idle: not sold yet, so no agent to run; the crew starts when the place is assigned"
         return 1, (
             "sold, but the crew has no agent: the first credential was never written (see the "
@@ -131,12 +147,19 @@ def main(argv: list[str] | None = None) -> int:
     sold.add_argument("--sold", dest="sold", action="store_true", default=None, help="the place is sold")
     sold.add_argument("--not-sold", dest="sold", action="store_false", help="the place waits for its sale")
     ap.add_argument("--home", help="the connector home (default: AIMEAT_HOME)")
+    ap.add_argument(
+        "--require-spawner",
+        action="store_true",
+        help="the spawner's heartbeat must be fresh even with no agent (an image's smoke boot)",
+    )
     args = ap.parse_args(argv)
     if args.home:
         # serve_guard compares a serve daemon's home with this process's: both read the same one.
         os.environ["AIMEAT_HOME"] = args.home
     code, line = check(
-        sold=_sold_from_env() if args.sold is None else args.sold, home=Path(args.home) if args.home else None
+        sold=_sold_from_env() if args.sold is None else args.sold,
+        home=Path(args.home) if args.home else None,
+        require_spawner=args.require_spawner,
     )
     print(line)
     return code
