@@ -500,6 +500,11 @@ edition shipped with 21 articles and no front page. `write-a`/`write-b`/`editori
   crew file (whole seconds, `0` = no limit; owner's ruling 2026-10-11, the recorder's run is as long as
   the programme). `Spawner.run_timeout_for` decides it, and the worker is told its real limit in
   `AIMEAT_SPAWN_RUN_TIMEOUT_S`. An agent defined on the node (no crew file here) has the default.
+- **A run's log and audit record are kept for a time (2026-12-21, owner's numbers).** The spawner
+  removes `spawn/logs/*` older than 60 days and `spawn/audit/<agent>/*` older than 180 days, at its
+  start and once a day, in its own thread, never a run still going (`crewaimeat.spawn_retention`;
+  `SPAWN_LOG_RETENTION_DAYS`, `SPAWN_AUDIT_RETENTION_DAYS`, 0 keeps all). A reader of old runs reads
+  within those days or copies what it needs out first.
 - **A new agent's first task is there before anyone can be woken for it (2026-10-12).** The node
   creates it in the request that approves the agent, so no wake reaches a spawner that has no park
   for the agent yet. Two things cover it: the spawner asks the DAEMON (loopback `/local/status`,
@@ -553,9 +558,13 @@ edition shipped with 21 articles and no front page. `write-a`/`write-b`/`editori
   crew); a new agent defaults to `interactive` on the node until its owner changes it. A task is
   auto-activated ONLY when the agent's mode is
   `task-runner` (`autoActivated = queued && mode === 'task-runner'`); every other mode
-  (`interactive`/`autonomous`/`coordinator`) follows `queued → (OWNER starts it) → active → done`. There
-  is NO `aimeat_task_start` tool, and the REST `/start` is owner-only — so an interactive agent has no
-  route out of `queued` and `aimeat_task_complete` answers *"Only active tasks can be completed"*. That
+  (`interactive`/`autonomous`/`coordinator`) follows `queued → (OWNER starts it) → active → done`. An
+  agent cannot start its OWN task: `aimeat_task_start` and the REST `/start` exist, but they start a
+  QUEUED task of ANOTHER of the owner's agents on the owner's word (the owner's chat AI, `task:write`), or
+  any waiting task for the owner in person or a granted app, and they answer the agent itself
+  `OWNER_MUST_START` (measured on a local node 2026-12-21, aimeat 4.9.0: REST and MCP alike, the task
+  stayed queued) — so an interactive agent has no route out of `queued` by itself and
+  `aimeat_task_complete` answers *"Only active or stalled tasks can be completed"*. That
   is a SAFETY BOUNDARY: an interactive agent is an open-ended model in a conversation (talk-into-able,
   prompt-injectable), so nothing it decides reaches the world until a person says yes; a task-runner is
   narrow and largely deterministic (the loop is code, the model writes only prose), which is what the

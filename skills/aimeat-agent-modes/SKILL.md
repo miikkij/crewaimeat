@@ -3,7 +3,7 @@ name: aimeat-agent-modes
 description: The four AIMEAT agent modes (interactive / task-runner / autonomous / coordinator), what each one authorises, and why a task sits in `queued` until someone starts it. Use when an agent cannot complete its own task, when choosing a mode at registration, or when deciding whether work should run without a human in the loop.
 license: MIT
 metadata:
-  version: "1.2.0"
+  version: "1.3.0"
 ---
 
 # AIMEAT agent modes — what each one is allowed to do on its own
@@ -54,16 +54,17 @@ and conversational ⇒ gated. Narrow and predictable ⇒ free to run.
 ## The symptom, and what it actually means
 
 ```
-aimeat_task_complete → "Only active tasks can be completed (current: queued)"
+aimeat_task_complete → "Only active or stalled tasks can be completed (current: queued)"
 ```
 
 with:
 
-- no `aimeat_task_start` / `aimeat_task_activate` tool anywhere (it does not exist),
+- `aimeat_task_start` (and `POST /v1/agents/:name/tasks/:id/start`) refusing the agent's own task
+  with `OWNER_MUST_START`: *"An agent cannot start its own task. It waits for the owner, or for
+  another of their agents to start it on their word."* The tool exists for that other agent (the
+  owner's own chat AI, holding `task:write`), and only for a QUEUED task of someone else,
 - `aimeat_task_todo` working only on an active task,
-- `aimeat_task_propose_todos` flipping `queued → active` **only** for `task-runner`,
-- `POST /v1/agents/:name/tasks/:id/start` refusing with *"Only the owner or a granted app can
-  start tasks"*.
+- `aimeat_task_propose_todos` flipping `queued → active` **only** for `task-runner`.
 
 That is not a broken API. It is an **interactive agent being used for autonomous work.** The
 agent has no route out of `queued` because it was never given one.
@@ -94,9 +95,10 @@ After the owner switches it, tasks auto-activate and `active → done` works nor
 
 If a person really is in the loop and the agent only wants to record work already agreed, the
 answer is still not to weaken the gate — that would unlock every interactive agent on the node.
-The owner starts the task (UI button or the owner-scope REST `/start`), and the agent completes
-it. If that ergonomic gap matters, the right change is a `task_start` for the agent's *own* task,
-keeping `queued → active → done` intact so the `started` event and audit trail survive. Never a
+The owner starts the task (the Start button, the REST `/start`, or their own chat AI calling
+`aimeat_task_start` on their word), and the agent completes it. The agent starting its *own* task
+is refused on purpose (`OWNER_MUST_START`): the person, or an agent acting on the person's word,
+is the gate, and `queued → active → done` keeps the `started` event and the audit trail. Never a
 direct `queued → done`.
 
 ## Rule of thumb
