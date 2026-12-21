@@ -5,6 +5,7 @@
     crewaimeat doctor --strict        # warnings fail too — what CI runs
     crewaimeat doctor --accept-baseline   # record today's findings as pre-existing (the ratchet)
     crewaimeat doctor --json          # machine-readable, for a dashboard or an alerting hook
+    crewaimeat doctor --runtime --root /opt/crewfive   # inside a runtime image (its smoke test)
 
 Exit codes: 0 clean · 1 findings that fail · 2 the run itself could not complete.
 """
@@ -26,13 +27,18 @@ def _colour(text: str, code: str, enabled: bool) -> str:
     return f"\033[{code}m{text}\033[0m" if enabled else text
 
 
-def run(root: Path, *, live: bool = False) -> Report:
+def run(root: Path, *, live: bool = False, runtime: bool = False) -> Report:
     report = Report()
     inv = inventory.gather(root)
     report.lenses_run.append("registries")
-    registries.check(inv, report)
-    report.lenses_run.append("conformance")
-    conformance.check(root, report)
+    registries.check(inv, report, runtime=runtime)
+    if runtime:
+        # The image's code is main's code at the pinned commit, which CI's doctor already checked: the
+        # route conformance of the same files would say the same thing again, slower.
+        report.lenses_skipped["conformance"] = "a runtime image: its code is main's, checked by CI"
+    else:
+        report.lenses_run.append("conformance")
+        conformance.check(root, report)
     if live:
         liveness.check(inv, report)
     else:
@@ -105,6 +111,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--accept-baseline", action="store_true", help="record today's findings as pre-existing")
     ap.add_argument("--no-baseline", action="store_true", help="ignore doctor-baseline.json and report everything")
     ap.add_argument("--root", default=".", help="repo root (default: cwd)")
+    ap.add_argument(
+        "--runtime",
+        action="store_true",
+        help="a runtime image: its shipped crews only, no skills/ or baseline expected, no route conformance",
+    )
     args = ap.parse_args(argv)
 
     root = Path(args.root).resolve()
@@ -112,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"doctor: {root} does not look like a crewaimeat repo (no crews/)", file=sys.stderr)
         return 2
 
-    raw = run(root, live=args.live)
+    raw = run(root, live=args.live, runtime=args.runtime)
 
     if args.accept_baseline:
         path = write_baseline(root, raw.findings, note="recorded by `crewaimeat doctor --accept-baseline`")

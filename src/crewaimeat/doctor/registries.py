@@ -36,14 +36,14 @@ def _ver(text: str | None) -> tuple[int, int, int] | None:
     return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
 
 
-def check(inv: Inventory, report: Report) -> None:
+def check(inv: Inventory, report: Report, *, runtime: bool = False) -> None:
     _crews_vs_serve(inv, report)
     _crews_vs_identity(inv, report)
     _crews_vs_offers(inv, report)
     _crews_vs_routing(inv, report)
     _crew_shape(inv, report)
     _connector(inv, report)
-    _skills_exist(inv, report)
+    _skills_exist(inv, report, runtime=runtime)
     _run_mode(inv, report)
     _agent_mode(inv, report)
     report.note(
@@ -601,7 +601,7 @@ def _declared_skills(text: str) -> set[str]:
     return found
 
 
-def _skills_exist(inv: Inventory, report: Report) -> None:
+def _skills_exist(inv: Inventory, report: Report, *, runtime: bool = False) -> None:
     """Every skill a crew or pipeline NAMES must be on disk, and every skill on disk should be used.
 
     A declared skill is loaded FAIL-LOUD — at daemon start for a crew, at step time for a deterministic
@@ -617,7 +617,11 @@ def _skills_exist(inv: Inventory, report: Report) -> None:
     available = (
         {d.name for d in root.iterdir() if d.is_dir() and (d / "SKILL.md").is_file()} if root.is_dir() else set()
     )
-    scanned = list((inv.root / "crews").glob("*.py")) + list((inv.root / "src" / "crewaimeat").rglob("*.py"))
+    # A runtime image (`--runtime`) carries its crew files and the package, not skills/ and not the crews
+    # whose pipelines live in the package: only the crews it ships can load a skill there.
+    scanned = list((inv.root / "crews").glob("*.py"))
+    if not runtime:
+        scanned += list((inv.root / "src" / "crewaimeat").rglob("*.py"))
     used: set[str] = set()
     for path in scanned:
         try:

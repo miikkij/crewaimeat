@@ -32,3 +32,21 @@ def aimeat_home() -> Path:
 def serve_json_path() -> Path:
     """Path of the serve daemon's discovery file (`<AIMEAT_HOME>/serve.json`)."""
     return aimeat_home() / "serve.json"
+
+
+# Where the connector files an agent's credential in its home (aimeat src/cli/connect/keychain.ts
+# listAllTokens: `tokens/<name>@<owner>.token`, a bearer; agent-key.ts listAllAgentKeys:
+# `keys/<name>@<owner>.key`, a key, every agent enrolled since 2026-09). One list, read by
+# `credentials` (whose agent is this file) and `health` (how many agents this home carries).
+CREDENTIAL_FOLDERS: tuple[tuple[str, str], ...] = (("tokens", ".token"), ("keys", ".key"))
+
+
+def credential_count(home: Path) -> int:
+    """How many agent credentials `home` holds: what the connector itself loads at start."""
+    n = 0
+    for folder, suffix in CREDENTIAL_FOLDERS:
+        try:
+            n += sum(1 for p in (home / folder).iterdir() if p.name.endswith(suffix))
+        except OSError:
+            continue
+    return n

@@ -50,8 +50,12 @@ def _aimeat_home() -> Path:
     re-derive with a legacy ~/.aimeat fallback, so an env-less caller inside a repo scoped to a
     PHANTOM home: this_home_serve_pids() found nothing and restart_serve() silently no-opped while
     ensure_serve (cwd precedence) adopted the old daemon — a mixed-home resolution in one call.
-    Every home still gets its OWN serve daemon; foreign homes are never reaped."""
-    from crewaimeat._home import aimeat_home
+    Every home still gets its OWN serve daemon; foreign homes are never reaped.
+
+    Through spawn_state.aimeat_home(): the same answer (AIMEAT_HOME wins, an unset env falls through to
+    the shared resolver), without importing aimeat_crewai, which drags in crewai: 3.6 s measured
+    2026-12-21, longer than a container's health check may take."""
+    from crewaimeat.spawn_state import aimeat_home
 
     return aimeat_home()
 
@@ -362,6 +366,12 @@ def _is_foreign(pid: int) -> bool:
         return True
     home = _process_aimeat_home(pid)
     return home is not None and home != _norm(_aimeat_home())
+
+
+def is_foreign_pid(pid: int) -> bool:
+    """True only when `pid` provably is not this home's serve daemon (crewaimeat.health reads it: a
+    serve.json naming somebody else's live process is not a running tunnel). Imports nothing heavy."""
+    return _is_foreign(pid)
 
 
 def _set_aside_foreign_record() -> bool:

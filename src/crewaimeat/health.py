@@ -1,0 +1,146 @@
+"""`python -m crewaimeat.health`: is this home's crew runtime able to run its agents? From FILES only.
+
+A container asks this every minute (aimeat-commercial images/crew-health.sh, Docker HEALTHCHECK). Until
+2026-12-21 that script carried its own copy of what crewaimeat and the connector write: the credential
+folders, the spawner's heartbeat file and its `updated` field, serve.json's `pid`. The answer now lives
+beside the code that writes those files, so a change to one is a change to both.
+
+NO NETWORK, NO PORT, NO crewai. The check reads files and asks the kernel whether a pid is alive and
+what its command line is; it imports only crewaimeat's light modules (spawn_state, _home, serve_guard:
+about 120 ms for the whole process on a developer machine, 2026-12-21). `aimeat_crewai` is never
+imported, because it drags in crewai (3.6 s measured), longer than the container's check may take.
+
+THE FOUR CASES (the container's own rules since 2026-10-02):
+  not sold, no agent  -> healthy: a pooled place waits for its sale, and nothing is missing.
+  sold, no agent      -> UNHEALTHY: the first credential is written at the sale, a step that is
+                         non-fatal by design, so this is the one place its failure shows.
+  agents              -> both must hold:
+    1. the spawner's heartbeat (`spawn/.spawner_status.json`, field `updated`) is at most
+       SPAWNER_STALE_S old: the spawner rewrites it about every 20 s, so older means it is gone or
+       wedged;
+    2. serve.json names a live pid that is not provably another program (serve_guard.is_foreign_pid):
+       the tunnel is up. A pid whose command line cannot be read counts as alive, as before.
+
+SOLD comes from `--sold` / `--not-sold`, else from the environment: AIMEAT_BASE_URL is set on a sold
+place only (AFCS sets it from the place's address; crewaimeat.public_url reads the same variable).
+
+Exit 0 healthy, 1 not; one line says why. 2 is a usage error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+from crewaimeat import spawn_state
+from crewaimeat._home import credential_count
+
+# The spawner rewrites its heartbeat about every 20 s (spawner.py, the status loop). The container's
+# check runs every minute on half a core, so a heartbeat is called stale only after five minutes: the
+# figure crew-health.sh has used since 2026-09-09 without a false red.
+SPAWNER_STALE_S = 300
+
+
+def _sold_from_env() -> bool:
+    return bool((os.environ.get("AIMEAT_BASE_URL") or "").strip())
+
+
+def _heartbeat_age(home: Path, now: datetime) -> tuple[float | None, str]:
+    path = spawn_state.status_file_in(home)
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        updated = datetime.fromisoformat(str(doc["updated"]).replace("Z", "+00:00"))
+    except FileNotFoundError:
+        return None, f"no spawner heartbeat ({path.name} is missing)"
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return None, f"no readable spawner heartbeat: {exc}"
+    if updated.tzinfo is None:
+        updated = updated.replace(tzinfo=UTC)
+    return (now - updated).total_seconds(), ""
+
+
+def _pid_alive(pid: int) -> bool:
+    if os.name == "nt":
+        import ctypes
+
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        code = ctypes.c_ulong()
+        ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return bool(ok) and code.value == 259  # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)  # signal 0: existence only, touches nothing
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # alive, another user's
+    return True
+
+
+def _serve_state(home: Path) -> tuple[int | None, int | None, str]:
+    """(pid, port, why-not). `why-not` is empty when serve.json names this home's live daemon."""
+    try:
+        doc = json.loads((home / "serve.json").read_text(encoding="utf-8"))
+        pid = int(doc["pid"])
+    except FileNotFoundError:
+        return None, None, "serve daemon not running (no serve.json)"
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return None, None, f"serve.json unreadable: {exc}"
+    port = doc.get("port")
+    if not _pid_alive(pid):
+        return pid, port, f"serve daemon not alive (serve.json names pid {pid}, which is gone)"
+    from crewaimeat import serve_guard
+
+    if serve_guard.is_foreign_pid(pid):
+        return pid, port, f"serve.json names pid {pid}, which is another program, not this home's serve daemon"
+    return pid, port, ""
+
+
+def check(*, sold: bool, home: Path | None = None, now: datetime | None = None) -> tuple[int, str]:
+    """(exit code, one line). Reads files under `home` (default: this process's connector home)."""
+    home = Path(home) if home is not None else spawn_state.aimeat_home()
+    now = now or datetime.now(UTC)
+    agents = credential_count(home)
+    if agents == 0:
+        if not sold:
+            return 0, "idle: not sold yet, so no agent to run; the crew starts when the place is assigned"
+        return 1, (
+            "sold, but the crew has no agent: the first credential was never written (see the "
+            "assignment job's 'crew runtime bootstrap' step)"
+        )
+    age, why = _heartbeat_age(home, now)
+    if age is None:
+        return 1, why
+    if age > SPAWNER_STALE_S:
+        return 1, f"spawner heartbeat is {age:.0f}s old (stale after {SPAWNER_STALE_S}s)"
+    pid, port, why = _serve_state(home)
+    if why:
+        return 1, why
+    return 0, f"ok: {agents} agent(s), spawner {age:.0f}s, serve pid {pid} port {port}"
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m crewaimeat.health", description=__doc__.split("\n\n")[0])
+    sold = ap.add_mutually_exclusive_group()
+    sold.add_argument("--sold", dest="sold", action="store_true", default=None, help="the place is sold")
+    sold.add_argument("--not-sold", dest="sold", action="store_false", help="the place waits for its sale")
+    ap.add_argument("--home", help="the connector home (default: AIMEAT_HOME)")
+    args = ap.parse_args(argv)
+    if args.home:
+        # serve_guard compares a serve daemon's home with this process's: both read the same one.
+        os.environ["AIMEAT_HOME"] = args.home
+    code, line = check(
+        sold=_sold_from_env() if args.sold is None else args.sold, home=Path(args.home) if args.home else None
+    )
+    print(line)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

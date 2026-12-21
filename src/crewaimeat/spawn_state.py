@@ -82,7 +82,13 @@ def log_file(agent: str, run_id: str) -> Path:
 
 
 def status_file() -> Path:
-    return spawn_dir() / ".spawner_status.json"
+    return status_file_in(aimeat_home())
+
+
+def status_file_in(home: Path) -> Path:
+    """The spawner's heartbeat under `home`: it rewrites `updated` about every 20 s while it runs and
+    deletes the file on a clean stop (crewaimeat.health and the fleet TUI read it)."""
+    return Path(home) / "spawn" / ".spawner_status.json"
 
 
 def roster_file() -> Path:

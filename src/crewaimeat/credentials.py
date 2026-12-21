@@ -51,12 +51,12 @@ def discover_owner(agent: str) -> str | None:
     owner = identity_owner(agent)
     if owner:
         return owner
-    from crewaimeat._home import aimeat_home
+    from crewaimeat._home import CREDENTIAL_FOLDERS, aimeat_home
 
     name = glob.escape(agent_local_name(agent))
     home = aimeat_home()
     try:
-        for folder, suffix in (("tokens", ".token"), ("keys", ".key")):
+        for folder, suffix in CREDENTIAL_FOLDERS:
             for path in sorted((home / folder).glob(f"{name}@*{suffix}")):
                 found = path.name[: -len(suffix)].partition("@")[2]
                 if found:
