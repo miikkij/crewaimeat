@@ -21,7 +21,7 @@ overrides = [
 
 [[package]]
 name = "aimeat-crewai"
-version = "0.45.2"
+version = "0.45.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "crewai" },
@@ -29,9 +29,9 @@ dependencies = [
     { name = "mcp" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d0/b2/7425739773275588706d08681628a19fc742ae2e7ef09cd400ce373554ad/aimeat_crewai-0.45.2.tar.gz", hash = "sha256:94a41def2bde24aa9e1cec22f049e60858a64f82785ea5c743ce80a9e380a158", size = 618617, upload-time = "2026-12-21T00:14:31.111Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/aa/ea/e625432baa4f061b2eb45643c709f276965c7d25bdfd48ed4e61f035ca36/aimeat_crewai-0.45.3.tar.gz", hash = "sha256:53b24f97ff66e4f381aa97286c3105ffa82791f736dffe4b32ad8d084815db69", size = 621889, upload-time = "2026-12-21T15:42:00.329Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/76/93/0506ad9691bcc597cbd99a7816240d960be59c68d83dc9814ec96cfe8a34/aimeat_crewai-0.45.2-py3-none-any.whl", hash = "sha256:d1df0704991df0e11e68c583e15369f2b80544c55ab85cfe57d8da9f2ab79691", size = 198097, upload-time = "2026-12-21T00:14:29.848Z" },
+    { url = "https://files.pythonhosted.org/packages/91/55/46391e3260128146a6d9ac5581203f3b252442e91fad981d14e6173a53c6/aimeat_crewai-0.45.3-py3-none-any.whl", hash = "sha256:515dc78729f4d23a82226d04cc8132ef5e61eda8013069993a4ed3a03194c3d6", size = 199099, upload-time = "2026-12-21T15:41:58.635Z" },
 ]
 
 [package.optional-dependencies]
@@ -617,7 +617,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aimeat-crewai", extras = ["data", "parquet"], specifier = ">=0.45.2" },
+    { name = "aimeat-crewai", extras = ["data", "parquet"], specifier = ">=0.45.3" },
     { name = "crewai", extras = ["tools"], specifier = ">=1.15.50" },
     { name = "ddgs", specifier = ">=6.0" },
     { name = "email-validator", specifier = ">=2.4.0" },
