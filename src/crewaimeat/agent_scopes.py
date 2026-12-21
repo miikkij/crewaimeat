@@ -193,7 +193,7 @@ TOOL_NEEDS: dict[str, ToolNeed] = {
     "article_fetch": ToolNeed((), f"{_NO_NODE}: plain HTTP from the agent's own computer"),
     "browser": ToolNeed((), f"{_NO_NODE}: a fenced Chromium on the agent's own computer"),
     "local_memory": ToolNeed((), f"{_NO_NODE}: findings stay on the agent's computer until the run publishes"),
-    "decline": ToolNeed((), "fails the agent's OWN task, which takes no word (isOwnTask)"),
+    "decline": ToolNeed((), "ends the agent's OWN task as declined, which takes no word (isOwnTask)"),
     "schedule": ToolNeed(
         ("workflow:read", "task:write"),
         "GET /v1/schedules asks workflow:read; aimeat_schedule_create and an agent_task schedule ask "

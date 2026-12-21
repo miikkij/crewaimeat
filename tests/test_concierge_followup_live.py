@@ -11,7 +11,7 @@ write, and `reader`, holding the same minus organism:write. Then:
      appends a mail row and replaces it by its row id -- all visible to the owner;
   2. the node enforces the scope: reader's write is refused at the publish, in the node's words, and
      says that the draft is there but not shown;
-  3. a declined task ends FAILED on the node with "Declined: <reason>", not done;
+  3. a declined task ends DECLINED on the node with its reason, not done (and not failed);
   4. a verify report lands on the task as a `verification` event, which is where it is kept.
 
 Skips without an aimeat-protocol checkout (AIMEAT_PROTOCOL_DIR, else ../aimeat-protocol, `pnpm install`
@@ -311,7 +311,7 @@ def test_an_agent_without_organism_write_is_refused_in_the_node_s_words(live):
 # ── 3. a declined task is not done ──────────────────────────────────────────────────────────
 
 
-def test_a_declined_task_ends_failed_on_the_node_with_its_reason(live):
+def test_a_declined_task_ends_declined_on_the_node_with_its_reason(live):
     from crewaimeat import aimeat_crew
     from crewaimeat.crew_def import resolve_tool
     from crewaimeat.lifecycle import run_started_iso
@@ -324,8 +324,8 @@ def test_a_declined_task_ends_failed_on_the_node_with_its_reason(live):
 
     data = _task(live, CLERK, tid)
     task = data.get("task") or data
-    assert task["status"] == "failed", task["status"]
-    assert "Declined: the request was not carried out. Posting is LAHETIN's work" in str(data)
+    assert task["status"] == "declined", task["status"]
+    assert "The request was not carried out. Posting is LAHETIN's work" in str(data)
 
 
 # ── 4. the verify report is kept on the task ────────────────────────────────────────────────

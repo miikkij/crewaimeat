@@ -57,17 +57,73 @@ def _no_leftover_declines():
     decline._DECLINED.clear()
 
 
-def test_a_declined_task_is_failed_with_its_reason_and_not_completed():
+def test_a_declined_task_ends_as_declined_with_its_reason_and_not_completed():
     rec, todos = Recorder(), []
     decline.note_declined("t1", "I have no tool that writes to the CRM. The CADENCE agent can.")
     _callbacks(rec, todos=todos).complete_callback("concierge", "t1", mem_key="crews.concierge.t1")(None)
 
-    assert rec.tools() == ["aimeat_task_fail"], "failed, never completed"
-    msg = rec.calls[0][1]["message"]
-    assert msg.startswith("Declined:")
-    assert "I have no tool that writes to the CRM" in msg and "The CADENCE agent can" in msg
-    assert "crews.concierge.t1" in msg, "the person can find the full reply"
+    assert rec.tools() == ["aimeat_task_decline"], "the node's own end, never a completion or a failure"
+    reason = rec.calls[0][1]["reason"]
+    assert "I have no tool that writes to the CRM" in reason and "The CADENCE agent can" in reason
+    assert "crews.concierge.t1" in reason, "the person can find the full reply"
+    assert not reason.startswith("Declined:"), "the node's status says it; the reason is only the why"
     assert todos == [], "its todos are not marked done either"
+
+
+class PerTool:
+    """A node that answers each tool its own way: an envelope, data, or None (no answer)."""
+
+    def __init__(self, **answers):
+        self.answers = answers
+        self.calls: list[tuple[str, dict, dict]] = []
+
+    def __call__(self, agent_name, tool, payload, **kw):
+        self.calls.append((tool, payload, kw))
+        return self.answers.get(tool, {"ok": True})
+
+    def tools(self):
+        return [t for t, _, _ in self.calls]
+
+
+@pytest.mark.parametrize(
+    "code, who",
+    [("NOT_FOUND", "a node without POST .../decline"), ("UNKNOWN_TOOL", "a connector without the tool")],
+)
+def test_a_node_or_connector_without_decline_gets_the_old_end(code, who):
+    node = PerTool(aimeat_task_decline={"ok": False, "error": {"code": code, "message": "?"}, "http_status": 404})
+    decline.note_declined("t1", "Not mine to do.")
+    _callbacks(node).complete_callback("concierge", "t1", mem_key="crews.concierge.t1")(None)
+
+    assert node.tools() == ["aimeat_task_decline", "aimeat_task_fail"], who
+    assert node.calls[0][2].get("return_error") is True, "the decline's refusal is read, not swallowed"
+    msg = node.calls[1][1]["message"]
+    assert msg.startswith("Declined:") and "Not mine to do" in msg and "crews.concierge.t1" in msg
+
+
+def test_a_decline_whose_answer_never_arrived_gets_the_old_end():
+    node = PerTool(aimeat_task_decline=None)
+    decline.note_declined("t1", "Not mine to do.")
+    _callbacks(node).complete_callback("concierge", "t1")(None)
+    assert node.tools() == ["aimeat_task_decline", "aimeat_task_fail"]
+
+
+def test_a_decline_the_node_refuses_for_this_task_is_raised_in_its_words_and_not_failed_instead():
+    refusal = {
+        "code": "INVALID_STATE",
+        "message": "Only queued, active or stalled tasks can be declined (current: done)",
+    }
+    node = PerTool(aimeat_task_decline={"ok": False, "error": refusal, "http_status": 409})
+    decline.note_declined("t1", "Not mine to do.")
+    with pytest.raises(decline.DeclineNotRecorded, match="INVALID_STATE.*current: done"):
+        _callbacks(node).complete_callback("concierge", "t1")(None)
+    assert node.tools() == ["aimeat_task_decline"], "failing it would be refused the same way"
+
+
+def test_a_long_reason_is_cut_to_the_node_s_limit_and_keeps_where_the_full_reply_is():
+    text = decline.decline_reason("x" * 5000, "crews.concierge.t1", " The node could not be asked.")
+    assert len(text) <= decline.DECLINE_REASON_MAX
+    assert text.endswith("The full reply is in memory at crews.concierge.t1. The node could not be asked.")
+    assert decline.decline_reason("Short.", None) == "The request was not carried out. Short."
 
 
 def test_a_task_nobody_declined_completes_as_before():

@@ -30,7 +30,7 @@ ids with one line each. Then choose by what the agent must find out.
 | a subject, a fact, a product, a person | `web`, `article_fetch` | A search engine answers a query. It is the wrong instrument when the question has no query in it. |
 | what the owner keeps on their node | `workspace`, `workspace_write`, `memory` | Read the owner's records by name. Never search the web for what is in their workspace. |
 | something in another system the owner attached | `mcp:<server>` | One named server, in the definition the owner approves. |
-| that this is not its job | `decline` | The task then ends as declined, not as done with nothing in it. |
+| that this is not its job | `decline` | The task then ends as declined, with the agent's reason: not done with nothing in it, and not failed. |
 
 **Give an agent only the tools its task needs.** An agent that holds `web` uses it. When the news tool
 answers the question, leave `web` out of that agent.
@@ -106,7 +106,10 @@ full of it). Write each ending into the definition:
   starts with `[news] NOT READ`).
 - Tell the next task what to do with each: the line above, a real list, and "anything else that is
   not a list". For the last one it says that the list was not produced, never that there was nothing.
-- When the right outcome is that the work cannot be done at all, give the agent `decline`.
+- When the right outcome is that the work cannot be done at all, give the agent `decline`. A decline
+  is not ending 3. Ending 3 is a failure: something broke, and the task ends failed. A decline is a
+  correct answer: the request is not this agent's to do, and the task ends declined, which the owner
+  sees as a refusal with the agent's reason, and which moves none of the agent's failure counts.
 
 **When a run must leave records behind, name them.** A model can say it wrote and not have written:
 one agent ended done three times with nothing saved, because a turn with no tool call is the run's

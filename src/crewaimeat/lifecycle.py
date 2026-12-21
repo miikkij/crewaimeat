@@ -20,7 +20,9 @@ between 2026-10-20 and 2026-10-29. So the transport reports every SCOPE_DENIED i
 (`note_call_refused`), and `refusals_of_this_run` adds those to the node's list.
 
 A RUN THAT TURNED THE REQUEST DOWN IS NOT DONE EITHER. When the agent called `decline_request`
-(crewaimeat.decline), the task is failed with "Declined: <its reason>" instead of completed.
+(crewaimeat.decline), the task ends as declined with its reason (`aimeat_task_decline`, the node's own
+end: the owner sees a refusal, and no failure counter moves) instead of completed. A node or connector
+that does not know that tool gets the old end, a failure with "Declined: <its reason>".
 
 A COMPLETION NAMES THE MODEL THAT DID THE WORK (aimeat-crewai 0.42.0, node 2026-12-08). A workflow run's
 log records the model an agent reports on `aimeat_task_complete`, and a workspace can require it: a step
@@ -51,7 +53,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from crewaimeat.decline import declined_message, take_declined
+from crewaimeat.decline import end_declined, take_declined
 from crewaimeat.verify_report import split_verify
 
 # The runtime's clock and the node's clock are not the same clock. Asking from a little before the run
@@ -460,8 +462,9 @@ class LifecycleCallbacks:
         published to its pre-run last-good version (revert_apps_to_baseline) — an outward-facing live rollback,
         kept a SEPARATE opt-in from the safe status gate.
 
-        A task the agent DECLINED (crewaimeat.decline) is failed with "Declined: <reason>" instead of
-        completed: after the refusal check (a node refusal is the more fundamental reason, and is often
+        A task the agent DECLINED (crewaimeat.decline) ends as declined with its reason
+        (decline.end_declined: the node's own end, the old "Declined:" failure where the node or the
+        connector does not know it) instead of completed: after the refusal check (a node refusal is the more fundamental reason, and is often
         WHY it declined), before the verify gate (there is no build to verify)."""
 
         def _cb(_task_output) -> None:
@@ -494,12 +497,11 @@ class LifecycleCallbacks:
                     print(f"[{agent_name}] refusal check unavailable for {tid}; completing", file=sys.stderr)
             if declined:
                 key = self.deliverable_keys.pop(tid, None) or mem_key
-                message = declined_message(declined, key) + unchecked
-                fr = self.call(agent_name, "aimeat_task_fail", {"task_id": tid, "message": message})
-                if fr is None:
-                    # Left active it would be run again, and turned down again, for nothing.
-                    raise RuntimeError(f"Declining task {tid} failed")
-                print(f"[{agent_name}] task DECLINED -> task_fail {tid}: {message}", file=sys.stderr)
+                # Raises when neither end took the task: left active it would be run again, and turned
+                # down again, for nothing.
+                ended = end_declined(self.call, agent_name, tid, declined, key, unchecked)
+                how = "task_decline" if ended == "declined" else "task_fail (the node or connector has no decline)"
+                print(f"[{agent_name}] task DECLINED -> {how} {tid}: {declined}", file=sys.stderr)
                 return
             if outcome and outcome[0]:
                 # The run said it failed, in its own words; those words are the task's, unchanged.
