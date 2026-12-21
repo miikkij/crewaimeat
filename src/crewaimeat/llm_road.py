@@ -18,13 +18,22 @@ next time too.
 
 WHAT. `aimeat_agent_runtime_report` replaces the agent's runtime record, so it carries everything this
 side knows: the kind (a JSON crew-def, or a python crew file), the runtime and its version, the road,
-and for a JSON crew the definition revision that is live.
+for a JSON crew the definition revision that is live, and (suositus 10, 2026-12-21) which crewaimeat
+commit runs and, for a python crew, the crew file and its sha256. The commit comes from the git checkout
+the package runs from, else from what a fleet image baked in (env CREWAIMEAT_COMMIT, or the file
+CREWAIMEAT_COMMIT beside the checkout: aimeat-commercial images/Dockerfile.crew.git), else it is left out
+and the runtime's version is all the record says. A value this side cannot read is left out, never guessed.
 """
 
 from __future__ import annotations
 
+import hashlib
+import os
+import re
 import sys
 import threading
+from functools import lru_cache
+from pathlib import Path
 
 _LOCK = threading.Lock()
 # agent -> the (road, revision) last reported, so a road is said once and a change is said at once.
@@ -49,6 +58,90 @@ def _runtime() -> str:
         return "crewaimeat unknown"
 
 
+# The checkout this package runs from: src/crewaimeat/llm_road.py -> the repository (or /opt/crewfive in a
+# fleet image, where the package is installed from the checkout in place).
+_CHECKOUT = Path(__file__).resolve().parents[2]
+_SHA = re.compile(r"^[0-9a-f]{7,40}$")
+
+
+@lru_cache(maxsize=1)
+def runtime_commit() -> str | None:
+    """The crewaimeat commit this process runs, or None when nothing here says.
+
+    A git checkout answers itself (its HEAD, read from its files); a fleet image (a git archive with no .git) carries the commit it was
+    built from as CREWAIMEAT_COMMIT and as a file beside the checkout. Read once per process: the code a
+    process runs does not change under it."""
+    head = _git_head(_CHECKOUT / ".git")
+    if head:
+        return head
+    baked = (os.environ.get("CREWAIMEAT_COMMIT") or "").strip().lower()
+    if not baked:
+        try:
+            baked = (_CHECKOUT / "CREWAIMEAT_COMMIT").read_text(encoding="utf-8").strip().lower()
+        except OSError:
+            baked = ""
+    return baked if _SHA.match(baked) else None
+
+
+def _git_head(dot_git: Path) -> str | None:
+    """HEAD's commit, read from the repository's own files (no git process: a worker starts per run).
+
+    `.git` is a directory, or in a worktree a file naming the real one (`gitdir: ...`), whose `commondir`
+    holds the shared refs. HEAD is a sha (detached) or `ref: refs/heads/<name>`, found as a loose ref or
+    in packed-refs."""
+    try:
+        if dot_git.is_file():
+            line = dot_git.read_text(encoding="utf-8").strip()
+            if not line.startswith("gitdir:"):
+                return None
+            git_dir = (dot_git.parent / line[len("gitdir:") :].strip()).resolve()
+        elif dot_git.is_dir():
+            git_dir = dot_git
+        else:
+            return None
+        common = git_dir
+        if (git_dir / "commondir").is_file():
+            common = (git_dir / (git_dir / "commondir").read_text(encoding="utf-8").strip()).resolve()
+        head = (git_dir / "HEAD").read_text(encoding="utf-8").strip()
+        if _SHA.match(head):
+            return head
+        if not head.startswith("ref:"):
+            return None
+        ref = head[len("ref:") :].strip()
+        for base in (git_dir, common):
+            loose = base / ref
+            if loose.is_file():
+                sha = loose.read_text(encoding="utf-8").strip()
+                return sha if _SHA.match(sha) else None
+        packed = common / "packed-refs"
+        if packed.is_file():
+            for row in packed.read_text(encoding="utf-8").splitlines():
+                sha, _, name = row.partition(" ")
+                if name.strip() == ref and _SHA.match(sha):
+                    return sha
+    except OSError:
+        return None
+    return None
+
+
+def _crew_file(agent_name: str) -> tuple[str, str] | None:
+    """(the python crew file's path as this runtime names it, its sha256), or None when it cannot be read."""
+    try:
+        from crewaimeat.agent_manifest import agent_local_name, manifest_for
+
+        m = manifest_for(agent_local_name(agent_name))
+        if m is None:
+            return None
+        digest = hashlib.sha256(m.path.read_bytes()).hexdigest()
+        try:
+            shown = m.path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+        except ValueError:
+            shown = f"crews/{m.path.name}"
+        return shown, digest
+    except Exception:  # noqa: BLE001 -- what cannot be read is left out of the report, never guessed
+        return None
+
+
 def report(agent_name: str | None, road: str) -> bool:
     """Report `road` for `agent_name` unless it already was. True when a report was sent and accepted."""
     if not agent_name or road not in ("node", "machine"):
@@ -71,6 +164,13 @@ def report(agent_name: str | None, road: str) -> bool:
     }
     if is_def and revision is not None:
         payload["definition_revision"] = revision
+    commit = runtime_commit()
+    if commit:
+        payload["commit"] = commit
+    if not is_def:
+        crew = _crew_file(agent_name)
+        if crew:
+            payload["file"], payload["sha256"] = crew
     from crewaimeat import published
 
     if published.unchanged(agent_name, "llm_road", payload):
