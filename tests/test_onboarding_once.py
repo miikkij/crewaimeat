@@ -176,3 +176,33 @@ def test_the_test_task_plan_fills_every_field_of_the_tools_schema():
         assert set(todo) >= {"title", "description", "verification", "estimate_minutes", "effects"}
         assert all(isinstance(todo[k], str) and todo[k] for k in ("title", "description", "verification"))
         assert isinstance(todo["estimate_minutes"], int) and isinstance(todo["effects"], list)
+
+
+# ── an agent the node made through a proposal has no onboarding at all ───────────────────────
+
+
+def test_an_agent_with_no_onboarding_record_is_not_driven(monkeypatch):
+    """The node answers {onboarding: null, status: "not_started"} for an agent made through a proposal:
+    Hello Integration is created at device auth and registration only. tv-opas-feeder was sent
+    through the driver on 28 of its last 30 starts (2026-12-21) for that answer, each ending "not
+    completable but reports no next_required_step"."""
+    answer = {"onboarding": None, "status": "not_started"}
+    monkeypatch.setattr(aimeat_crew, "_aimeat_call", lambda *a, **k: answer)
+    assert aimeat_crew._onboarding_state("tv-opas-feeder#o@n") == (True, 0)
+
+
+def test_a_status_that_could_not_be_read_is_still_incomplete(monkeypatch):
+    monkeypatch.setattr(aimeat_crew, "_aimeat_call", lambda *a, **k: None)
+    assert aimeat_crew._onboarding_state("a") == (False, 0)
+
+
+def test_an_incomplete_onboarding_with_a_drivable_step_is_still_driven(monkeypatch):
+    answer = {
+        "onboarding": {
+            "status": "in_progress",
+            "steps": [{"id": "identify_platform", "required": True, "status": "pending"}],
+        },
+        "step_guide": {"identify_platform": {"tool": "aimeat_onboarding_identify_platform"}},
+    }
+    monkeypatch.setattr(aimeat_crew, "_aimeat_call", lambda *a, **k: answer)
+    assert aimeat_crew._onboarding_state("a") == (False, 1)

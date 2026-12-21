@@ -80,8 +80,15 @@ def build_domain(ctx: BuildContext):
 def run() -> None:
     # idle_hook: clock check for the 07:00 morning report (record-existence dedup) + the pending
     # mail sweep. The CHECK is plain code; vision/distill run only when a report is actually due.
+    # Once per worker (crewaimeat.recent): the worker's idle hook and the 07:00 task it was started for
+    # are the same pass, and the second one a second later only found nothing left to send.
+    from crewaimeat import recent
+
+    def _pass() -> dict:
+        return recent.once("postman:idle_pass", idle_pass)
+
     def _poll() -> None:
-        res = idle_pass()
+        res = _pass()
         if res.get("sent") or res.get("failed"):
             print(f"[{AGENT_NAME}] mail poll: {res}")
 
@@ -95,7 +102,7 @@ def run() -> None:
     # same deterministic pass the idle hook runs (report due + dedup by the day's record, then the
     # pending mail sweep), so the task now finishes and the schedule keeps its cadence. No model.
     def _on_task(task: dict) -> str:
-        res = idle_pass()
+        res = _pass()
         return f"morning report + mail sweep: {res}"
 
     def _on_dm(event: dict) -> None:

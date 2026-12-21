@@ -129,7 +129,18 @@ def _params_from(text: str) -> dict:
 
 
 def _run_inspection(params: dict) -> dict:
-    """Inspect + publish. The one place the work happens, whether a schedule or a task asks for it."""
+    """Inspect + publish. The one place the work happens, whether a schedule or a task asks for it.
+
+    Once per worker for one date and edition (`crewaimeat.recent`): after 18:30 the worker's idle
+    hook inspects, and the schedule's task that started the worker asked for the same inspection a
+    second later, which took each evening run from about 35 s to 70 s."""
+    from crewaimeat import recent
+
+    key = f"inspect:{params.get('date')}:{params.get('edition')}"
+    return recent.once(key, lambda: _inspect_and_publish(params))
+
+
+def _inspect_and_publish(params: dict) -> dict:
     res = inspect("laimeat-sanomat-evening", params)
     publish_inspection(res)
     if res["overall"] != "GREEN" or res["actions"]:

@@ -19,6 +19,7 @@ import datetime
 from zoneinfo import ZoneInfo
 
 from crewaimeat import local_marks
+from crewaimeat.agent_manifest import crew_key
 from crewaimeat.aimeat_crew import _aimeat_call
 from crewaimeat.workflow_spec import WORKFLOWS, _default_reader, check_workflow, loc
 
@@ -205,7 +206,11 @@ def publish_inspection(result: dict, *, org: str | None = None, ws: str | None =
     """Persist the inspection: a `workflow-run` record (memory) + a morning-report section so the
     outcome is never silent. Memory-key fallback when no workspace is wired."""
     date, wf = result["date"], result["workflow"]
-    run_key = f"workflows.{wf}.runs.{date}"
+    # The agent's own key. It wrote `workflows.<wf>.runs.<date>` until 2026-12-21, which is the
+    # workflow service's record and which the node refused with RESERVED_KEY on every write (259 of
+    # the logs kept then); nothing in this repository read it. One key per workflow, the latest
+    # inspection: a key per day would only fill the owner's key quota.
+    run_key = crew_key(AGENT, "runs", wf)
     _aimeat_call(
         AGENT,
         "aimeat_memory_write",

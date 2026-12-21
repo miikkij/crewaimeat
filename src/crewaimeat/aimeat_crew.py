@@ -1133,6 +1133,15 @@ def _onboarding_state(agent_name: str) -> tuple[bool, int]:
     error — it runs bare in run_crew, so it must never raise and abort startup before the daemon."""
     try:
         data = _aimeat_call(agent_name, "aimeat_onboarding_status", {}) or {}
+        # AN AGENT WITH NO ONBOARDING HAS NONE TO DRIVE. The node creates Hello Integration at device
+        # auth and registration (and on POST /onboarding/start), never for an agent made through a
+        # proposal, and answers such an agent `{onboarding: null, status: "not_started"}`. Taken as
+        # "incomplete", it sent every node-defined agent through the driver once its hour was up:
+        # tv-opas-feeder on 28 of its last 30 starts (2026-12-21), 4-7 s each ending "not completable
+        # but reports no next_required_step, summary={}", and each time the capabilities and services
+        # were forgotten and written again.
+        if data.get("onboarding", ...) is None and data.get("status") == "not_started":
+            return True, 0
         completed = bool((data.get("summary") or {}).get("completable")) or (
             (data.get("onboarding") or {}).get("status") == "completed"
         )

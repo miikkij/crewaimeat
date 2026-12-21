@@ -119,3 +119,57 @@ def test_a_run_that_never_started_is_reported_not_written_by_the_inspector(tmp_p
     assert res["overall"] == "RED"
     assert "did not run for 2026-10-29 evening" in res["report_md"], res["report_md"]
     assert not (tmp_path / f"{wi._RERUN_MARK}.json").exists(), "no repair was attempted, so none is marked"
+
+
+# ── the run record and the second inspection (2026-12-21) ─────────────────────────────────────
+
+
+def test_the_run_record_is_written_under_the_agents_own_key(monkeypatch):
+    """`workflows.<wf>.runs.<date>` is the workflow service's record: the node refused it with
+    RESERVED_KEY on every write (259 of the logs kept on 2026-12-21)."""
+    from crewaimeat import workflow_inspector as wi
+
+    writes = []
+    monkeypatch.setattr(wi, "_aimeat_call", lambda agent, tool, payload: writes.append(payload["key"]) or {})
+    result = {
+        "date": "2026-12-21",
+        "workflow": "laimeat-sanomat-evening",
+        "overall": "GREEN",
+        "steps": [],
+        "fixed": [],
+        "still_red": [],
+        "report_md": "ok",
+    }
+    out = wi.publish_inspection(result)
+    assert out["run_key"] == "crews.workflow-inspector.runs.laimeat-sanomat-evening"
+    assert not any(k.startswith("workflows.") for k in writes)
+
+
+def test_a_worker_inspects_once_for_its_idle_hook_and_its_task(monkeypatch):
+    import crews.workflow_inspector_crew as crew
+    from crewaimeat import recent
+
+    recent.forget()
+    ran = []
+    monkeypatch.setattr(
+        crew,
+        "inspect",
+        lambda wf, params: (
+            ran.append(params)
+            or {
+                "date": params["date"],
+                "workflow": wf,
+                "overall": "GREEN",
+                "actions": [],
+                "fixed": [],
+                "still_red": [],
+                "report_md": "all green",
+                "edition": params["edition"],
+            }
+        ),
+    )
+    monkeypatch.setattr(crew, "publish_inspection", lambda res: None)
+    crew._run_inspection({"date": "2026-12-21", "edition": "evening"})  # the idle hook after 18:30
+    assert crew.handle_task({"title": "Inspect 2026-12-21 evening", "description": ""}) == "all green"
+    assert len(ran) == 1
+    recent.forget()
