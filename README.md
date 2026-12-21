@@ -316,6 +316,18 @@ tools by id. The interpreter (`crewaimeat.crew_def`) builds them; a definition h
 | `decide`, `decide:<rule>` | the owner's decision rules |
 | `exchange`, `crew_registry`, `decline` | the AIMEAT EXCHANGE, the crew registry, and declining a task with a reason |
 
+**Sharing a result with a workspace is the owner's setting.** The owner names one workspace for an
+agent: the agent's page, or `aimeat_agent_workplace_set`, which needs `agent:write`. After that, the
+node shares the result of each task the agent completes with that workspace's members. The result is
+the record the completion names (`deliverable_key`) and what the run tagged `task:<id>`, and crewaimeat
+writes both on every run. The node changes the visibility of these records from owner to `workspace`
+and leaves their value as written. Work finished before the setting stays the owner's. Measured on a
+local node in `tests/test_workplace_live.py`: after the setting, a member of the workspace reads the
+deliverable and a non-member does not. So a definition does not ask its model to "also publish to the
+workspace". `workspace_write` is for records the workspace's own spaces hold, such as a contract's
+requests and results that an app reads. The node shares a result into no such space. It needs a
+workspace with a manifest: one without a manifest opens to no reader.
+
 Top-level fields of a definition that the runtime acts on (`crew.menu` names each one this runtime
 honours under `features`, and the serve daemon announces the same list for the computer):
 

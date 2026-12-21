@@ -3,7 +3,7 @@ name: crew-definition-craft
 description: How to design a crew definition (the JSON document of agents, tasks and tools that an AIMEAT agent runs on the crewaimeat runtime) so that it works on its first real run. Covers which tool answers which question (today's news is `news`, never the web search), giving each task only what its job needs, saying how many tool calls a job takes, the three endings that must not read alike, output an app can read, and the order to verify in. Use when you write or change a definition for aimeat_agent_propose, aimeat_crew_publish or a crew_defs file, and when an agent's run found nothing, failed, or was marked done with nothing in it.
 license: MIT
 metadata:
-  version: "1.4.1"
+  version: "1.5.0"
   audience: author
 ---
 
@@ -30,6 +30,7 @@ ids with one line each. Then choose by what the agent must find out.
 | a subject, a fact, a product, a person | `web`, `article_fetch` | A search engine answers a query. It is the wrong instrument when the question has no query in it. |
 | what the owner keeps on their node | `workspace`, `workspace_write`, `memory` | Read the owner's records by name. Never search the web for what is in their workspace. |
 | something in another system the owner attached | `mcp:<server>` | One named server, in the definition the owner approves. |
+| how to share the result with a workspace's members | none | It is the owner's setting: they name the agent's workplace on its page. After that the node shares the result of each completed task with that workspace, and a prompt that says "also publish to the workspace" works only when the model remembers. `workspace_write` is for records the workspace's own spaces hold, such as a contract's results that an app reads. |
 | that this is not its job | `decline` | The task then ends as declined, with the agent's reason: not done with nothing in it, and not failed. |
 
 **Give an agent only the tools its task needs.** An agent that holds `web` uses it. When the news tool
