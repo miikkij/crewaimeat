@@ -130,7 +130,7 @@ def test_the_run_record_is_written_under_the_agents_own_key(monkeypatch):
     from crewaimeat import workflow_inspector as wi
 
     writes = []
-    monkeypatch.setattr(wi, "_aimeat_call", lambda agent, tool, payload: writes.append(payload["key"]) or {})
+    monkeypatch.setattr(wi, "_aimeat_call", lambda agent, tool, payload, **k: writes.append(payload["key"]) or {})
     result = {
         "date": "2026-12-21",
         "workflow": "laimeat-sanomat-evening",
@@ -143,6 +143,57 @@ def test_the_run_record_is_written_under_the_agents_own_key(monkeypatch):
     out = wi.publish_inspection(result)
     assert out["run_key"] == "crews.workflow-inspector.runs.laimeat-sanomat-evening"
     assert not any(k.startswith("workflows.") for k in writes)
+    assert out["unsaved"] == []
+
+
+_RESULT = {
+    "date": "2026-12-21",
+    "workflow": "laimeat-sanomat-evening",
+    "edition": "evening",
+    "overall": "GREEN",
+    "actions": [],
+    "steps": [],
+    "fixed": [],
+    "still_red": [],
+    "report_md": "all green",
+}
+
+
+def test_a_refused_write_is_named_not_dropped(monkeypatch):
+    """From 2026-12-08 to 2026-12-21 the node refused the record on every evening run (RESERVED_KEY)
+    and the run ended done, because nothing read the answer."""
+    from crewaimeat import workflow_inspector as wi
+
+    def call(agent, tool, payload, return_error=False):
+        assert return_error, "the answer must come back to be read"
+        if payload["key"].startswith("crews."):
+            return {"ok": False, "error": {"code": "QUOTA_EXCEEDED", "message": "memory quota is full"}}
+        return None  # the morning section: no answer at all
+
+    monkeypatch.setattr(wi, "_aimeat_call", call)
+    out = wi.publish_inspection(dict(_RESULT))
+    assert out["unsaved"] == [
+        "crews.workflow-inspector.runs.laimeat-sanomat-evening: QUOTA_EXCEEDED memory quota is full",
+        "mail.morning.sections.workflow-inspector: the node did not answer",
+    ]
+
+
+def test_the_runs_result_says_what_was_not_saved(monkeypatch, capsys):
+    import crews.workflow_inspector_crew as crew
+    from crewaimeat import recent
+
+    recent.forget()
+    monkeypatch.setattr(crew, "inspect", lambda wf, params: dict(_RESULT))
+    monkeypatch.setattr(
+        crew, "publish_inspection", lambda res: {"unsaved": ["crews.workflow-inspector.runs.x: RESERVED_KEY no"]}
+    )
+    try:
+        answer = crew.handle_task({"title": "Inspect 2026-12-21 evening", "description": ""})
+    finally:
+        recent.forget()
+    assert answer.startswith("all green")
+    assert "**NOT SAVED**" in answer and "crews.workflow-inspector.runs.x: RESERVED_KEY no" in answer
+    assert "NOT SAVED: crews.workflow-inspector.runs.x: RESERVED_KEY no" in capsys.readouterr().err
 
 
 def test_a_worker_inspects_once_for_its_idle_hook_and_its_task(monkeypatch):

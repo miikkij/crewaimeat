@@ -204,16 +204,21 @@ def _report_md(wf, vars, final, actions, diagnoses, overall) -> str:
 
 def publish_inspection(result: dict, *, org: str | None = None, ws: str | None = None) -> dict:
     """Persist the inspection: a `workflow-run` record (memory) + a morning-report section so the
-    outcome is never silent. Memory-key fallback when no workspace is wired."""
+    outcome is never silent. Memory-key fallback when no workspace is wired.
+
+    Each write is checked. The record write was refused with RESERVED_KEY on every evening from
+    2026-12-08 to 2026-12-21 and the run still ended done with nothing said, because the answer was
+    never read. `unsaved` names each write the node refused or did not answer, with its code and
+    message, and the crew puts it in the run's result."""
     date, wf = result["date"], result["workflow"]
     # The agent's own key. It wrote `workflows.<wf>.runs.<date>` until 2026-12-21, which is the
     # workflow service's record and which the node refused with RESERVED_KEY on every write (259 of
     # the logs kept then); nothing in this repository read it. One key per workflow, the latest
     # inspection: a key per day would only fill the owner's key quota.
     run_key = crew_key(AGENT, "runs", wf)
-    _aimeat_call(
-        AGENT,
-        "aimeat_memory_write",
+    unsaved: list[str] = []
+    _write(
+        unsaved,
         {
             "key": run_key,
             "visibility": "owner",
@@ -229,13 +234,22 @@ def publish_inspection(result: dict, *, org: str | None = None, ws: str | None =
     )
     now = datetime.datetime.now(_TZ).isoformat()
     title = f"Workflow watch · {wf} · {result['overall']}"
-    _aimeat_call(
-        AGENT,
-        "aimeat_memory_write",
+    _write(
+        unsaved,
         {
             "key": "mail.morning.sections.workflow-inspector",
             "visibility": "owner",
             "value": {"title": title, "markdown": result["report_md"], "updated_at": now},
         },
     )
-    return {"run_key": run_key, "overall": result["overall"]}
+    return {"run_key": run_key, "overall": result["overall"], "unsaved": unsaved}
+
+
+def _write(unsaved: list[str], payload: dict) -> None:
+    """One memory write; a refusal or no answer is added to `unsaved` as `<key>: <code> <message>`."""
+    answer = _aimeat_call(AGENT, "aimeat_memory_write", payload, return_error=True)
+    if answer is None:
+        unsaved.append(f"{payload['key']}: the node did not answer")
+    elif isinstance(answer, dict) and answer.get("ok") is False:
+        err = answer.get("error") if isinstance(answer.get("error"), dict) else {}
+        unsaved.append(f"{payload['key']}: {err.get('code', 'REFUSED')} {err.get('message', '')}".rstrip())

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime
 import re
+import sys
 from zoneinfo import ZoneInfo
 
 from crewai import Agent, Task
@@ -142,7 +143,9 @@ def _run_inspection(params: dict) -> dict:
 
 def _inspect_and_publish(params: dict) -> dict:
     res = inspect("laimeat-sanomat-evening", params)
-    publish_inspection(res)
+    res["unsaved"] = (publish_inspection(res) or {}).get("unsaved") or []
+    if res["unsaved"]:
+        print(f"[{AGENT_NAME}] {res['date']}: NOT SAVED: {'; '.join(res['unsaved'])}", file=sys.stderr, flush=True)
     if res["overall"] != "GREEN" or res["actions"]:
         print(
             f"[{AGENT_NAME}] {res['date']}: {res['overall']} — fixed={res['fixed']} still_red={res['still_red']}",
@@ -160,10 +163,14 @@ def handle_task(task: dict) -> str:
     what the deliverable was supposed to be all along."""
     text = f"{task.get('title') or ''} {task.get('description') or ''}"
     res = _run_inspection(_params_from(text))
-    return res.get("report_md") or (
+    report = res.get("report_md") or (
         f"{res['workflow']} {res['date']} {res['edition']}: {res['overall']} "
         f"(fixed={res['fixed']}, still red={res['still_red']})"
     )
+    unsaved = res.get("unsaved") or []
+    if unsaved:  # a refused write is said in the result, never only in a worker's log
+        report += "\n\n**NOT SAVED** (the node refused or did not answer):\n" + "\n".join(f"- {u}" for u in unsaved)
+    return report
 
 
 def run() -> None:
