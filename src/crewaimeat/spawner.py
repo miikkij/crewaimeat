@@ -50,7 +50,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from crewaimeat import agent_manifest, spawn_state
+from crewaimeat import agent_manifest, spawn_retention, spawn_state
 
 # How long one park lasts before we re-park. Short enough that a dropped connection self-heals within
 # half a minute, long enough that a quiet fleet makes ~2 requests a minute per agent over loopback.
@@ -1528,6 +1528,7 @@ class Spawner:
         )
         self.forget_deleted_while_away()
         self.publish_offers_at_start()
+        self.start_retention()
         next_roster = time.monotonic() + self.roster_interval_s
         last_roster = time.monotonic()
         next_attach_look = 0.0  # the first look takes stock of what the daemon carries now
@@ -1555,6 +1556,23 @@ class Spawner:
             self._stop.set()
             self._shutdown()
         return 0
+
+    def start_retention(self) -> threading.Thread:
+        """Remove run logs and audit records older than their retention, now and once a day, in a
+        thread of its own so a slow disk never holds a wake (crewaimeat.spawn_retention)."""
+        thread = threading.Thread(
+            target=spawn_retention.loop,
+            args=(self._stop, self.running_runs, _say),
+            name="retention",
+            daemon=True,
+        )
+        thread.start()
+        return thread
+
+    def running_runs(self) -> list[tuple[str, str]]:
+        """(agent, run_id) of every worker this spawner is running now: their files are never removed."""
+        with self._lock:
+            return [(st.agent, st.run_id) for st in self.state.values() if st.busy and st.run_id]
 
     def _shutdown(self) -> None:
         deadline = time.monotonic() + KILL_GRACE_S
