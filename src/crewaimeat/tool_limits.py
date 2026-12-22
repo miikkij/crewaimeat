@@ -20,10 +20,21 @@ and is not failed for it (Jouni's decision): a run that had to leave something b
 THE PERSON IS TOLD, in code and not by the model:
 - under the published result and under a message's reply, every time (`Limits.under`); the task's own closing
   words carry it too, and are the only place for it when the result is JSON, which a program reads;
-- in the owner's notifications the first time for a definition (`Limits.tell_owner`), never by email. It needs
-  the agent's `notifications:send`; without it the note under the result is what the person has;
+- in the owner's notifications the first time for a definition, never by email (WHO SENDS IT, below);
 - in the run's statistics line, `tool_limits: {"web": {"limit": 5, "used": 5, "refused": 3}}`.
 A run that used its number exactly and was refused nothing says nothing: nothing was left undone.
+
+WHO SENDS THE NOTIFICATION: ONE SIDE, NEVER BOTH (agreed with aimeat-protocol 2026-12-22, its 3dc0d6c233).
+- The node, when its `GET /v1/agents/<name>/crew` lists `tool_limit_notice` in `node_features`. The run then
+  carries `tool_limits_notice: {"by": "node", "revision": 7}` beside `tool_limits` in its statistics, the
+  runtime sends nothing, and the agent needs no permission for it. The node tells the owner once for each
+  published revision, and only about the live one, so the number is that of the document the run was built
+  from (`json_agent.Definition.build`). Every run of the revision may carry the field.
+- The runtime (`Limits.tell_owner`), in every other case: an older node, a read that failed or was refused, a
+  definition without a revision. Once for a definition, and it needs the agent's `notifications:send`;
+  without it the note under the result is what the person has.
+- Nobody, when the runtime has already told the owner about this definition.
+`Limits.left_to_node` decides it, before the statistics line is written.
 
 THE NOTE IS NOT IN THE MODEL'S ANSWER. It is added to the text that is published, never to the task's output,
 because `required_outcome` reads that output: its `none_when` is an exact line and its `write_answer` a list.
@@ -42,6 +53,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 NOTICE_KIND = "tool_limit_notice"  # crewaimeat.published: the definition the owner was last told about
+NODE_FEATURE = "tool_limit_notice"  # in the node's `node_features`: the node sends the notification
 
 
 def tool_ids(doc: Any) -> set[str]:
@@ -81,6 +93,8 @@ class Limits:
         self._refused = dict.fromkeys(self.limits, 0)
         self._lock = threading.Lock()
         self._finnish: bool | None = None  # the language of the result the note went under
+        self.revision: int | None = None  # the node's number for the definition, set by json_agent
+        self._node_tells = False  # the notification of this run is the node's to send (left_to_node)
 
     # ---- the count ----------------------------------------------------------------------------------
 
@@ -186,11 +200,32 @@ class Limits:
         languages = caps.get("languages") if isinstance(caps, dict) else None
         return isinstance(languages, list) and languages[:1] == ["fi"]
 
-    def tell_owner(self, agent_name: str) -> str | None:
-        """The owner's notification, the first time a definition's limit is met. Returns the outcome, None
-        when there was nothing to say. Never raises. Called after the run is closed, because a refused call
-        (no `notifications:send`) is one the task's completion would otherwise fail the task for."""
+    def left_to_node(self, agent_name: str) -> dict[str, Any] | None:
+        """The run's `tool_limits_notice` when the node sends the owner's notification, else None, and then
+        it is `tell_owner`'s. Reads the node only when a call was refused. Never raises. Called after the
+        close, as `tell_owner` is, and before the statistics line is written, which carries the answer."""
         if not self.reached():
+            return None
+        try:
+            from crewaimeat import published
+            from crewaimeat.agent_manifest import agent_route
+            from crewaimeat.aimeat_crew import _aimeat_rest
+
+            if self.revision is None or published.unchanged(agent_name, NOTICE_KIND, self._definition):
+                return None  # no number the node could match, or the owner has been told already
+            crew = _aimeat_rest(agent_name, "GET", agent_route(agent_name, "/crew"), retries=1)
+            features = crew.get("node_features") if isinstance(crew, dict) else None
+            self._node_tells = isinstance(features, list) and NODE_FEATURE in features
+        except Exception as exc:  # noqa: BLE001 — not known to be the node's, so the runtime tells
+            print(f"[{agent_name}] could not ask who sends the tool-limit notice: {exc!r}", file=sys.stderr)
+        return {"by": "node", "revision": self.revision} if self._node_tells else None
+
+    def tell_owner(self, agent_name: str) -> str | None:
+        """The runtime's own notification, the first time a definition's limit is met. Returns the outcome,
+        None when there was nothing to say or the node says it. Never raises. Called after the run is
+        closed, because a refused call (no `notifications:send`) is one the task's completion would
+        otherwise fail the task for."""
+        if self._node_tells or not self.reached():
             return None
         try:
             from crewaimeat import published

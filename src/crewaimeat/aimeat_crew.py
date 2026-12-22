@@ -1937,6 +1937,10 @@ class _ClosingCrew:
                 error=error,
                 budget=dict(self._budget) if outcome == "budget" and self._budget else None,
                 tool_limits=self._tool_limits.reached() if self._tool_limits is not None else None,
+                # Who tells the owner is decided here, because the line says it when the node does.
+                tool_limits_notice=(
+                    self._tool_limits.left_to_node(self._agent_name) if self._tool_limits is not None else None
+                ),
             )
             if self._tool_limits is not None:
                 self._tool_limits.tell_owner(self._agent_name)  # after the close, on purpose (its docstring)

@@ -11,10 +11,17 @@ daemons import the modules at start. `git log` has the measurement behind each e
   approval; spec doc-mxjmoayizfx0 section 12). `"tool_limits": {"web": 5}` counts every call of that tool id
   in the run, whichever agent makes it. At the limit the tool does not run, the agent finishes with what it
   has, and the run is not failed. The result says under itself how many calls were made and how many were
-  left out, a message's reply says the same, and the owner gets one notification for a definition, without
-  email, when the agent holds `notifications:send`. The run's statistics carry `tool_limits`. The runtime
-  announces the feature `tool_limits`; the Crew tab's own field for it is aimeat-protocol's work, and until
-  then it is written in the definition. A definition without the field runs as before.
+  left out, a message's reply says the same, and the owner gets one notification, without email. A node
+  that says it sends the notification itself (`tool_limit_notice` in `node_features`, aimeat-protocol
+  3dc0d6c233) sends it once for each published revision, and the agent needs no permission for it: the run's
+  statistics carry `tool_limits_notice` with the revision, and the runtime sends nothing. With an older
+  node, or a definition without a revision, the runtime sends it once for a definition, when the agent holds
+  `notifications:send`. The run's statistics carry `tool_limits`. The runtime announces the feature
+  `tool_limits`, and the Crew tab of a node from that commit on has a field for it. A definition without
+  the field runs as before.
+- **An agent follows its definition's revision when the same document is published again** (2026-12-22).
+  The node gives every publish a new number, and a running agent kept the old one until the document
+  changed, so the Crew tab showed an older revision as loaded.
 - **The connector anchor is known here, and reads the roster first** (2026-12-21, recommendation 09).
   An anchor (`aimeat connect anchor`, aimeat-protocol 2026-12-21) holds the computer's connection,
   takes on the agents the owner approves and reads the owner's agent list, and does no work. Its

@@ -3,7 +3,8 @@
 Through `run_crew`'s real builder and a real crewai kickoff; only the model, the tool's own work and the node
 are stubs. What the owner was promised (spec doc-mxjmoayizfx0 section 12): the number holds for the whole run
 whichever agent calls, the run goes on, the person is told under the result every time and in their
-notifications once for a definition, and a definition without the field does not change.
+notifications once for a definition, and a definition without the field does not change. The notification is
+the node's to send where the node says so, and then the run says it was left to the node.
 """
 
 from __future__ import annotations
@@ -58,14 +59,30 @@ def probe(monkeypatch):
 
 
 class _Harness:
-    """`calls` tool calls per task, then the task's answer; as native tool calls or as ReAct text."""
+    """`calls` tool calls per task, then the task's answer; as native tool calls or as ReAct text.
 
-    def __init__(self, monkeypatch, tmp_path, doc, *, calls=3, native=False, answer="The answer is here.", notify=None):
+    `crew` is what the node answers to `GET /v1/agents/<name>/crew` (an exception is raised), and `reads`
+    counts those reads. With `revision` the definition is published on the node under that number and each
+    run is built from the node's copy (`json_agent.Definition`), as a node-defined agent's is."""
+
+    def __init__(
+        self,
+        monkeypatch,
+        tmp_path,
+        doc,
+        *,
+        calls=3,
+        native=False,
+        answer="The answer is here.",
+        notify=None,
+        crew=None,
+        revision=None,
+    ):
         from crewai import Agent, BaseLLM
         from crewai.events.listeners.tracing.utils import set_suppress_tracing_messages
 
         from crewaimeat import aimeat_crew as ac
-        from crewaimeat import notify_tool, run_stats
+        from crewaimeat import json_agent, notify_tool, run_stats
         from crewaimeat.crew_def import crewspec_from_json
 
         set_suppress_tracing_messages(True)
@@ -101,13 +118,24 @@ class _Harness:
                 return notify if notify is not None else {"ok": True, "emailed": "not_asked"}
             return {"ok": True}
 
+        self.crew = crew
+        self.reads: list[str] = []
+
+        def rest(_agent, method, path, *_x, **_k):
+            if not path.endswith("/crew"):
+                return {"refusals": []}
+            self.reads.append(f"{method} {path}")
+            if isinstance(self.crew, Exception):
+                raise self.crew
+            return self.crew
+
         self.stats = tmp_path / "stats"
         captured: dict = {}
         monkeypatch.setenv("AIMEAT_HOME", str(tmp_path / "home"))
         monkeypatch.setattr(run_stats, "stats_dir", lambda: self.stats)
         monkeypatch.setattr(ac, "_aimeat_call", call)
         monkeypatch.setattr(notify_tool, "_aimeat_call", call)
-        monkeypatch.setattr(ac, "_aimeat_rest", lambda _a, _m, path, *_x, **_k: {"refusals": []})
+        monkeypatch.setattr(ac, "_aimeat_rest", rest)
         monkeypatch.setattr(ac, "get_llm", lambda *a, **k: self.model)
         monkeypatch.setattr("crewaimeat.llm.report_road", lambda *_a: None)
         monkeypatch.setattr(ac, "run_crew_daemon", lambda *a, **k: captured.update(k))
@@ -116,9 +144,23 @@ class _Harness:
         monkeypatch.setattr(ac, "_serve_attach_bridge", lambda *_a: None)
         monkeypatch.setattr(ac, "ensure_serve", lambda **_k: {"port": 1})
         monkeypatch.setattr(ac, "_onboarding_state", lambda *_a: (True, 0))
-        ac.run_crew(crewspec_from_json(doc, owner="o"))
+        spec = crewspec_from_json(doc, owner="o")
+        if revision is not None:
+            self.publish(doc, revision)
+            monkeypatch.setattr(json_agent, "read_owner_key_strict", lambda *_a, **_k: self.stored)
+            spec.build_domain = json_agent.Definition(doc["agent_name"], doc, revision).build
+        ac.run_crew(spec)
         self.build = captured["build_crew"]
         self.liaison = Agent(role="liaison", goal="g", backstory="b", llm=self.model)
+
+    def publish(self, doc, revision):
+        """The definition as the node's own publish route stores it."""
+        self.stored = {"version": 1, "agent_name": doc["agent_name"], "doc": doc, "revision": revision}
+
+    def recent(self) -> list[dict]:
+        """The runs in the statistics record as it was last written to the node."""
+        [*_, last] = [p for p in self.payloads("aimeat_memory_write") if p["key"].endswith(".statistics.custom.runs")]
+        return last["value"]["recent"]
 
     def run(self, task=None):
         from contextlib import nullcontext
@@ -318,6 +360,98 @@ def test_a_refused_notification_is_tried_again_and_does_not_fail_the_run(monkeyp
     assert NOTE in h.published()
 
 
+# ---- who sends the notification -------------------------------------------------------------------
+
+NODE_TELLS = {"node_features": ["something_else", "tool_limit_notice"]}
+
+
+def _left(revision):
+    return {"by": "node", "revision": revision}
+
+
+def test_a_node_that_sends_the_notice_is_left_to_it(monkeypatch, tmp_path, probe):
+    """Every run of the revision says so: the node remembers what it told, the runtime does not."""
+    h = _Harness(monkeypatch, tmp_path, _doc(tool_limits={"probe": 2}), crew=NODE_TELLS, revision=7)
+    h.run()
+    h.run(dict(TASK, id="t2"))
+    assert [r["tool_limits_notice"] for r in h.recent()] == [_left(7), _left(7)]
+    assert [r["tool_limits"]["probe"]["refused"] for r in h.recent()] == [4, 4]
+    assert not h.payloads("aimeat_notify")
+    assert h.reads == ["GET /v1/agents/limited/crew"] * 2, "one read per run"
+    assert NOTE in h.published() and h.line()["outcome"] == "ok" and not h.payloads("aimeat_task_fail")
+
+
+@pytest.mark.parametrize(
+    "crew",
+    [
+        {"published": {}},
+        {"node_features": []},
+        {"node_features": "tool_limit_notice"},
+        {"ok": False, "error": {"code": "SCOPE_DENIED", "message": "This needs memory:read."}},
+        None,
+        RuntimeError("the tunnel is down"),
+    ],
+    ids=["older-node", "not-this-feature", "not-a-list", "refused", "no-answer", "raises"],
+)
+def test_without_the_node_s_word_the_runtime_tells_the_owner_itself(monkeypatch, tmp_path, probe, crew):
+    h = _Harness(monkeypatch, tmp_path, _doc(tool_limits={"probe": 2}), crew=crew, revision=7)
+    h.run()
+    assert h.reads and "tool_limits_notice" not in h.recent()[-1]
+    [notice] = h.payloads("aimeat_notify")
+    assert NOTE in notice["body"]
+    names = [n for n, _ in h.calls]
+    assert names.index("aimeat_notify") > names.index("aimeat_task_complete"), "after the task is closed"
+    assert h.line()["outcome"] == "ok" and not h.payloads("aimeat_task_fail")
+
+
+def test_a_run_without_a_revision_is_the_runtime_s_to_tell(monkeypatch, tmp_path, probe):
+    """The node notifies only for the live revision, so a definition without a number is never told there."""
+    h = _Harness(monkeypatch, tmp_path, _doc(tool_limits={"probe": 2}), crew=NODE_TELLS)
+    h.run()
+    assert "tool_limits_notice" not in h.recent()[-1] and len(h.payloads("aimeat_notify")) == 1
+
+
+def test_an_owner_the_runtime_has_told_is_not_told_again_by_the_node(monkeypatch, tmp_path, probe):
+    h = _Harness(monkeypatch, tmp_path, _doc(tool_limits={"probe": 2}), crew={}, revision=7)
+    h.run()
+    assert len(h.payloads("aimeat_notify")) == 1
+    h.crew = NODE_TELLS  # the node was updated between the runs
+    h.run(dict(TASK, id="t2"))
+    assert len(h.payloads("aimeat_notify")) == 1
+    assert not any("tool_limits_notice" in r for r in h.recent())
+
+
+def test_a_run_that_was_refused_nothing_asks_the_node_nothing(monkeypatch, tmp_path, probe):
+    h = _Harness(monkeypatch, tmp_path, _doc(tool_limits={"probe": 6}), crew=NODE_TELLS, revision=7)
+    h.run()
+    assert not h.reads and not h.payloads("aimeat_notify")
+    assert set(h.recent()[-1]) == {"at", "task", "path", "duration_s", "llm_requests", "tokens_total", "outcome"}
+    assert not {"tool_limits", "tool_limits_notice"} & set(h.line())
+
+
+def test_the_same_document_published_again_is_told_under_its_new_number(monkeypatch, tmp_path, probe):
+    doc = _doc(tool_limits={"probe": 2})
+    h = _Harness(monkeypatch, tmp_path, doc, crew=NODE_TELLS, revision=7)
+    h.run()
+    h.publish(doc, 8)
+    h.run(dict(TASK, id="t2"))
+    assert [r.get("tool_limits_notice") for r in h.recent()] == [_left(7), _left(8)]
+
+
+def test_a_run_that_failed_still_says_who_tells(monkeypatch, tmp_path, probe):
+    from crewaimeat import aimeat_crew as ac
+
+    h = _Harness(monkeypatch, tmp_path, _doc(tool_limits={"probe": 2}), crew=NODE_TELLS, revision=7)
+
+    def refuse(*_a, **_k):
+        raise RuntimeError("the close was refused")
+
+    monkeypatch.setattr(ac, "_make_complete_cb", lambda *_a, **_k: refuse)
+    with pytest.raises(RuntimeError, match="the close was refused"):
+        h.run()
+    assert h.line()["outcome"] == "error" and h.recent()[-1]["tool_limits_notice"] == _left(7)
+
+
 def test_a_message_s_reply_carries_the_note(monkeypatch, tmp_path, probe):
     h = _Harness(monkeypatch, tmp_path, _doc(tool_limits={"probe": 2}))
     h.run({"id": "msg-1", "title": "m", "description": "m", "_source": "message", "_original": {"id": "1"}})
@@ -379,8 +513,10 @@ def test_the_node_s_summary_shows_which_run_met_its_limit(tmp_path):
     with mock.patch.object(run_stats, "stats_dir", lambda: tmp_path):
         run_stats.record("a", "t1", path="model", timer=run_stats.Timer())
         run_stats.record("a", "t2", path="model", timer=run_stats.Timer(), tool_limits=met)
-        first, second = run_stats.rollup("a", root=tmp_path)["recent"]
+        run_stats.record("a", "t3", path="model", timer=run_stats.Timer(), tool_limits=met, tool_limits_notice=_left(3))
+        first, second, third = run_stats.rollup("a", root=tmp_path)["recent"]
     assert "tool_limits" not in first and second["tool_limits"] == met
+    assert "tool_limits_notice" not in second and third["tool_limits_notice"] == _left(3)
 
 
 def test_a_trial_says_it_too(monkeypatch, probe):

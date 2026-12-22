@@ -6,7 +6,10 @@ model and the tool's work are stubs. The offline tests (test_tool_limits.py) can
   - the owner's notifications hold ONE line after two runs;
   - an agent without `notifications:send` is refused the notification by the node, and its task still ends
     done: the refusal check of the completion does not see a call made after the close;
-  - the agent's statistics record on the node names the run that met the limit.
+  - the agent's statistics record on the node names the run that met the limit;
+  - for a definition PUBLISHED on the node, the NODE sends the notification, once per published revision, to
+    the owner of an agent that has no permission for it, and the runtime sends none. There the whole agent
+    runs as the fleet runs it (`run_json_agent`, its daemon and its answer to the publish's validation).
 
 Skips without an aimeat-protocol checkout (AIMEAT_PROTOCOL_DIR, else ../aimeat-protocol, `pnpm install`
 done): a fleet machine's test, not CI's.
@@ -17,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from contextlib import nullcontext
 from pathlib import Path
@@ -25,14 +29,16 @@ import pytest
 import requests
 from owner_login import register_owner
 from test_concierge_followup_live import _start_node
-from test_concierge_propose_live import _free_port, _kill, _token, connector_start
+from test_concierge_propose_live import AIMEAT_DIR, _free_port, _kill, _token, connector_start
 from test_concierge_propose_live import pytestmark as _live_marks
+
+from crewaimeat.runtime_features import FEATURES, FEATURES_ENV
 
 pytest.importorskip("crewai")
 pytestmark = _live_marks
 
 BASIC = ["memory:read", "memory:write", "task:read", "task:write"]
-AGENTS = {"limit-told": [*BASIC, "notifications:send"], "limit-quiet": BASIC}
+AGENTS = {"limit-told": [*BASIC, "notifications:send"], "limit-quiet": BASIC, "limit-left": BASIC}
 NOTE = "The limit for the tool probe was reached: 2 calls were made, 4 were not."
 
 
@@ -79,7 +85,10 @@ def scene(tmp_path_factory):
         os.environ["AIMEAT_HOME"] = str(s.home)
         from aimeat_crewai.mcp_client import ensure_serve
 
-        doc = ensure_serve(**connector_start(), env={**os.environ, "AIMEAT_HOME": str(s.home)}, start_timeout=120)
+        # What the runtime can do, as serve_guard starts the daemon: without `crew_def` the node says no
+        # crew runtime is there and publishes no definition.
+        env = {**os.environ, "AIMEAT_HOME": str(s.home), FEATURES_ENV: ",".join(FEATURES)}
+        doc = ensure_serve(**connector_start(), env=env, start_timeout=120)
         serve_pid = doc.get("pid")
         yield s
     finally:
@@ -93,10 +102,9 @@ def scene(tmp_path_factory):
             os.environ["AIMEAT_HOME"] = saved
 
 
-def _builder(monkeypatch, name: str):
-    """`run_crew`'s own per-task builder for a two-agent definition limited to two calls of `probe`."""
-    from aimeat_crewai.liaison_handle import LiaisonHandle, liaison_for
-    from crewai import Agent, BaseLLM
+def _stubs(monkeypatch):
+    """The model and the tool `probe`, the only parts of a run here that are not real. The model."""
+    from crewai import BaseLLM
     from crewai.tools import tool
 
     from crewaimeat import aimeat_crew as ac
@@ -124,12 +132,15 @@ def _builder(monkeypatch, name: str):
 
     model = _Model(model="stub")
     monkeypatch.setitem(crew_def.TOOL_REGISTRY, "probe", lambda _a, _c: [probe])
-    captured: dict = {}
     monkeypatch.setattr(ac, "get_llm", lambda *a, **k: model)
     monkeypatch.setattr("crewaimeat.llm.report_road", lambda *_a: None)
-    monkeypatch.setattr(ac, "run_crew_daemon", lambda *a, **k: captured.update(k))
     monkeypatch.setattr(ac, "_onboarding_state", lambda *_a: (True, 0))
-    doc = {
+    return model
+
+
+def _doc(name: str) -> dict:
+    """Two agents that share two calls of `probe`."""
+    return {
         "agent_name": name,
         "agents": [
             {"name": n, "role": f"role {n}", "goal": "g", "backstory": "b", "tools": ["probe"]} for n in ("A", "B")
@@ -140,7 +151,20 @@ def _builder(monkeypatch, name: str):
         ],
         "tool_limits": {"probe": 2},
     }
-    ac.run_crew(crew_def.crewspec_from_json(doc))
+
+
+def _builder(monkeypatch, name: str):
+    """`run_crew`'s own per-task builder for that definition, which has no revision: it is not published."""
+    from aimeat_crewai.liaison_handle import LiaisonHandle, liaison_for
+    from crewai import Agent
+
+    from crewaimeat import aimeat_crew as ac
+    from crewaimeat import crew_def
+
+    model = _stubs(monkeypatch)
+    captured: dict = {}
+    monkeypatch.setattr(ac, "run_crew_daemon", lambda *a, **k: captured.update(k))
+    ac.run_crew(crew_def.crewspec_from_json(_doc(name)))
     build = captured["build_crew"]
     liaison = Agent(role="liaison", goal="g", backstory="b", llm=model)
     return lambda task: build(task, liaison_for(build, LiaisonHandle(lambda: nullcontext(liaison)))).kickoff()
@@ -202,3 +226,93 @@ def test_an_agent_that_may_not_notify_still_ends_its_task_done(live, monkeypatch
     task = _run_a_task(live, "limit-quiet", _builder(monkeypatch, "limit-quiet"))
     assert task["status"] == "done", task
     assert len(_notices(live)) == before
+
+
+# ---- a published definition: the node sends the notification ---------------------------------------
+
+
+def _until(what: str, look, seconds: float = 60):
+    """The first true answer of `look`; the test fails when none came in time."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        found = look()
+        if found:
+            return found
+        time.sleep(0.5)
+    pytest.fail(f"{what}: not within {seconds:.0f} s")
+
+
+@pytest.mark.skipif(
+    AIMEAT_DIR is not None and not (AIMEAT_DIR / "src" / "services" / "crews" / "tool-limit-notice.ts").is_file(),
+    reason="the aimeat-protocol checkout predates the node's own tool-limit notice (3dc0d6c233)",
+)
+def test_the_node_tells_once_for_each_published_revision(live, monkeypatch):
+    from crewaimeat import aimeat_crew, json_agent, notify_tool
+    from crewaimeat.memory_tools import read_owner_key
+
+    name = "limit-left"
+    _stubs(monkeypatch)
+    own: list = []  # what the runtime itself tried to send
+    monkeypatch.setattr(notify_tool, "_aimeat_call", lambda *a, **_k: own.append(a))
+    url = f"{live.base}/v1/agents/{name}"
+
+    def publish() -> int:
+        """The owner's Publish button: the agent's own runtime validates, and the node numbers it."""
+
+        def ask():
+            r = requests.post(f"{url}/crew/publish", headers=live.headers, json={"doc": _doc(name)}, timeout=60)
+            if r.ok:
+                return r.json()["data"]["revision"]
+            print("publish not taken yet:", r.text[:300])  # the agent's listener is still starting
+            return None
+
+        return _until("the publish", ask)
+
+    def run_one() -> str:
+        r = requests.post(f"{url}/tasks", headers=live.headers, json={"title": "Look", "description": "it"}, timeout=20)
+        assert r.ok, r.text
+        data = r.json()["data"]
+        tid = (data.get("task") or data)["id"]
+
+        def status():
+            got = requests.get(f"{url}/tasks/{tid}", headers=live.headers, timeout=20).json()["data"]
+            state = (got.get("task") or got)["status"]
+            return state if state in ("done", "failed") else None
+
+        return _until("the task", status)
+
+    def runs() -> list[dict]:
+        """The runs that met their limit; the agent's onboarding task is a line there too."""
+        recent = (read_owner_key(name, aimeat_crew._stats_key(name)) or {}).get("recent") or []
+        return [r for r in recent if "tool_limits" in r]
+
+    def told() -> list[dict]:
+        return [n for n in _notices(live) if name in json.dumps(n)]
+
+    stop = threading.Event()
+    agent = threading.Thread(target=json_agent.run_json_agent, args=(name,), kwargs={"stop_event": stop}, daemon=True)
+    agent.start()
+    try:
+        first = publish()
+        states = [run_one(), run_one()]
+        _until("both runs in the statistics", lambda: len(runs()) == 2)
+        _until("the node's notification", told)
+        time.sleep(3)  # a second one would have come by now: the node writes it right after the record
+        after_two = told()
+        second = publish()
+        states.append(run_one())
+        _until("the third run in the statistics", lambda: len(runs()) == 3)
+        _until("the second revision's notification", lambda: len(told()) > 1)
+        time.sleep(3)
+        after_three = told()
+    finally:
+        stop.set()
+        agent.join(timeout=60)
+    marks = [r.get("tool_limits_notice") for r in runs()]
+    print("\nMEASURED", {"states": states, "marks": marks, "notices": after_three, "own": own})
+
+    assert states == ["done", "done", "done"]
+    assert second == first + 1, "the same document, a new number"
+    assert marks == [{"by": "node", "revision": n} for n in (first, first, second)]
+    assert len(after_two) == 1 and len(after_three) == 2
+    assert not own, "the runtime sent nothing of its own"

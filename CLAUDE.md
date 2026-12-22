@@ -281,9 +281,16 @@ status cells, append decisions), so the two sides stay synced without drifting p
   run and the model is told to finish with what it has; the run is NOT failed for it. The person is told in
   code: under the published result and a message's reply, in the task's closing words (the only place for
   it when the result is JSON), in the run's statistics (`tool_limits: {id: {limit, used, refused}}`), and
-  in the owner's notifications once for a definition, no email, which needs `notifications:send` and is
-  sent AFTER the close, because the completion fails a task for a refused call. The note never goes into
-  the task's output: `required_outcome` reads that. No default. Spec doc-mxjmoayizfx0 section 12.
+  in the owner's notifications once, no email. **ONE side sends that notification.** The node does when its
+  `GET /v1/agents/<name>/crew` lists `tool_limit_notice` in `node_features`: the run carries
+  `tool_limits_notice: {"by": "node", "revision": N}` beside `tool_limits`, and the runtime sends none, so
+  the agent needs no permission (`Limits.left_to_node`, before the statistics line). In every other case
+  (an older node, a failed read, a definition without a revision) the runtime sends its own, once for a
+  definition; that needs `notifications:send` and goes AFTER the close, because the completion fails a task
+  for a refused call. N is the revision of the document the run was built from, and the node tells only
+  about the live one, so `json_agent.Definition` follows the number also when a publish changed nothing.
+  The note never goes into the task's output: `required_outcome` reads that. No default. Spec
+  doc-mxjmoayizfx0 section 12.
 - **A definition agent's browser is fenced by what the browser can do, not by what the model is
   told (2026-10-13).** The tool id `browser` needs the definition's top-level `browser_domains`, 1 to
   20 hostnames and nothing but hostnames; either one without the other is refused. It is

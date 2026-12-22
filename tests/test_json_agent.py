@@ -158,6 +158,52 @@ def test_a_new_revision_is_picked_up_on_the_next_build(node):
     assert reported[-1]["value"]["ok"] is True
 
 
+def test_the_same_document_under_a_new_number_moves_the_revision(node):
+    """The node numbers every publish, also one that changed nothing. An agent that kept the old number
+    would leave its runs to a revision that is no longer live, and the node tells the owner only about the
+    live one (crewaimeat.tool_limits)."""
+    live = ja.Definition("node-agent", DOC_V1, 3)
+    node["value"] = _envelope(DOC_V1, revision=4)
+
+    assert live.refresh() == DOC_V1 and live.revision == 4
+    [status] = [w["value"] for w in node["writes"] if w["tool"] == "aimeat_memory_write"]
+    assert status["revision"] == 4 and status["ok"] is True
+
+    live.refresh()
+    assert len(node["writes"]) == 1, "nothing changed, nothing to report"
+
+
+def test_a_run_s_limits_know_the_revision_they_were_built_from(node, monkeypatch):
+    """The number of the document the run got, and the last good one's when the new one is broken."""
+    from types import SimpleNamespace
+
+    limited = {**DOC_V1, "tool_limits": {"web": 1}}
+    monkeypatch.setattr(ja, "validate_crew_doc", lambda doc: ["broken"] if doc.get("broken") else [])
+    built: list = []
+
+    def _build(doc, ctx):
+        built.append(doc)
+        ctx.tool_limits = SimpleNamespace(revision=None) if doc.get("tool_limits") else None
+        return [], []
+
+    monkeypatch.setattr(ja, "build_domain_from_json", _build)
+    live = ja.Definition("node-agent", limited, 3)
+
+    def revision_of_the_next_run():
+        ctx = SimpleNamespace(tool_limits=None)
+        live.build(ctx)
+        return ctx.tool_limits and ctx.tool_limits.revision
+
+    node["value"] = _envelope(limited, revision=4)
+    assert revision_of_the_next_run() == 4
+    node["value"] = _envelope({**limited, "broken": True}, revision=5)
+    assert revision_of_the_next_run() == 4 and built[-1] == limited
+    node["value"] = _envelope(limited)  # published without a number
+    assert revision_of_the_next_run() is None
+    node["value"] = _envelope(DOC_V1, revision=6)  # no limits, nothing to mark
+    assert revision_of_the_next_run() is None and live.revision == 6
+
+
 def test_a_broken_publish_does_not_take_the_agent_down(node, capsys):
     """Somebody saves a typo. The agent keeps running yesterday's definition and says why — going
     dark would be the worse outcome, and the tab needs the reason, not just the old number."""

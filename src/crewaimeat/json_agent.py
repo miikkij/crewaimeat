@@ -157,17 +157,39 @@ def report_runtime(agent_name: str, *, revision: Any, ok: bool, errors: list[str
         print(f"[{agent_name}] could not report runtime status: {type(exc).__name__}: {exc}", file=sys.stderr)
 
 
+def _build_from(doc: dict, revision: int | None, ctx: Any) -> tuple[list, list]:
+    """One run's crew. Its tool limits get the number of the document it was built from, which is what a
+    run that leaves the owner's notification to the node names (crewaimeat.tool_limits)."""
+    crew = build_domain_from_json(doc, ctx)
+    if getattr(ctx, "tool_limits", None) is not None:
+        ctx.tool_limits.revision = revision
+    return crew
+
+
 class Definition:
     """The agent's current definition, re-read per task, with the last good one kept as the floor."""
 
     def __init__(self, agent_name: str, doc: dict, revision: Any = None) -> None:
         self.agent_name = agent_name
-        self.doc = doc
-        self.revision = revision
+        # ONE tuple, replaced whole: a publish wake refreshes in another thread than the one that builds
+        # a run, and a run must never carry the number of a document it was not built from.
+        self._held: tuple[dict, Any] = (doc, revision)
+
+    @property
+    def doc(self) -> dict:
+        return self._held[0]
+
+    @property
+    def revision(self) -> Any:
+        return self._held[1]
 
     def refresh(self) -> dict:
         """The definition to build from — fresh when the node answers with a valid one, last-good
         otherwise. Reports every outcome, because "still on revision 3" is only useful with a why."""
+        return self._refreshed()[0]
+
+    def _refreshed(self) -> tuple[dict, Any]:
+        """`refresh`, with the revision that belongs to the document."""
         try:
             doc, revision = load_def(self.agent_name)
         except CrewDocError as exc:
@@ -181,7 +203,7 @@ class Definition:
                 file=sys.stderr,
             )
             report_runtime(self.agent_name, revision=self.revision, ok=False, errors=errs)
-            return self.doc
+            return self._held
         except MemoryReadRefused as exc:
             # A permission the agent lost, not a tunnel blip and not a bad document: the floor holds,
             # and the tab is told WHY, because the owner is the one who can end it.
@@ -191,21 +213,22 @@ class Definition:
                 file=sys.stderr,
             )
             report_runtime(self.agent_name, revision=self.revision, ok=False, errors=[str(exc)])
-            return self.doc
+            return self._held
         except Exception as exc:  # noqa: BLE001 — transport, not content: same floor, different reason
             print(
                 f"[{self.agent_name}] could not read {registry_key(self.agent_name)} "
                 f"({type(exc).__name__}: {exc}); staying on revision {self.revision}.",
                 file=sys.stderr,
             )
-            return self.doc
-        if doc != self.doc:
+            return self._held
+        held_doc, held_revision = self._held
+        self._held = (doc, revision)
+        if doc != held_doc:
             print(
                 f"[{self.agent_name}] definition CHANGED on the node "
-                f"(revision {self.revision} -> {revision}) — this task uses the new one.",
+                f"(revision {held_revision} -> {revision}) — this task uses the new one.",
                 file=sys.stderr,
             )
-            self.doc, self.revision = doc, revision
             # The profile can change with the definition, and a stale one would keep routing the new
             # crew to the old model — the kind of wrong that produces plausible output.
             from crewaimeat import llm as _llm
@@ -214,10 +237,17 @@ class Definition:
             _llm.set_doc_profile(self.agent_name, doc.get("llm_profile"))
             llm_road.note_definition(self.agent_name, revision)
             report_runtime(self.agent_name, revision=revision, ok=True)
-        return self.doc
+        elif revision != held_revision:
+            # The same document published again: the node numbers every publish, and the old number is no
+            # longer the live one.
+            from crewaimeat import llm_road
+
+            llm_road.note_definition(self.agent_name, revision)
+            report_runtime(self.agent_name, revision=revision, ok=True)
+        return doc, revision
 
     def build(self, ctx: Any) -> tuple[list, list]:
-        return build_domain_from_json(self.refresh(), ctx)
+        return _build_from(*self._refreshed(), ctx)
 
 
 STAGED_DIR = "crew_defs"  # where the forge leaves a definition for its agent to publish on first start
@@ -495,7 +525,7 @@ def _wait_for_definition(agent_name: str, overrides: dict) -> bool:
 
     def _build(ctx: Any) -> tuple[list, list]:
         try:
-            doc, _revision = load_def(agent_name)
+            doc, revision = load_def(agent_name)
         except CrewDocError as exc:
             # MemoryReadRefused and a transport failure are not caught: the daemon fails or retries the
             # task with them, as it does for any other build.
@@ -505,7 +535,7 @@ def _wait_for_definition(agent_name: str, overrides: dict) -> bool:
             print(f"[{agent_name}] task {tid} not run: {reason}", file=sys.stderr)
             return [], []  # no domain task: the run is closed in code, and the noted outcome fails it
         _published()
-        return build_domain_from_json(doc, ctx)
+        return _build_from(doc, revision, ctx)
 
     def _on_record(event: Any) -> None:
         if str((event or {}).get("type") or "") != "crew.def_updated":
