@@ -71,8 +71,8 @@ A release starts from `0 to do`. Run it again at the end: new versions come out 
 1. `ruff check`, `ruff format --check`, `crewaimeat doctor --strict`.
 2. The offline suite in six parallel pytest processes, each with its own `--basetemp` and
    `CREWAIMEAT_TEST_FAILURE_LOG`, the files given as `@list.txt` (a file name on the command line that says
-   serve and connect turns a process test red); the live suites in four, with `AIMEAT_PROTOCOL_DIR` set. A skipped test is
-   named in the report.
+   serve and connect turns a process test red). The live suites in four, with `AIMEAT_PROTOCOL_DIR` set. A
+   skipped test is named in the report.
 3. For the desktop app, on a throwaway local node and never on aimeat.io: connect the computer, make an agent,
    approve it, let it run once, and look at the pages in a browser in both languages.
 4. After the push: CI, CodeQL and Scorecard green on that commit.
@@ -84,7 +84,8 @@ A release starts from `0 to do`. Run it again at the end: new versions come out 
 - A lock change that reached `main`: in the same session `component_set` on `crewaimeat` in the
   tietoturvakartta app with every `name = version`, then `cve_scan` with `dry` first. Else the daily security
   round reopens advisories that are already fixed.
-- This skill or another one in `skills/` changed: publish it to the owner's registry again.
+- A skill that is also in the owner's registry changed (`skills/README.md` says which): publish it there again.
+  This one stays in the repository: it works only here.
 
 ## 6. Hand over
 
