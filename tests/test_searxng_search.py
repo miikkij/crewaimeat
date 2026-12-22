@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pytest
 
+from crewaimeat import ddg_search as ds
 from crewaimeat import searxng_search as ss
 
 REFUSED = [["brave", "Suspended: too many requests"], ["duckduckgo", "CAPTCHA"], ["startpage", "Suspended: CAPTCHA"]]
@@ -26,12 +27,17 @@ def search(monkeypatch):
             return answer
 
     monkeypatch.setattr(ss.requests, "get", lambda *a, **k: _Resp())
+    monkeypatch.setattr(ss, "backup_results", lambda *a: asked.append(a) or list(backup))
+    asked: list = []
+    backup: list = []
 
-    def run(results=(), unresponsive=(), **kw) -> str:
+    def run(results=(), unresponsive=(), yahoo=(), **kw) -> str:
+        backup[:] = yahoo
         answer.clear()
         answer.update(results=list(results), unresponsive_engines=list(unresponsive))
         return ss.SearxngSearchTool()._run("managed IT services", **kw)
 
+    run.asked = asked
     yield run
     ss._ROW.clear()
 
@@ -99,3 +105,102 @@ def test_only_results_are_kept_for_a_repeat(search):
 @pytest.mark.parametrize("odd", [None, [], ["brave"], [["brave"]], [[None, None]]])
 def test_an_unknown_shape_of_the_field_does_not_break_the_search(search, odd):
     assert "no results found" in search(unresponsive=odd or ())
+
+
+# ── a blocked search is asked once from Yahoo ───────────────────────────────────────────────
+
+
+def test_a_blocked_search_gives_yahoos_results_and_says_so(search):
+    out = search(unresponsive=REFUSED, yahoo=[HIT], language="fi", time_range="week", max_results=3)
+    assert out.startswith("Web search results for") and "https://acme.example" in out
+    assert "backup search on Yahoo only" in out
+    assert search.asked == [("managed IT services", 3, "general", "fi", "week")], "asked once, as the agent asked"
+
+
+def test_blocked_says_that_yahoo_gave_nothing_either(search):
+    out = search(unresponsive=REFUSED)
+    assert out.startswith(ss.BLOCKED) and "Yahoo gave nothing" in out and len(search.asked) == 1
+
+
+def test_yahoo_is_asked_only_when_the_search_was_blocked(search):
+    search(results=[HIT], unresponsive=REFUSED)
+    search()
+    search(unresponsive=[["reuters", "HTTP error"]])
+    assert search.asked == []
+
+
+def test_results_from_yahoo_start_the_count_again(search):
+    for _ in range(ss.ENOUGH_BLOCKED - 1):
+        search(unresponsive=REFUSED)
+    search(unresponsive=REFUSED, yahoo=[HIT])
+    assert "Finish with" not in search(unresponsive=REFUSED)
+
+
+class _Ddgs:
+    calls: list = []
+    rows: list | Exception = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def _answer(self, kind, query, **kw):
+        _Ddgs.calls.append((kind, query, kw))
+        if isinstance(_Ddgs.rows, Exception):
+            raise _Ddgs.rows
+        return _Ddgs.rows
+
+    def text(self, query, **kw):
+        return self._answer("text", query, **kw)
+
+    def news(self, query, **kw):
+        return self._answer("news", query, **kw)
+
+
+@pytest.fixture
+def ddgs(monkeypatch):
+    _Ddgs.calls, _Ddgs.rows = [], []
+    monkeypatch.setattr(ds, "_ddgs", lambda: _Ddgs)
+    return _Ddgs
+
+
+def test_the_backup_is_one_request_to_yahoo(ddgs):
+    ddgs.rows = [{"title": " Acme ", "href": "https://acme.example", "body": "IT"}]
+    got = ds.backup_results("it-palvelut", 5, "general", "fi", "week")
+    assert got == [{"title": "Acme", "url": "https://acme.example", "content": "IT"}]
+    want = {"region": "fi-fi", "timelimit": "w", "max_results": 5, "backend": "yahoo"}
+    assert ddgs.calls == [("text", "it-palvelut", want)]
+
+
+def test_the_backup_asks_yahoo_news_for_news(ddgs):
+    ds.backup_results("talous", 5, "news")
+    assert [c[0] for c in ddgs.calls] == ["news"]
+
+
+def test_a_paid_link_is_not_a_result(ddgs):
+    ddgs.rows = [
+        {"title": "Ad", "href": "https://www.bing.com/aclick?ld=x"},
+        {"title": "A", "href": "https://a.example"},
+    ]
+    assert [r["url"] for r in ds.backup_results("q", 1)] == ["https://a.example"]
+
+
+def test_the_backup_never_raises(ddgs):
+    ddgs.rows = RuntimeError("No results found.")
+    assert ds.backup_results("q", 5) == []
+
+
+def test_without_yahoo_in_ddgs_nobody_is_asked(ddgs, monkeypatch):
+    """ddgs takes an engine it does not have as 'any engine', which would ask the ones that refuse us."""
+    from ddgs.engines import ENGINES
+
+    monkeypatch.setitem(ENGINES, "text", {k: v for k, v in ENGINES["text"].items() if k != "yahoo"})
+    assert ds.backup_results("q", 5) == [] and ddgs.calls == []
+
+
+def test_the_ddgs_we_install_has_yahoo():
+    from ddgs.engines import ENGINES
+
+    assert ds.BACKUP in ENGINES["text"] and ds.BACKUP in ENGINES["news"]

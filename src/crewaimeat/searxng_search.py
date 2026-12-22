@@ -12,6 +12,9 @@ questions in new words. An empty answer while an engine refused now starts with 
 Not every engine that failed is in the field: Bing and Google gave nothing that day and were not named.
 So one refusal is enough to say BLOCKED; "all of them refused" would never have been true.
 
+A BLOCKED SEARCH IS ASKED ONCE FROM YAHOO (``ddg_search.backup_results``; the owner's decision,
+2026-12-22) before the agent hears BLOCKED, and the answer says when its results came from there.
+
 THE TOOL NEVER STOPS SEARCHING BY ITSELF. Blocks come and go: in the logs of 49 runs (1200 answers with
 results, 1595 empty) a stop after 5 empty answers in a row would have lost up to 42 % of the good ones,
 after 10 18 %, after 15 7 %. So the advice to finish comes at ENOUGH_BLOCKED, and it is advice.
@@ -35,6 +38,8 @@ from collections.abc import Callable
 import requests
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field
+
+from crewaimeat.ddg_search import backup_results
 
 # The first words of the answer to a search the engines refused. A test holds them.
 BLOCKED = "[Web Search] BLOCKED:"
@@ -71,18 +76,23 @@ def _failed_engines(data: dict) -> list[tuple[str, str]]:
     ]
 
 
+def _refused(data: dict) -> bool:
+    """Whether an engine turned this search away."""
+    return any(word in why.lower() for _name, why in _failed_engines(data) for word in _REFUSALS)
+
+
 def nothing_came(data: dict, query: str, category: str) -> str:
-    """What to tell the agent when SearXNG's answer holds no result: blocked, or nothing there."""
-    failed = _failed_engines(data)
-    named = ", ".join(f"{name} ({why})" for name, why in failed)
-    if not any(word in why.lower() for _name, why in failed for word in _REFUSALS):
+    """What to tell the agent when no result came: blocked (and Yahoo gave nothing either), or nothing there."""
+    named = ", ".join(f"{name} ({why})" for name, why in _failed_engines(data))
+    if not _refused(data):
         _in_a_row(category, False)
         return f"[Web Search] no results found for {query!r}." + (f" Did not answer: {named}." if named else "")
     row = _in_a_row(category, True)
     said = (
-        f"{BLOCKED} the search for {query!r} was refused by {named}. It is not known whether there are "
-        "results, so never report this as nothing found. The same question in other words meets the same "
-        "block: go on to your next question, or open a page whose address you know."
+        f"{BLOCKED} the search for {query!r} was refused by {named}, and the backup search on Yahoo gave nothing. It is not known whether there are "
+        "results, so never report this as nothing found. Do not try the question in new words one after "
+        "another: go on to your next question, or open a page whose address you know. A block can pass, so "
+        "ask this once more later if you still need it."
     )
     if row >= ENOUGH_BLOCKED:
         said += (
@@ -150,12 +160,16 @@ class SearxngSearchTool(BaseTool):
             if len(results) >= max_results:
                 break
 
+        note = ""
+        if not results and _refused(data):
+            results = backup_results(query, max_results, categories, language, time_range)
+            note = " From the backup search on Yahoo only, because the usual sources refused this search."
         if not results:
             return nothing_came(data, query, categories)
         _in_a_row(categories, False)
 
         # Readable, citation-friendly block the agent can use directly.
-        lines = [f'Web search results for "{query}" ({len(results)}):', ""]
+        lines = [f'Web search results for "{query}" ({len(results)}):{note}', ""]
         for i, res in enumerate(results, 1):
             snippet = res["content"] or "(no snippet)"
             lines.append(f"{i}. {res['title']}\n   URL: {res['url']}\n   {snippet}")
