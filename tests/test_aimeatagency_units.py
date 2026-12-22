@@ -664,3 +664,14 @@ def test_validator_lines_reach_the_person_as_a_sentence_and_a_reference():
     err = res["errors"][0]
     assert not res["ok"] and err.startswith("määritelmä ei läpäissyt tarkistusta") and "[ref:" in err
     assert problems.detail(err.split("[ref:")[1].rstrip("]"))["type"] == "ValidationError"
+
+
+def test_a_new_agent_is_held_to_finished_text_and_a_change_is_not_touched():
+    """The default model leaves "[Etunimi]" in a message unless the task says otherwise: code says it."""
+    raw = json.dumps({**_VALID, "tags": ["Määräajat", "viikko raportti"]}, ensure_ascii=False)
+    new = author.author("uutiset", "x", lang="fi", call=lambda p: raw)
+    assert new["ok"] and new["attempts"] == 1, new["errors"]
+    assert new["doc"]["tasks"][-1]["expected_output"].endswith(author.FINISHED["fi"])
+    assert new["doc"]["tags"][:2] == ["maaraajat", "viikko-raportti"]
+    again = author.author("uutiset", "x", lang="fi", current=_VALID, call=lambda p: raw)
+    assert again["doc"]["tasks"][-1]["expected_output"] == "Three sentences."

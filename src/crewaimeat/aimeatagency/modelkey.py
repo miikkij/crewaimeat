@@ -29,8 +29,8 @@ import requests
 
 from crewaimeat.aimeatagency import engine, node, paths, problems, store
 
-DEFAULT_MODEL = "deepseek/deepseek-v4-pro"  # the owner's choice for this app, 2026-09-18
-SUGGESTED = ("deepseek/deepseek-v4-pro", "deepseek/deepseek-v4.1-flash", "qwen/qwen4-35b-a3b")
+DEFAULT_MODEL = "qwen/qwen4-35b-a3b"  # the owner's choice for this app, 2026-12-22
+SUGGESTED = ("qwen/qwen4-35b-a3b", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro")
 MODELS_URL = "https://openrouter.ai/api/v1/models"
 EXCHANGE_URL = "https://openrouter.ai/api/v1/auth/keys"
 AUTH_URL = "https://openrouter.ai/auth"

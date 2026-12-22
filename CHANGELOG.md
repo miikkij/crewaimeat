@@ -52,9 +52,11 @@ daemons import the modules at start. `git log` has the measurement behind each e
   to AIMEAT first, with one approval in the browser, and is listed there at once. Agents approved for it
   arrive by themselves, whether they were made in the app or anywhere else (7 s on a local node). The
   model's key is looked for in AIMEAT after the sign-in; without one the person picks AIMEAT's key page or
-  gets a key from OpenRouter by signing in there, and the model in use is shown and can be changed. Who
-  pays never changes by itself. Every slow step shows what is happening, its running time and how long the
-  model usually takes, and can be cancelled. An agent's name is corrected while it is typed. The engine
+  gets a key from OpenRouter by signing in there, and the model in use is shown and can be changed. With a
+  key on this computer the default is `qwen/qwen4-35b-a3b` (the owner's choice: an agent is written in about
+  14 s instead of 37 s with `deepseek/deepseek-v4-pro`), and every new agent is told in code to give
+  finished text without blanks or claims nobody gave it. Who pays never changes by itself. Every slow step
+  shows what is happening, its running time and how long the model usually takes, and can be cancelled. An agent's name is corrected while it is typed. The engine
   (the AIMEAT connector and what it needs) follows npm by itself, once a day and when no agent is working,
   and a version that does not connect is taken back. Stopping and starting an agent restarts nothing. An
   agent's cost no longer shows the sum of all agents, and times are the computer's own. An update replaces

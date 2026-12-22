@@ -12,7 +12,9 @@ The person never sees JSON: `summary()` turns a definition into plain sentences,
 from __future__ import annotations
 
 import json
+import re
 import time
+import unicodedata
 from collections.abc import Callable
 from typing import Any
 
@@ -30,7 +32,14 @@ def _prompt(name: str, description: str, lang: str, *, current: dict | None, err
         "language of each request unless the description says otherwise. They read each agent's role and "
         "goal and each task's expected_output before they approve the agent, so write those in "
         f"{'Finnish' if lang == 'fi' else 'English'}, in plain words. A role is a job title of one to four "
-        f"words, such as {'Uutisten kokoaja' if lang == 'fi' else 'News collector'}.",
+        f"words, such as {'Uutisten kokoaja' if lang == 'fi' else 'News collector'}."
+        + (" Write Finnish with its own letters (ä, ö)." if lang == "fi" else ""),
+        # Both rules were measured with the default model (2026-12-22): for one short e-mail it made three
+        # agents in a row, 66 s a run, and told them to mark what was not given as "[fill in: ...]".
+        "Use ONE agent with ONE task. Add another only when a step needs a tool the writing does not, such "
+        "as searching the web before writing. Checking and polishing belong to the one who writes.",
+        "What the request does not give is left out of the result. Never tell an agent to mark it, list it, "
+        "ask about it or leave a blank for it.",
     ]
     if current is not None:
         parts += [
@@ -51,10 +60,39 @@ def _prompt(name: str, description: str, lang: str, *, current: dict | None, err
     return "\n\n".join(parts)
 
 
+# What every new agent's answer is held to, added in code to its last task. Measured 2026-12-22 with
+# qwen/qwen4-35b-a3b, the app's default model: without it six messages of six came back with a blank such as
+# "[Etunimi]" and a news text with claims nobody gave it; with it no blank in twelve answers.
+FINISHED = {
+    "fi": "Valmis teksti, jonka voi käyttää sellaisenaan. Nimi tai tieto, jota ei annettu, jätetään pois. "
+    "Tekstissä on vain se, mitä pyynnössä ja lähteissä sanotaan.",
+    "en": "The text is finished and can be used as it is. A name or a fact that was not given is left out. "
+    "It says only what the request and the sources say.",
+}
+
+
+def _finished(doc: dict, lang: str) -> dict:
+    tasks = doc.get("tasks")
+    last = tasks[-1] if isinstance(tasks, list) and tasks else None
+    said = last.get("expected_output") if isinstance(last, dict) else None
+    if not isinstance(said, str) or not said.strip():  # the validator says what is wrong with it
+        return doc
+    rule = FINISHED.get(lang, FINISHED["en"])
+    if rule in said:
+        return doc
+    return {**doc, "tasks": [*tasks[:-1], {**last, "expected_output": f"{said.rstrip()} {rule}"}]}
+
+
+def _tag(t: str) -> str:
+    """The instance's tag letters: "Määräajat" is `maaraajat`, which is no reason for a second model call."""
+    plain = unicodedata.normalize("NFKD", t.strip().lower()).encode("ascii", "ignore").decode()
+    return re.sub(r"\s+", "-", plain)
+
+
 def _normalize(doc: dict, name: str) -> dict:
     doc = dict(doc)
     doc["agent_name"] = name
-    tags = [t for t in (doc.get("tags") or []) if isinstance(t, str)]
+    tags = [_tag(t) for t in (doc.get("tags") or []) if isinstance(t, str) and _tag(t)]
     if "role.task-runner" not in tags:
         tags.append("role.task-runner")
     doc["tags"] = tags
@@ -113,6 +151,8 @@ def author(
             _log(name, attempt, model, t0, f"not JSON ({len(raw or '')} chars)")
             continue
         doc = _normalize(doc, name)
+        if current is None:  # a change keeps everything the person did not ask to change
+            doc = _finished(doc, lang)
         errors = validate_crew_doc(doc)
         _log(name, attempt, model, t0, "valid" if not errors else f"{len(errors)} validation error(s)")
         if len(errors) < best[0]:
