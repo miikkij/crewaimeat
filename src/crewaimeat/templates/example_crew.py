@@ -11,8 +11,8 @@ progress — all verified end-to-end. Keep your edits to build_domain and let th
 scaffold do the rest (background: SCAFFOLD_CANON.md).
 
 Prerequisites (see the project README / setup guide):
-  - `aimeat connect --url https://aimeat.io --owner <you>` --agent <AGENT_NAME>
-    then approve it in the dashboard.
+  - `uv run crewaimeat add <AGENT_NAME> --purpose "<what it is for>"`, then approve it at the
+    address it prints (a computer's first agent also takes `--owner <you>`).
   - An OPENROUTER_API_KEY in .env. Model via OPENROUTER_MODEL:
       * testing / free:  openrouter/owl-alpha  (the scaffold tolerates its hiccups)
       * fast / reliable: a paid model (e.g. a strong Opus/Sonnet tier) — "works first try"
@@ -31,7 +31,11 @@ from crewaimeat.aimeat_crew import BuildContext, CrewSpec, run_crew
 from crewaimeat.crew import _web_tools  # Tavily web search if TAVILY_API_KEY is set, else []
 
 # === CUSTOMIZE 1: your AIMEAT agent identity =============================== #
-AGENT_NAME = "my-crew"  # must match `aimeat connect --agent ...`
+AGENT_NAME = "my-crew"  # the agent's name on AIMEAT; `crewaimeat add <name>` makes it
+
+# The AIMEAT tools your agents call, by tool id (crewaimeat.agent_scopes.TOOL_NEEDS: "memory", "workspace",
+# "schedule", ...). The agent's permissions are counted from this list. Web search asks for none.
+TOOLS = []
 
 
 # === CUSTOMIZE 2: your domain agents + tasks ============================== #

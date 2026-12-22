@@ -493,10 +493,12 @@ edition shipped with 21 articles and no front page. `write-a`/`write-b`/`editori
 - The fleet host **auto-discovers every `crews/*_crew.py`** (that has a `run()`) — no roster to edit.
   A leading underscore parks a crew: `crews/_foo_crew.py` is skipped (`forge._crew_files`, why the
   `_aimeat_*` crews are dormant). So "add a crew file" ≠ "agent is live".
-- Two things make it live, not just present: (1) **register once** —
-  `npx aimeat@latest connect --url https://aimeat.io --owner <owner> --agent <name>`
-  — and approve the one-time device flow (its token lands in the shared `serve.json`); (2) **restart the
-  fleet** (`scripts/start_fleet.ps1`) so it attaches to the ONE shared loopback serve daemon. WHERE it
+- One command makes it live: `uv run crewaimeat add <name>` (`crewaimeat.add_agent`, 2026-12-22). It counts
+  the permissions from the crew file (`TOOLS`; a file that names none is refused, never guessed), proposes
+  the agent with `crew_file: true` through an agent already connected here, prints the address where the
+  OWNER approves it and waits until the running connector has taken it on: no restart. A word the proposer
+  does not hold is left out and named. Only the FIRST agent of a connector home is registered with
+  device authorization (`aimeat connect`), because nothing there can propose it. WHERE it
   runs is the node's `run_mode` (the owner's setting): `spawn` → the spawner parks it and starts one
   worker process per wake (the whole fleet here is spawn); otherwise → a THREAD in `fleet_host`. Only
   APPROVED agents come online. The whole-fleet host leaves out a crew whose agent has no credential in

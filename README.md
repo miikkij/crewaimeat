@@ -126,6 +126,7 @@ The hard floor is **3.13.4**: below it a task can be created and never wake a sp
 | Install or update everything | `uv sync` |
 | Run the reference crew | `uv run python -m crewaimeat.research_crew` |
 | Scaffold a new crew | `uv run crewaimeat new-crew <name>` |
+| Make a crew file's agent (one approval, no restart) | `uv run crewaimeat add <name>` |
 | Create an agent whose crew lives on the node | `uv run crewaimeat new-json-agent <name>` |
 | Try a JSON crew def once, registering nothing | `uv run crewaimeat try crew_defs/joker.json --prompt "..."` |
 | Run spawn-mode agents on demand | `uv run crewaimeat spawner` |
@@ -186,7 +187,13 @@ uv run python scripts/check_models.py --quick  # skip the slow search-crew test
 uv run crewaimeat new-crew support-bot     # or `crewaimeat new-crew ...` in an activated venv
 ```
 
-This writes `crews/support_bot_crew.py` from the template, sets the agent name, and prints the next steps (register on AIMEAT, set up `.env`, fill in `build_domain`, run). You edit only `build_domain`.
+This writes `crews/support_bot_crew.py` from the template, sets the agent name, and prints the next steps (set up `.env`, fill in `build_domain`, make the agent, run). You edit `build_domain`, and name the AIMEAT tools it uses in `TOOLS`.
+
+```bash
+uv run crewaimeat add support-bot --purpose "Answers customers' support questions"
+```
+
+This makes the agent. It counts the permissions from the crew file's `TOOLS`, proposes the agent through one that is already connected on this computer, prints the address where you approve it, and waits until the computer's connector has taken it on. A running fleet picks it up by itself: no restart. The fleet or `npx aimeat@latest connect serve --http` has to be running. A proposal cannot ask for more than its proposer holds, so a permission left out is named, and you add it on the agent's page. The first agent of a computer has nobody to propose it: `add` registers it with a code, as in the Quickstart, and takes `--owner <your-aimeat-account>`. If you do not approve within 15 minutes, the proposal keeps waiting and the same command waits for it again (`--wait <minutes>`, `--no-wait`).
 
 To have an assistant do it, paste `CREW_AUTHORING_PROMPT.md` into Claude Code or Copilot. It interviews you about the crew's purpose and generates the file from the template.
 

@@ -26,12 +26,12 @@ You are helping me create a new **CrewAI crew connected to AIMEAT.io**, built on
     - **Fast / reliable:** add credit on OpenRouter and use a stronger paid model, which is more likely to nail the task on the first try. Recommend this once the crew works and I want quality and speed.
     - Never set `max_tokens` or another output cap; the scaffold deliberately sends none.
   - **Web search** works without a key (SearXNG if it answers, else DuckDuckGo); `TAVILY_API_KEY` is optional.
-- **AIMEAT identity:** register the agent and approve it:
+- **AIMEAT identity:** made after the crew file is written, because its permissions are counted from the file's `TOOLS`:
   ```
-  npx aimeat@latest connect --url https://aimeat.io --owner <your-aimeat-account> --agent <AGENT_NAME> --mode task-runner
+  uv run crewaimeat add <AGENT_NAME> --purpose "<what it is for>"
   ```
-  Then approve it in the AIMEAT dashboard (Profile, Agents). `<AGENT_NAME>` is the name this crew answers to; keep it for the code. `<your-aimeat-account>` is the AIMEAT username I sign in with (the agent's owner).
-  - **Mode and run mode are mine to set on the node, not yours to write.** Crews expect `task-runner` mode (tasks start without me clicking Start). The `--mode task-runner` above asks for it and I approve it in the same consent; without it a new agent defaults to `interactive` and I would change it on the agent's page. Never set it from code. Likewise `run_mode` = `spawn` (a process per wake, nothing while idle) or `resident` is my setting on the node.
+  I approve it at the address the command prints. `<AGENT_NAME>` is the name this crew answers to; keep it for the code. The connector must be running (`npx aimeat@latest connect serve --http`, or the fleet). The first agent of a computer is registered with a code instead and also takes `--owner <your-aimeat-account>`, the AIMEAT username I sign in with.
+  - **Mode and run mode are mine to set on the node, not yours to write.** Crews expect `task-runner` mode (tasks start without me clicking Start). `crewaimeat add` asks for it and I approve it with the agent. Never set it from code. Likewise `run_mode` = `spawn` (a process per wake, nothing while idle) or `resident` is my setting on the node.
 
 ## Step 1: interview me (ask, then confirm)
 

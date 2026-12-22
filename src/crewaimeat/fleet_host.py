@@ -306,8 +306,8 @@ def _say_unregistered(skipped: list[Path], names: dict[Path, str]) -> None:
     more = f" (+{len(shown) - 8})" if len(shown) > 8 else ""
     print(
         f"[host] not starting {len(skipped)} crew(s) whose agent is not registered on this computer "
-        f"(no credential in {aimeat_home()}): {', '.join(shown[:8])}{more}. Register one with "
-        "`npx aimeat@latest connect --url <node> --owner <you> --agent <name> --mode task-runner`; "
+        f"(no credential in {aimeat_home()}): {', '.join(shown[:8])}{more}. Add one with "
+        "`uv run crewaimeat add <name>`; "
         f"the host starts it within {_ROSTER_INTERVAL_S:.0f} s of the approval.",
         file=sys.stderr,
     )

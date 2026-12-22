@@ -97,7 +97,7 @@ def test_only_the_registered_crew_starts_and_one_line_names_the_rest(fleet, monk
     lines = [ln for ln in capsys.readouterr().err.splitlines() if "not starting" in ln]
     assert len(lines) == 1
     assert "alpha" in lines[0] and "gamma" in lines[0] and "beta" not in lines[0]
-    assert "npx aimeat@latest connect" in lines[0], "the line says how to register one"
+    assert "uv run crewaimeat add" in lines[0], "the line says how to register one"
 
 
 def test_a_crew_registered_while_the_host_runs_is_started(fleet, monkeypatch):

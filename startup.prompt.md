@@ -109,14 +109,17 @@ npx aimeat@latest connect --url <NODE_URL> --owner <OWNER> --agent <name> --mode
 Why: the computer takes on the agents the owner later approves for it from AIMEAT through this first
 agent, and the node refuses that enrolment without `agent:write`. The same permission lets the agent
 approve new agents by itself, so the first agent must not be one that reads messages from strangers.
-Register every later agent without `--scopes`, or let `register_fleet.py` / crew-forge ask for what
-each crew needs:
+Make every later agent with `add`, while the fleet or `npx aimeat@latest connect serve --http` runs:
 
 ```
-npx aimeat@latest connect --url <NODE_URL> --owner <OWNER> --agent <name> --mode task-runner
+uv run crewaimeat add <name>
 ```
 
-The command prints a **verification code + URL**. Tell the user to open the URL (also reachable from
+It counts the permissions from the crew file's `TOOLS`, proposes the agent through one already connected
+here, prints the address where the user approves it and waits until the connector has taken it on. No
+restart. If the crew file names no `TOOLS`, it says so: add the list to the file, or pass `--tools`.
+
+The first agent's `connect` command prints a **verification code + URL**. Tell the user to open the URL (also reachable from
 their profile → Agents tab on the node), enter the code, and **approve**; the command finishes once
 approved and the token lands in this repo's `.aimeat/` home (gitignored — never read it out loud).
 
@@ -182,8 +185,8 @@ Check progress with the node's `aimeat_onboarding_status`, not the dashboard ste
   `skills/crew-definition-craft/` is how to design one that works on its first real run.
 - **Scaffold a crew by hand:** `uv run crewaimeat new-crew <name>`, then edit only its `build_domain`
   (or paste `CREW_AUTHORING_PROMPT.md` into an assistant). Give it a real identity IN THE CREW FILE —
-  `LLM_PROFILE`, `TAGS`, `CAPABILITIES`, `OFFERS` as module constants (there is no central registry to
-  update any more; the lists are derived from these).
+  `LLM_PROFILE`, `TAGS`, `CAPABILITIES`, `OFFERS`, `TOOLS` as module constants (there is no central registry to
+  update any more; the lists are derived from these). Then `uv run crewaimeat add <name>` makes the agent.
 - **Check the fleet still agrees with itself:** `uv run crewaimeat doctor` (add `--live` to also ask the
   node). `uv run crewaimeat costs` shows model spend per agent and flags any that spend without
   producing; `uv run crewaimeat retire <agent>` stops one participating.

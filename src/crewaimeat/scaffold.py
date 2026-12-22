@@ -25,6 +25,7 @@ def _usage() -> str:
     return (
         "Usage:\n"
         "  crewaimeat new-crew <agent-name>       scaffold a new crew from the template\n"
+        "  crewaimeat add <agent> [--as A]        make a crew file's agent: one approval, no restart\n"
         "  crewaimeat new-json-agent <agent>      an agent whose crew lives ON THE NODE, editable in AIMEAT\n"
         "  crewaimeat try <def.json> --prompt X   run a JSON crew def ONCE, locally — registers nothing\n"
         "  crewaimeat publish <def.json> --as A   validate + publish a def to the node's crew registry\n"
@@ -65,32 +66,22 @@ def _read_template() -> str:
 
 
 def _next_steps(name: str, rel: str) -> str:
-    from crewaimeat.agent_scopes import requested_scopes
     from crewaimeat.forge import AIMEAT_CONNECTOR as connector  # ONE source for the pinned version
 
-    # The same list forge.register_agent asks for a new agent: the node's stock default, which the
-    # node grants INSTEAD of its default once anything is asked. Without --mode task-runner every task
-    # waits for the owner to start it (measured on a local node 2026-12-21, crewfive recommendation 08).
-    scopes = ",".join(requested_scopes([]))
     return f"""\
 Created {rel}  (AIMEAT agent: '{name}')
 
 Next steps
 ──────────
-1. Register the agent on AIMEAT, then approve it in the dashboard (Profile → Agents):
-     npx {connector} connect --url https://aimeat.io --owner <your-aimeat-account> --agent {name} --mode task-runner --scopes {scopes}
-   (<your-aimeat-account> is the AIMEAT username you sign in with — the agent's owner.)
-   When the crew names its TOOLS, ask for what they need too: this prints the whole list:
-     uv run crewaimeat scopes --crew {rel} --road local --defaults
-
-2. Create .env from the template and add your keys:
+1. Create .env from the template and add your keys:
      copy .env.example .env      (Windows)    |    cp .env.example .env   (macOS/Linux)
      OPENROUTER_API_KEY=...                  # get one at https://openrouter.ai/keys
      OPENROUTER_MODEL=openrouter/owl-alpha   # free, ideal for testing; pick a paid model for speed + quality
      TAVILY_API_KEY=...                      # optional, adds web search for agents that use it
 
-3. Define your crew — this is the only file you edit:
+2. Define your crew — this is the only file you edit:
      open {rel} and fill in build_domain() with your agents and their tasks.
+     Name the AIMEAT tools they call in TOOLS: the agent's permissions are counted from it.
      The scaffold already provides everything AIMEAT-related, so build_domain is all you write.
      (Background: SCAFFOLD_CANON.md.  Worked example: crewaimeat/research_crew.py.)
 
@@ -98,6 +89,12 @@ Next steps
    (with this folder open), paste:
 
      Read CREW_AUTHORING_PROMPT.md and let's build {rel} together.
+
+3. Make the agent on AIMEAT. This proposes it with the permissions its TOOLS need, prints the
+   address where you approve it, and waits until your computer has taken it on:
+     uv run crewaimeat add {name} --purpose "<what it is for>"
+   The connector has to be running (step 4). The first agent of a computer is registered with a
+   code instead: add --owner <your-aimeat-account>, the AIMEAT username you sign in with.
 
 4. Start the crew:
      • One test run: start the connector's serve daemon in a second terminal first and leave it
@@ -170,10 +167,14 @@ def main(argv: list[str] | None = None) -> int:
             f"profile > agents > {name} > Crew. Publish there and the NEXT TASK uses it: no restart.\n\n"
             f"Before you publish, try the definition locally:\n"
             f"  crewaimeat try <def.json> --prompt 'a real request'\n\n"
-            f"Then register + approve the agent once, and start the fleet:\n"
-            f"  npx aimeat@latest connect --url https://aimeat.io --owner <owner> --agent {name}"
+            f"Then make the agent; you approve it once (name the tools the definition uses):\n"
+            f"  uv run crewaimeat add {name} --purpose '<what it is for>' --tools <tool ids, comma separated>"
         )
         return 0
+    if argv and argv[0] == "add":
+        from crewaimeat.add_agent import main as add_main
+
+        return add_main(argv[1:])
     if argv and argv[0] == "try":
         from crewaimeat.crew_try import main as try_main
 
