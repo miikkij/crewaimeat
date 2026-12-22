@@ -23,6 +23,7 @@ from typing import Any
 
 from crewai.tools import tool
 
+from crewaimeat import spawn_state
 from crewaimeat.agent_manifest import agent_file_stem, agent_key, agent_local_name, agent_route, crew_key
 from crewaimeat.aimeat_crew import _GROUNDING_RULE, _aimeat_call, _aimeat_rest, _rate_task
 
@@ -50,6 +51,13 @@ _RUN_STARTED = time.time()  # the worker's start as near as this module knows it
 # The statuses a task ends in: the node's TERMINAL_TASK_STATUSES (aimeat/src/storage/types/
 # agents-messaging.ts). An agent task is never "cancelled": the node FAILS it with the reason.
 _ENDED_TASK_STATUSES = frozenset({"done", "failed", "declined"})
+# A run in the spawner's lent slot (spawn_state.LENT_SLOT_ENV) was started because another run stands
+# still for it, and there is no second slot to lend: work it gave to a third agent would be queued
+# behind both of them until every wait ran out.
+_NO_ROOM = (
+    "Refused: another agent is waiting for this run, and this computer has no room for a third one beside "
+    "the two. Do this part yourself with your own tools, or say in your answer which part is missing."
+)
 MAX_SUBTASKS = 6  # hard cap so a coordinator can't fan out a token storm
 CLARIFY_TIMEOUT = 300  # ask_owner: max seconds to wait for the human to answer (5 min/question)
 MAX_CLARIFICATIONS = 5  # cap clarification questions per run (covers the specs-designer's 3-5 question interview)
@@ -693,6 +701,8 @@ def make_workflow_tools(
         writes it there deterministically); we read it back with our own scope. The key carries a
         per-run sequence number so delegating to the SAME crew twice (e.g. a pipeline that revisits
         a crew) never collides on one key."""
+        if spawn_state.in_lent_slot():
+            return None, _NO_ROOM
         if len(state["jobs"]) >= max_subtasks:
             return None, f"Refused: subtask cap ({max_subtasks}) reached. Gather what you have instead."
         if target_agent in blocked:
@@ -786,19 +796,20 @@ def make_workflow_tools(
         `job['ended']`), "timeout", or the ended status the node gives this coordinator's own task."""
         budget = _wait_budget(timeout)
         waited = 0
-        while True:
-            _read_results([job])
-            if "result" in job:
-                return None
-            if _subtask_ended(job):
-                return None if "result" in job else "subtask"
-            if waited >= budget:
-                return "timeout"
-            ended = _own_task_ended()
-            if ended:
-                return ended
-            time.sleep(POLL_SECONDS)
-            waited += POLL_SECONDS
+        with spawn_state.waiting_for([job["agent"]]):  # the spawner may lend it a slot (_lend_to)
+            while True:
+                _read_results([job])
+                if "result" in job:
+                    return None
+                if _subtask_ended(job):
+                    return None if "result" in job else "subtask"
+                if waited >= budget:
+                    return "timeout"
+                ended = _own_task_ended()
+                if ended:
+                    return ended
+                time.sleep(POLL_SECONDS)
+                waited += POLL_SECONDS
 
     def _do_cancel_pending(jobs: list | None = None) -> list:
         """Write the cancel marker agents.cancel.run.<run> (owner-visible) with the not-yet-collected
@@ -1010,24 +1021,26 @@ def make_workflow_tools(
         budget = _wait_budget(timeout)
         waited = 0
         ended = None
-        while True:
-            pending = [j for j in state["jobs"] if "result" not in j and "ended" not in j]
-            if not pending:
-                break
-            # Read the shared tag area with the coordinator's OWN scope. owner_scope=true returns
-            # all owner-visible memory across same-owner agents (tags do not gate access), so one
-            # list call gathers every worker's deliverable for this run. No token borrowing.
-            _read_results(pending)
-            for job in pending:
-                if "result" not in job:
-                    _subtask_ended(job)  # the node's word on the subtask itself
-            if all("result" in j or "ended" in j for j in state["jobs"]) or waited >= budget:
-                break
-            ended = _own_task_ended()
-            if ended:
-                break
-            time.sleep(POLL_SECONDS)
-            waited += POLL_SECONDS
+        with spawn_state.waiting_for([]) as now_waiting_for:  # the spawner may lend one of them a slot
+            while True:
+                pending = [j for j in state["jobs"] if "result" not in j and "ended" not in j]
+                if not pending:
+                    break
+                # Read the shared tag area with the coordinator's OWN scope. owner_scope=true returns
+                # all owner-visible memory across same-owner agents (tags do not gate access), so one
+                # list call gathers every worker's deliverable for this run. No token borrowing.
+                _read_results(pending)
+                for job in pending:
+                    if "result" not in job:
+                        _subtask_ended(job)  # the node's word on the subtask itself
+                if all("result" in j or "ended" in j for j in state["jobs"]) or waited >= budget:
+                    break
+                ended = _own_task_ended()
+                if ended:
+                    break
+                now_waiting_for(j["agent"] for j in pending if "result" not in j and "ended" not in j)
+                time.sleep(POLL_SECONDS)
+                waited += POLL_SECONDS
         # Timed out with stragglers? Cancel them so abandoned workers stop grinding (circuit breaker).
         if any("result" not in j for j in state["jobs"]):
             _do_cancel_pending()
@@ -1063,6 +1076,8 @@ def make_workflow_tools(
         short kebab `agent_name` and a clear `capability` description. crew-forge designs, registers,
         and launches it; the owner approves it once. AFTER commissioning, call wait_for_crew(agent_name)
         before delegating to it. Use this only for a genuine capability gap — prefer existing crews."""
+        if spawn_state.in_lent_slot():
+            return _NO_ROOM
         instruction = f"/build Create a task-runner crew named exactly '{agent_name}'. It should: {capability}"
         resp = _aimeat_call(
             coordinator_name,
@@ -1090,15 +1105,16 @@ def make_workflow_tools(
         before it actually runs — collect_results waits for that part.)"""
         waited = 0
         budget = _wait_budget(timeout)
-        while waited < budget:
-            if agent_name in _agent_names(_aimeat_call(coordinator_name, "aimeat_agents_list", {})):
-                _event(f"Crew '{agent_name}' is registered")
-                return (
-                    f"'{agent_name}' is registered — you can delegate a subtask to it now. It runs once "
-                    "the owner approves it; collect_results will wait for the result."
-                )
-            time.sleep(POLL_SECONDS)
-            waited += POLL_SECONDS
+        with spawn_state.waiting_for(["crew-forge"]):  # who builds it: the spawner may lend it a slot
+            while waited < budget:
+                if agent_name in _agent_names(_aimeat_call(coordinator_name, "aimeat_agents_list", {})):
+                    _event(f"Crew '{agent_name}' is registered")
+                    return (
+                        f"'{agent_name}' is registered — you can delegate a subtask to it now. It runs once "
+                        "the owner approves it; collect_results will wait for the result."
+                    )
+                time.sleep(POLL_SECONDS)
+                waited += POLL_SECONDS
         return f"'{agent_name}' has not appeared yet — crew-forge may still be building it, or it awaits approval."
 
     @tool("ask_owner")

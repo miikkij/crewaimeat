@@ -15,15 +15,19 @@ time and must stay small enough that idle is genuinely free.
       roster.json              the node's last roster answer; outlives the spawner (doctor reads it)
       resident_roster.json     the same for the fleet host: node-defined agents it keeps resident here
       running/<agent>.pid      {pid, run_id, started, manager_pid} — the orphan sweep reads these
+      waiting/<agent>.json     {run_id, agents}: whom a running worker stands still for (the lent slot)
       audit/<agent>/<run>.json one record per run: who woke it, what it cost, how it ended
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
 import tempfile
+import threading
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 
@@ -143,6 +147,68 @@ def note_subscribed(spaces: list[dict], listen: list[str] | None = None) -> None
         if listen is not None:
             note["listen"] = [str(x) for x in listen]
         write_json(subscribed_file(agent), note)
+
+
+# Set to "1" for a worker the spawner started in the LENT slot (one over SPAWN_MAX_WORKERS): it was
+# started only because a coordinator is standing still for it, and there is no second slot to lend.
+LENT_SLOT_ENV = "AIMEAT_SPAWN_LENT_SLOT"
+
+
+def in_lent_slot() -> bool:
+    return os.environ.get(LENT_SLOT_ENV) == "1"
+
+
+def waiting_file(agent: str) -> Path:
+    """Which agents `agent`'s running worker stands still for.
+
+    A COORDINATOR THAT WAITS HOLDS THE SLOT ITS SUBTASK NEEDS. With SPAWN_MAX_WORKERS=1 (a hosted Solo
+    place) the agent it gave the work to is queued behind it, so the wait ran to its end and the subtask
+    was cancelled, every time (incident 2026-12-20). Only the worker knows that it waits and for whom,
+    so it leaves the names here for as long as the wait lasts, and the spawner lends one slot to an
+    agent named here (spawner.Spawner._lend_to)."""
+    return spawn_dir() / "waiting" / f"{_safe(agent)}.json"
+
+
+_waits: dict[object, list[str]] = {}  # one entry per wait going on in this process (a crew may run tasks side by side)
+_waits_lock = threading.Lock()
+
+
+def _write_waits() -> None:
+    """The union of this process's waits, on disk for the spawner. Caller holds the lock."""
+    agent, run_id = os.environ.get(SPAWN_AGENT_ENV), os.environ.get("AIMEAT_SPAWN_RUN_ID")
+    if not agent or not run_id:
+        return  # not a spawned worker: nothing holds a slot and nobody reads the note
+    names = sorted({n for w in _waits.values() for n in w})
+    path = waiting_file(agent)
+    try:
+        if names:
+            write_json(path, {"run_id": run_id, "agents": names})
+        else:
+            path.unlink(missing_ok=True)
+    except OSError as exc:
+        # The wait itself still works; what is lost is the lent slot, so say which file and why.
+        print(f"[{agent}] could not note who this run waits for ({path}): {exc}", file=sys.stderr)
+
+
+@contextlib.contextmanager
+def waiting_for(agents: Iterable[str]) -> Iterator[Callable[[Iterable[str]], None]]:
+    """Held around a wait for other agents' work. Yields a setter for a wait whose list gets shorter."""
+    token = object()
+
+    def update(names: Iterable[str]) -> None:
+        now = sorted({str(n) for n in names if n})
+        with _waits_lock:
+            if _waits.get(token) != now:
+                _waits[token] = now
+                _write_waits()
+
+    update(agents)
+    try:
+        yield update
+    finally:
+        with _waits_lock:
+            _waits.pop(token, None)
+            _write_waits()
 
 
 def audit_file(agent: str, run_id: str) -> Path:

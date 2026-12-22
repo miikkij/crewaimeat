@@ -507,6 +507,14 @@ edition shipped with 21 articles and no front page. `write-a`/`write-b`/`editori
   crew file (whole seconds, `0` = no limit; owner's ruling 2026-10-11, the recorder's run is as long as
   the programme). `Spawner.run_timeout_for` decides it, and the worker is told its real limit in
   `AIMEAT_SPAWN_RUN_TIMEOUT_S`. An agent defined on the node (no crew file here) has the default.
+- **One lent slot, for the agent a waiting coordinator waits for (2026-12-22).** `SPAWN_MAX_WORKERS` is the
+  owner's number (a hosted Solo place has 1) and a coordinator that waits holds a slot, so on Solo the
+  agent it gave the work to stood queued behind it until the wait ran out. A worker says whom it waits for
+  only while it waits (`spawn_state.waiting_for`, held in `workflow._await_job`, `collect_results` and
+  `wait_for_crew`); the spawner then starts ONE more worker, and only an agent named there
+  (`Spawner._lend_to`). Never more than max + 1 processes, which is what was measured to fit each place
+  size. A run in the lent slot (`AIMEAT_SPAWN_LENT_SLOT=1`) is refused further delegation, or it would wait
+  for a slot that does not exist. New code that waits for another agent's work holds `waiting_for` too.
 - **A run's log and audit record are kept for a time (2026-12-21, owner's numbers).** The spawner
   removes `spawn/logs/*` older than 60 days and `spawn/audit/<agent>/*` older than 180 days, at its
   start and once a day, in its own thread, never a run still going (`crewaimeat.spawn_retention`;

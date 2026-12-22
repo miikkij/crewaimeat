@@ -177,6 +177,18 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _same_agent(queued: str, awaited: str, waiter: str) -> bool:
+    """True when `queued` (the roster's spelling) is the agent `waiter` waits for under `awaited`.
+
+    A coordinator names its peers by their bare name, and they are its own owner's agents: two owners
+    on one computer may each have a `concierge`, and only the waiting one's is meant. Where either
+    side is a bare name there is no owner to compare."""
+    if agent_manifest.agent_local_name(queued) != agent_manifest.agent_local_name(awaited):
+        return False
+    mine, theirs = queued.partition("#")[2], (awaited.partition("#")[2] or waiter.partition("#")[2])
+    return not mine or not theirs or mine == theirs
+
+
 @dataclass
 class AgentState:
     """Everything the policy needs about one agent. Mutated ONLY under `Spawner._lock`."""
@@ -197,6 +209,7 @@ class AgentState:
     invokes: int = 0
     wakes_skipped: int = 0  # wakes that started no worker: for no kind it listens to, or tasks-only and no open task
     retired: bool = False  # dropped from the roster; its loops exit after the park in flight
+    lent: bool = False  # its worker runs in the lent slot, one over max_workers (see Spawner._lend_to)
 
     @property
     def busy(self) -> bool:
@@ -861,13 +874,40 @@ class Spawner:
     def _live_workers(self) -> int:
         return sum(1 for s in self.state.values() if s.busy)
 
-    def _start(self, st: AgentState, trigger: str) -> None:
+    def _lend_to(self) -> str | None:
+        """The queued agent the ONE lent slot goes to now, or None. Caller holds the lock.
+
+        A COORDINATOR THAT WAITS HOLDS THE SLOT ITS SUBTASK NEEDS. On a Solo place (SPAWN_MAX_WORKERS=1,
+        the owner's number, unchanged by this) the agent it gave the work to stood in the queue behind
+        it, the wait ran to its end and the subtask was cancelled, every time. While a running worker
+        says it only waits (spawn_state.waiting_for), one more worker may run, and only the agent it
+        waits for: every other queued agent still waits for an ordinary slot, in its order.
+
+        ONE, and never more: max_workers + 1 processes is what was measured to fit the memory of every
+        place size (2026-12-20). A worker in the lent slot is told so and gives no work of its own
+        (workflow._NO_ROOM), so it cannot come to wait for a slot that does not exist."""
+        if self._live_workers() != self.max_workers:
+            return None  # an ordinary slot is free, or the lent one is in use
+        for waiter in self.state.values():
+            if not waiter.busy or not waiter.run_id:
+                continue
+            note = spawn_state.read_json(spawn_state.waiting_file(waiter.agent)) or {}
+            if note.get("run_id") != waiter.run_id:
+                continue  # none, or left by a run that was killed during its wait
+            for agent in self._queue:
+                if any(_same_agent(agent, str(name), waiter.agent) for name in note.get("agents") or []):
+                    return agent
+        return None
+
+    def _start(self, st: AgentState, trigger: str, *, lent: bool = False) -> None:
         """Start one worker. Caller holds the lock."""
         run_id = f"{st.agent}-{int(time.time() * 1000):x}"
+        st.lent = lent  # before the spawn: the worker's environment says it
         try:
             proc = self._spawn(st.agent, run_id)
         except Exception as exc:  # noqa: BLE001 — surface it; do not silently stop serving the agent
             _say(f"[spawner] {st.agent}: SPAWN FAILED {type(exc).__name__}: {exc}")
+            st.lent = False
             return
         st.proc, st.run_id, st.started_at, st.trigger = proc, run_id, time.monotonic(), trigger
         st.dirty = False
@@ -884,6 +924,7 @@ class Spawner:
                 "started": _now(),
                 "pid": proc.pid,
                 "log": str(spawn_state.log_file(st.agent, run_id)),
+                **({"lent_slot": True} if lent else {}),
             },
         )
         _say(f"[spawner] {st.agent}: run {run_id} started (pid {proc.pid}, trigger={trigger})")
@@ -909,6 +950,10 @@ class Spawner:
         env["AIMEAT_SPAWN_RUN_ID"] = run_id
         env[spawn_state.SPAWN_AGENT_ENV] = agent  # so what the worker leaves for us is filed under our spelling
         env["AIMEAT_HOME"] = str(spawn_state.aimeat_home())
+        env.pop(spawn_state.LENT_SLOT_ENV, None)
+        st = self.state.get(agent)
+        if st is not None and st.lent:
+            env[spawn_state.LENT_SLOT_ENV] = "1"
         # The worker is told the limit it actually runs under (0 = none), so work that knows its own
         # length can refuse a job it would be ended in the middle of. Reading SPAWN_RUN_TIMEOUT_S in
         # the worker would not do: this spawner may have been started with --run-timeout instead, and
@@ -1011,10 +1056,12 @@ class Spawner:
             except OSError:
                 pass
         st.proc, st.run_id, st.last_exit, st.last_seconds = None, None, code, seconds
-        try:
-            spawn_state.pid_file(agent).unlink()
-        except OSError:
-            pass
+        st.lent = False
+        for left in (spawn_state.pid_file(agent), spawn_state.waiting_file(agent)):
+            try:
+                left.unlink()
+            except OSError:
+                pass
         if run_id:
             spawn_state.merge_audit(
                 agent, run_id, {"ended": _now(), "exit_code": code, "seconds": seconds, "killed": killed}
@@ -1076,9 +1123,16 @@ class Spawner:
                 self._queue.append(agent)
 
     def _drain_queue(self) -> None:
-        """Give free slots to whoever has waited longest. Caller holds the lock."""
-        while self._queue and self._live_workers() < self.max_workers:
-            agent = self._queue.pop(0)
+        """Give free slots to whoever has waited longest, and the lent slot to an agent a running worker
+        waits for (_lend_to). Caller holds the lock."""
+        while self._queue:
+            lent = None
+            if self._live_workers() >= self.max_workers:
+                lent = self._lend_to()
+                if lent is None:
+                    return
+            agent = lent or self._queue[0]
+            self._queue.remove(agent)
             st = self.state.get(agent)
             if st is None or st.busy:
                 continue
@@ -1088,8 +1142,14 @@ class Spawner:
                 st.dirty = False
                 _say(f"[spawner] {agent}: stopped on the node while it waited {waited}s for a slot -> not started")
                 continue
-            _say(f"[spawner] {agent}: slot free after {waited}s in queue -> starting")
-            self._start(st, "queued")
+            if lent:
+                _say(
+                    f"[spawner] {agent}: a running worker stands still for it -> starting after {waited}s in one "
+                    f"lent slot (over the {self.max_workers} of SPAWN_MAX_WORKERS)"
+                )
+            else:
+                _say(f"[spawner] {agent}: slot free after {waited}s in queue -> starting")
+            self._start(st, "queued", lent=bool(lent))
 
     # --------------------------------------------------------------- status --- #
     def snapshot(self) -> dict:
@@ -1099,6 +1159,7 @@ class Spawner:
                 "updated": _now(),
                 "max_workers": self.max_workers,
                 "live_workers": self._live_workers(),
+                "lent_slot": next((a for a, s in self.state.items() if s.busy and s.lent), None),
                 "queued": list(self._queue),
                 "agents": {
                     a: {
