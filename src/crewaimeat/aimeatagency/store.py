@@ -13,11 +13,16 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
 from urllib.parse import urlparse
 
 from crewaimeat.aimeatagency import paths
 
-_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")  # the connector's rule: 3-64 lowercase + hyphens
+# The NODE's rule for a new agent (NAME_SHAPE, services/agent/proposals.ts): 3-40, starts with a letter.
+_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,38}[a-z0-9]$")
+# An agent that exists already may have an older, longer name; only a NEW one is held to the rule above.
+_OLD_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
+_FOLD = str.maketrans({"ø": "o", "ł": "l", "ß": "ss", "æ": "ae", "đ": "d"})
 
 
 class StoreError(ValueError):
@@ -34,12 +39,22 @@ def normalize_url(url: str) -> str:
     return f"{p.scheme}://{p.netloc}"
 
 
+def tidy_name(text: str) -> str:
+    """What a person typed, as a name the instance takes: "Super Joker agent" -> "super-joker-agent".
+
+    The page does the same while they type (`tidyName` in index.html; one test holds the two together), so
+    a wrong name cannot be written in the first place."""
+    s = unicodedata.normalize("NFKD", (text or "").lower().translate(_FOLD))
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    s = re.sub(r"[^a-z0-9]+", "-", s).lstrip("-0123456789")
+    return s[:40].strip("-")
+
+
 def check_agent_name(name: str) -> str:
     n = (name or "").strip()
     if not _NAME_RE.match(n):
         raise StoreError(
-            "the name must be 3-64 characters: lowercase letters, digits and hyphens, "
-            "starting and ending with a letter or digit"
+            "the name must be 3-40 characters: lowercase letters, digits and hyphens, starting with a letter"
         )
     return n
 
@@ -66,10 +81,29 @@ def add_instance(url: str, owner: str, *, node_id: str | None = None, label: str
     if not owner:
         raise StoreError("the AIMEAT user name is required")
     rows = [i for i in instances() if i["url"] != u]
-    row = {"url": u, "owner": owner, "node_id": node_id, "label": label or urlparse(u).netloc, "added": time.time()}
+    old = instance(u) or {}
+    row = {
+        **old,  # adding it again must not forget that this computer is connected there
+        "url": u,
+        "owner": old.get("owner") if old.get("computer") else owner,
+        "node_id": node_id or old.get("node_id"),
+        "label": label or old.get("label") or urlparse(u).netloc,
+        "added": old.get("added") or time.time(),
+    }
     rows.append(row)
     paths.write_json(_instances_path(), rows)
     return row
+
+
+def update_instance(url: str, **fields) -> dict:
+    u = normalize_url(url)
+    rows = instances()
+    for i in rows:
+        if i["url"] == u:
+            i.update(fields)
+            paths.write_json(_instances_path(), rows)
+            return i
+    raise StoreError("add the instance first")
 
 
 def remove_instance(url: str) -> None:
@@ -104,7 +138,9 @@ def known(name: str) -> str | None:
 
 
 def add_agent(name: str, instance_url: str, *, description: str = "") -> dict:
-    n = check_agent_name(name)
+    n = (name or "").strip()
+    if not _OLD_NAME_RE.match(n):
+        raise StoreError(f"not an agent name: {n[:60]!r}")
     inst = instance(instance_url)
     if inst is None:
         raise StoreError("add the instance first")

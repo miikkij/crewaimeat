@@ -48,6 +48,21 @@ daemons import the modules at start. `git log` has the measurement behind each e
   the single OpenRouter model (compared against a local fake endpoint); only the native client
   (`USE_XAI`) now sends crewai's `\nObservation:` stop word. **A computer that uses the browser tool
   needs the Chromium of playwright 1.66: `uv run playwright install chromium` once.**
+- **aimeat-agency 2.2.0** (2026-12-22, after the owner's own trial of 2.1.0): the computer is connected
+  to AIMEAT first, with one approval in the browser, and is listed there at once. Agents approved for it
+  arrive by themselves, whether they were made in the app or anywhere else (7 s on a local node). The
+  model's key is looked for in AIMEAT after the sign-in; without one the person picks AIMEAT's key page or
+  gets a key from OpenRouter by signing in there, and the model in use is shown and can be changed. Who
+  pays never changes by itself. Every slow step shows what is happening, its running time and how long the
+  model usually takes, and can be cancelled. An agent's name is corrected while it is typed. The engine
+  (the AIMEAT connector and what it needs) follows npm by itself, once a day and when no agent is working,
+  and a version that does not connect is taken back. Stopping and starting an agent restarts nothing. An
+  agent's cost no longer shows the sum of all agents, and times are the computer's own. An update replaces
+  the app's own code instead of only adding to it, and 0.8.x agent files step aside to `crews-from-0.8`.
+  Tauri 2.13.1 and Node 24.24.0 in the installer.
+- **A release has a skill and a check** (2026-12-22): `skills/crewaimeat-release`. Its script compares
+  every shipped part with its newest release in five seconds: the connector, the Python lock, the Rust
+  crates, Tauri, the installer's Node, the GitHub actions, the version places, CI and the open advisories.
 - **aimeat-agency 2.1.0** (2026-12-19): the installer of main as it stands. Since 2.0.1 (built from
   the tree of 2026-12-07): the cockpit package is `crewaimeat.aimeatagency` and the 0.8.x cockpit is
   out of the package; a task run is closed in code and a message is answered in code; a crew can call

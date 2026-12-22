@@ -1,6 +1,7 @@
-"""Connecting an agent to an instance: the connector's device flow, started by agency 2.0.
+"""The connector's device flow: one approval in the browser, for this computer (computer.py) or for an
+agent that comes here from elsewhere ("run on this computer") or must be approved again.
 
-    aimeat connect --url <instance> --owner <user> --agent <name> --mode task-runner
+    aimeat connect --url <instance> --owner <user> --agent <name> --mode <mode> --scopes <words>
 
 `--mode task-runner` is asked for HERE, at registration, because that is the one place the OWNER decides
 it: the node records the requested mode and the person approves it in the same consent (proven
@@ -26,6 +27,7 @@ import re
 import subprocess
 import threading
 import time
+from collections.abc import Iterable
 
 from crewaimeat import agent_scopes  # noqa: E402
 from crewaimeat.agent_scopes import SCOPES_FLAG_SINCE, scopes_args  # noqa: E402
@@ -41,10 +43,10 @@ from crewaimeat.aimeatagency import engine
 AGENCY_SCOPES: tuple[str, ...] = ("task:write", "workflow:read", "wallet:read")
 REQUIRED_SCOPES: tuple[str, ...] = (*agent_scopes.REQUIRED_SCOPES, *AGENCY_SCOPES)
 
-__all__ = ["AGENCY_SCOPES", "REQUIRED_SCOPES", "parse", "start", "state"]
+__all__ = ["AGENCY_SCOPES", "REQUIRED_SCOPES", "open_browser", "owner_of", "parse", "start", "state", "stop"]
 
 
-def _scopes_argv() -> tuple[list[str], str | None]:
+def _scopes_argv(scopes: Iterable[str] | None = None) -> tuple[list[str], str | None]:
     """(argv to add, a note for the state row or None).
 
     The bundled connector's version is known, so an older one is detected before it can refuse an option
@@ -59,6 +61,8 @@ def _scopes_argv() -> tuple[list[str], str | None]:
             f"The bundled connector is {bundled_version}, which cannot ask for permissions (that came in "
             f"{SCOPES_FLAG_SINCE}). On the consent page, tick: {', '.join(REQUIRED_SCOPES)}."
         )
+    if scopes is not None:
+        return ["--scopes", ",".join(scopes)], None
     return scopes_args(AGENCY_SCOPES), None
 
 
@@ -67,6 +71,7 @@ _URL_RE = re.compile(r"Open\s+(https?://\S+/v1/agents/verify)\S*")
 
 _LOCK = threading.Lock()
 _STATE: dict[str, dict] = {}
+_PROCS: dict[str, subprocess.Popen] = {}
 
 
 def state(name: str) -> dict | None:
@@ -104,6 +109,31 @@ def _token_file(name: str, owner: str):
     return {p.name: p for p in tokens.glob("*.token")}.get(f"{name}@{owner}.token")
 
 
+def owner_of(name: str, url: str) -> str | None:
+    """The person's user name as the instance resolved it: they may have typed an e-mail address, and the
+    connector files the key under the account's own name."""
+    from crewaimeat.aimeatagency import paths
+
+    tokens = paths.aimeat_home() / "tokens"
+    mine = [p for p in tokens.glob("*.token") if p.name.startswith(f"{name}@")] if tokens.is_dir() else []
+    newest = max(mine, key=lambda p: p.stat().st_mtime, default=None)
+    return newest.name[len(name) + 1 : -len(".token")] if newest else None
+
+
+def open_browser(url: str) -> None:
+    import webbrowser
+
+    if url.startswith(("http://", "https://")) and not os.environ.get("AIMEAT_AGENCY_NO_BROWSER"):
+        webbrowser.open(url)
+
+
+def stop(name: str) -> None:
+    """End a flow nobody approved."""
+    p = _PROCS.pop(name, None)
+    if p is not None and p.poll() is None:
+        p.terminate()
+
+
 def _set_aside(name: str, owner: str):
     """Move the stored credential out of the connector's sight, so it runs a NEW device flow.
 
@@ -122,7 +152,16 @@ def _set_aside(name: str, owner: str):
     return (src, dst)
 
 
-def start(name: str, instance_url: str, owner: str, *, on_done=None, fresh: bool = False) -> dict:
+def start(
+    name: str,
+    instance_url: str,
+    owner: str,
+    *,
+    on_done=None,
+    fresh: bool = False,
+    scopes: Iterable[str] | None = None,
+    mode: str = "task-runner",
+) -> dict:
     """Start the device flow in the background. Returns the state row; poll `state(name)`.
 
     fresh=True (a reconnect) sets the stored credential aside first, so the person approves again —
@@ -133,9 +172,9 @@ def start(name: str, instance_url: str, owner: str, *, on_done=None, fresh: bool
     if cur and cur.get("status") in ("starting", "waiting"):
         return cur
     aside = _set_aside(name, owner) if fresh else None
-    ask, scopes_note = _scopes_argv()
+    ask, scopes_note = _scopes_argv(scopes)
     argv = engine.connector_argv(
-        "connect", "--url", instance_url, "--owner", owner, "--agent", name, "--mode", "task-runner", *ask
+        "connect", "--url", instance_url, "--owner", owner, "--agent", name, "--mode", mode, *ask
     )
     _set(
         name,
@@ -161,6 +200,8 @@ def start(name: str, instance_url: str, owner: str, *, on_done=None, fresh: bool
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
+    _PROCS[name] = proc
+
     def _pump() -> None:
         from crewaimeat.aimeatagency import paths
 
@@ -177,7 +218,7 @@ def start(name: str, instance_url: str, owner: str, *, on_done=None, fresh: bool
                         name,
                         status="waiting",
                         code=p["code"],
-                        verify_url=p["verify_url"] or f"{instance_url}/v1/agents/verify",
+                        verify_url=f"{p['verify_url'] or instance_url + '/v1/agents/verify'}?code={p['code']}",
                         code_after_s=round(time.time() - t0, 1),
                     )
                 _set(name, output=buf[-4000:])

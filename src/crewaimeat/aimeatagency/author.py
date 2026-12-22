@@ -27,7 +27,10 @@ def _prompt(name: str, description: str, lang: str, *, current: dict | None, err
         "their own words; turn it into a crew definition that does exactly that.",
         f'The agent_name MUST be exactly "{name}".',
         f"The person writes in {'Finnish' if lang == 'fi' else 'English'}; the crew answers in the "
-        "language of each request unless the description says otherwise.",
+        "language of each request unless the description says otherwise. They read each agent's role and "
+        "goal and each task's expected_output before they approve the agent, so write those in "
+        f"{'Finnish' if lang == 'fi' else 'English'}, in plain words. A role is a job title of one to four "
+        f"words, such as {'Uutisten kokoaja' if lang == 'fi' else 'News collector'}.",
     ]
     if current is not None:
         parts += [
@@ -66,13 +69,15 @@ def author(
     current: dict | None = None,
     llm: Any = None,
     call: Callable[[str], str] | None = None,
+    label: str | None = None,
+    on_attempt: Callable[[int], None] | None = None,
 ) -> dict:
     """Returns {ok, doc, errors, attempts}. `doc` is the best attempt (valid when ok).
 
     `errors` is for the PERSON: sentences with a `[ref:…]` to the whole cause (problems.py). The
     validator's own lines are for the model — they go back into the next attempt's prompt and into
     the problems log, never straight into what this returns."""
-    from crewaimeat.aimeatagency import problems
+    from crewaimeat.aimeatagency import jobs, problems
     from crewaimeat.crew_def import validate_crew_doc
     from crewaimeat.forge_json import coerce_doc
 
@@ -84,14 +89,18 @@ def author(
             openrouter_only()
             llm = get_llm(for_tool_use=False, temperature=0.3)
         call = llm.call
-    model = _model_of(llm)
+    model = label or _model_of(llm)
 
     best: tuple[int, dict | None, list[str]] = (10**6, None, ["no attempt produced a definition"])
     errors: list[str] | None = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
         t0 = time.monotonic()
+        if on_attempt:
+            on_attempt(attempt)
         try:
             raw = call(_prompt(name, description, lang, current=current, errors=errors))
+        except jobs.Cancelled:
+            raise
         except Exception as exc:  # noqa: BLE001 — a model/transport error is the answer, shown as is
             _log(name, attempt, model, t0, f"model call failed: {type(exc).__name__}")
             said = [problems.say(exc, "author.model_call", lang, kind="model")]

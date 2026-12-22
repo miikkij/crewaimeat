@@ -92,7 +92,7 @@ fn status(lang: &str, key: &str) -> String {
     match key {
         "setup" => if fi { "Otetaan agency käyttöön (ensimmäinen kerta)…" } else { "Setting up the agency (first run)…" },
         "update" => if fi { "Päivitetään uusimpaan versioon…" } else { "Updating to the latest version…" },
-        "deps" => if fi { "Asennetaan tarvittavat osat (hetki)…" } else { "Installing dependencies (a moment)…" },
+        "deps" => if fi { "Ladataan ja asennetaan osat. Ensimmäisellä kerralla tämä kestää muutaman minuutin." } else { "Downloading and installing the parts. The first time takes a few minutes." },
         "starting" => if fi { "Avataan agency…" } else { "Starting your agency…" },
         "err_uv" => if fi { "uv-työkalua ei löytynyt (asennus on vajaa)." } else { "uv not found (the bundled uv.exe is missing)." },
         "err_layout" => if fi { "Ajoympäristön luonti epäonnistui" } else { "could not lay out the runtime" },
@@ -120,6 +120,13 @@ fn provision(handle: &AppHandle, lang: &str, say: &dyn Fn(&str)) -> Result<(Stri
         let res = handle.path().resource_dir().map_err(|e| e.to_string())?;
         let a = res.join("resources").join("runtime-src");
         let bundled = if a.exists() { a } else { res.join("runtime-src") };
+        // The package is the app's own, so an update REPLACES it: `copy_dir` only adds and overwrites, and
+        // until 2.2.0 a module a release had dropped stayed on the computer and could still be imported.
+        // Everything the person has (.aimeat, .env, .agency2, crews/) sits beside it and is left alone.
+        let package = repo.join("src").join("crewaimeat");
+        if package.exists() {
+            std::fs::remove_dir_all(&package).map_err(|e| format!("{}: {e}", status(lang, "err_layout")))?;
+        }
         copy_dir(&bundled, &repo).map_err(|e| format!("{}: {e}", status(lang, "err_layout")))?;
         std::fs::write(&marker, version).ok();
     }
@@ -166,6 +173,8 @@ fn spawn_cockpit(uv: &str, repo: &Path, token: &str, engine: &(PathBuf, PathBuf)
         .env("AIMEAT_AGENCY_DATA", repo)
         .env("AIMEAT_AGENCY_NODE_DIR", &engine.0)
         .env("AIMEAT_AGENCY_CONNECTOR_DIR", &engine.1)
+        // Newer versions of the engine, which the app fetches by itself between its own releases.
+        .env("AIMEAT_AGENCY_ENGINE_ROOT", runtime_dir().with_file_name("engine"))
         .spawn()
 }
 
@@ -180,11 +189,16 @@ fn wait_up(timeout: Duration) -> bool {
     false
 }
 
-fn splash_say(handle: &AppHandle, msg: &str) {
+fn splash_eval(handle: &AppHandle, js: &str) {
     if let Some(win) = handle.get_webview_window("splash") {
-        let safe = msg.replace('\'', "\\'");
-        let _ = win.eval(&format!("if(window.agencyStatus)window.agencyStatus('{safe}');"));
+        let _ = win.eval(js);
     }
+}
+
+fn splash_say(handle: &AppHandle, msg: &str) {
+    // A path in an error has backslashes, and one before the closing quote would break the script.
+    let safe = msg.replace('\\', "\\\\").replace('\'', "\\'").replace(['\r', '\n'], " ");
+    splash_eval(handle, &format!("if(window.agencyStatus)window.agencyStatus('{safe}');"));
 }
 
 fn show_window(handle: &AppHandle) {
@@ -271,7 +285,24 @@ fn shutdown_and_quit(handle: &AppHandle) {
 async fn install_update(app: AppHandle) -> Result<bool, String> {
     let updater = app.updater().map_err(|e| e.to_string())?;
     if let Some(update) = updater.check().await.map_err(|e| e.to_string())? {
-        update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+        let mut got: u64 = 0;
+        let mut shown: u64 = 101;
+        let (h, h2) = (app.clone(), app.clone());
+        update
+            .download_and_install(
+                move |chunk, total| {
+                    got += chunk as u64;
+                    let Some(total) = total.filter(|t| *t > 0) else { return };
+                    let pct = (got * 100 / total).min(100);
+                    if pct != shown {
+                        shown = pct;
+                        splash_eval(&h, &format!("if(window.agencyDownload)window.agencyDownload({pct})"));
+                    }
+                },
+                move || splash_eval(&h2, "if(window.agencyDownload)window.agencyDownload(-1)"),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
         return Ok(true);
     }
     Ok(false)

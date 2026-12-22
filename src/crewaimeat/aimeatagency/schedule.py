@@ -2,21 +2,24 @@
 
 The NODE owns the clock (`POST /v1/schedules`, kind `agent_task`): on every fire it puts a task in
 the agent's queue, so a schedule fires even while this machine is off and the agent picks the task up
-when it is back. agency 2.0 only writes and reads those records, as the agent itself.
+when it is back. The app writes and reads those records as this computer's connection, so an agent
+does not need permissions of its own for them.
 
 The cron expression is BUILT HERE, from a preset and a time — never written by a model, and never
 shown to the person. `describe()` turns the cron back into words for the presets it can make; any
 other cron (made on the node) is shown as it is rather than guessed at.
 
 Scopes: creating an agent_task schedule needs `task:write`, listing needs `workflow:read`
-(services/schedule-gate.ts, routes/schedules.ts). Both are in `connect.REQUIRED_SCOPES`.
+(routes/schedules.ts). Both are in `computer.OWN_SCOPES`, and in `connect.REQUIRED_SCOPES` for an agent
+that an older app connected on its own.
 """
 
 from __future__ import annotations
 
 import re
 
-from crewaimeat.aimeatagency import node
+from crewaimeat.agent_manifest import agent_route
+from crewaimeat.aimeatagency import computer, node
 
 PRESETS = ("daily", "weekdays", "weekly", "hourly")
 _TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
@@ -78,28 +81,14 @@ def describe(cron: str, lang: str = "fi") -> str:
     return cron
 
 
-def _records(data) -> list[dict]:
-    if isinstance(data, dict):
-        for k in ("schedules", "jobs", "items", "managed"):
-            if isinstance(data.get(k), list):
-                return data[k]
-        return []
-    return list(data or [])
-
-
-def _agent_of(rec: dict) -> str | None:
-    a = rec.get("agentName") or rec.get("agent_name")
-    if a:
-        return str(a)
-    gaii = rec.get("agentGaii") or rec.get("agent_gaii") or ""
-    return str(gaii).split("#")[0] or None
-
-
 def list_for(agent: str, lang: str = "fi") -> list[dict]:
     """This agent's agent_task schedules, with the words and the task they create."""
+    got = node.rest(computer.asker(agent), "GET", agent_route(agent, "/schedules")) or {}
+    if not isinstance(got.get("managed"), list):  # another shape is not "no schedules"
+        raise node.Refused(200, "SCHEDULE_SHAPE", f"the answer names {', '.join(sorted(got)) or 'nothing'}")
     out = []
-    for r in _records(node.call(agent, "aimeat_schedule_list")):
-        if (r.get("type") or r.get("kind")) != "agent_task" or _agent_of(r) != agent:
+    for r in got["managed"]:
+        if (r.get("type") or r.get("kind")) != "agent_task":
             continue
         tmpl = r.get("taskTemplate") or r.get("task_template") or (r.get("input") or {}).get("taskTemplate") or {}
         if not isinstance(tmpl, dict) or not (tmpl.get("description") or tmpl.get("title")):
@@ -129,7 +118,7 @@ def create(agent: str, *, preset: str, time: str, weekday: int, what: str, timez
         raise ScheduleError("write what the agent should do at that time")
     cron = build_cron(preset, time, weekday)
     return node.call(
-        agent,
+        computer.asker(agent),
         "aimeat_schedule_create",
         {
             "kind": "agent_task",
@@ -144,8 +133,10 @@ def create(agent: str, *, preset: str, time: str, weekday: int, what: str, timez
 
 
 def set_enabled(agent: str, schedule_id: str, enabled: bool) -> dict:
-    return node.call(agent, "aimeat_schedule_update", {"schedule_id": schedule_id, "enabled": bool(enabled)})
+    return node.call(
+        computer.asker(agent), "aimeat_schedule_update", {"schedule_id": schedule_id, "enabled": bool(enabled)}
+    )
 
 
 def delete(agent: str, schedule_id: str) -> dict:
-    return node.call(agent, "aimeat_schedule_delete", {"schedule_id": schedule_id})
+    return node.call(computer.asker(agent), "aimeat_schedule_delete", {"schedule_id": schedule_id})

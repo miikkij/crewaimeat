@@ -17,6 +17,7 @@ Using a skill in a crew:
 ```python
 CrewSpec(agent_name="joker", build_domain=build_domain, skills=["comedy-set-craft"])
 
+
 def build_domain(ctx):
     comic = Agent(..., llm=ctx.llm, skills=ctx.skills)  # same idiom as ctx.llm
 ```
@@ -30,6 +31,7 @@ The skills in this repo:
 | `aimeat-agent-modes` | the four agent modes, what each authorises, and why a task waits in `queued` |
 | `aimeat-offer-authoring` | an offer a stranger can actually order: every field, the golden sample, the gates |
 | `comedy-set-craft` | joke construction for comedy agents (live proof: `crews/joker_crew.py`) |
+| `crewaimeat-release` | preparing a release of this repository so that nothing in it is old; its script compares every shipped part with the newest |
 | `crew-definition-craft` | designing a JSON crew definition that works on its first real run; also published in the owner's node registry as `user:happydude500001/crew-definition-craft`, republished there when it changes |
 | `sanomat-editorial-style` | the (L)AIMEAT Sanomat editorial voice |
 

@@ -64,6 +64,17 @@ status cells, append decisions), so the two sides stay synced without drifting p
   `start_fleet` (`--install`) BEFORE the serve daemon starts — never `npm i -g aimeat` by hand under a
   running daemon, this checkout's or any other home's: they all load from the one global directory.
   So: bump the pin, then tell the owner the fleet restart will bring the installed CLI up.
+- **A release, or the question whether something is up to date, starts from `skills/crewaimeat-release/`**
+  (owner's order, 2026-12-22: the desktop app showed connector 4.7.0 when 4.9.0 was out). Its
+  `scripts/release_check.py` compares every shipped part with its newest release in five seconds; a
+  release goes out from `0 to do`. The tag and the publish stay the owner's.
+- **aimeat-agency connects the COMPUTER first (2.2.0, 2026-12-22).** One approval makes the connection
+  `agency-<computer>-<xxxx>` (mode interactive, `agent:write`), which does no work: the node hands it the
+  keys of agents approved for that computer, and the app asks everything as it (`computer.asker`). The
+  app's own agent list is a mirror of the node's (`aimeatagency/roster.py`). Three rules hold it up: who
+  pays for the model never changes by itself, everything slow is a `jobs.Job` with steps on the page, and
+  an answer of another shape is a failure and never "none". And a query parameter named `agent` does not
+  reach the node through the connector's local pass-through, which reads it as its own.
 - **Connector home is per-repo** (`aimeat-crewai>=0.6.0`): the home holding `serve.json`, tokens, agent
   configs is `AIMEAT_HOME` (env wins) → else `<cwd>/.aimeat`. The fleet **pins `AIMEAT_HOME=<repo>/.aimeat`**
   in every entrypoint (`start_fleet.ps1`/`serve_watchdog.ps1`/`watchdog.ps1` → inherited by crew-forge →

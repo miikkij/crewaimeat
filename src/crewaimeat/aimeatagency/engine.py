@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -29,9 +31,54 @@ NODE_DIR_ENV = "AIMEAT_AGENCY_NODE_DIR"
 CONNECTOR_DIR_ENV = "AIMEAT_AGENCY_CONNECTOR_DIR"
 
 
+ENGINE_ROOT_ENV = "AIMEAT_AGENCY_ENGINE_ROOT"  # <LOCALAPPDATA>/aimeat-agency/engine: newer connectors land here
+READY = ".ready"  # written once a downloaded connector has started; a folder without it is never used
+_VERSION_DIR = re.compile(r"^\d+\.\d+\.\d+$")
+
+
 def _dir(var: str) -> Path | None:
     v = os.environ.get(var, "").strip()
     return Path(v) if v else None
+
+
+def updates_dir() -> Path:
+    d = _dir(ENGINE_ROOT_ENV) or paths.state_dir() / "engine"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def js_in(folder: Path) -> Path:
+    return folder / "node_modules" / "aimeat" / "dist" / "bin" / "aimeat.js"
+
+
+def _version_in(folder: Path) -> str | None:
+    try:
+        return json.loads((folder / "node_modules" / "aimeat" / "package.json").read_text(encoding="utf-8"))["version"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def connector_dir() -> Path | None:
+    """The newest connector this app holds: the bundled one, or a later one connector_update.py fetched
+    and saw start. None outside the shell, where the machine's own connector is used."""
+    from crewaimeat.connector_version import parse
+
+    bundled_dir = _dir(CONNECTOR_DIR_ENV)
+    if bundled_dir is None:
+        return None
+    best, best_v = bundled_dir, parse(_version_in(bundled_dir)) or (0, 0, 0)
+    for d in updates_dir().iterdir():
+        if not (d.is_dir() and _VERSION_DIR.match(d.name) and (d / READY).is_file()):
+            continue
+        v = parse(d.name) or (0, 0, 0)
+        if v > best_v and not (d.parent / f"{d.name}.bad").exists() and js_in(d).is_file():
+            best, best_v = d, v
+    return best
+
+
+def use_newest() -> None:
+    """Point this process, and so everything it starts from now on, at the newest connector."""
+    apply_to_process()
 
 
 def node_exe() -> str | None:
@@ -43,16 +90,16 @@ def node_exe() -> str | None:
 
 
 def connector_js() -> Path | None:
-    d = _dir(CONNECTOR_DIR_ENV)
+    d = connector_dir()
     if d is None:
         return None
-    p = d / "node_modules" / "aimeat" / "dist" / "bin" / "aimeat.js"
+    p = js_in(d)
     return p if p.is_file() else None
 
 
 def connector_shim() -> str | None:
     """The `.bin` shim — what `AIMEAT_CLI` must name, because serve_guard spawns it as a command."""
-    d = _dir(CONNECTOR_DIR_ENV)
+    d = connector_dir()
     if d is None:
         return None
     p = d / "node_modules" / ".bin" / ("aimeat.cmd" if os.name == "nt" else "aimeat")
@@ -64,13 +111,25 @@ def bundled() -> bool:
 
 
 def connector_version() -> str | None:
-    d = _dir(CONNECTOR_DIR_ENV)
-    if d is None:
-        return None
+    d = connector_dir()
+    return _version_in(d) if d is not None else None
+
+
+def warm_up() -> None:
+    """Run the connector once for nothing, so that the first real start is a warm one: a virus scanner reads
+    its thousands of files at the first use, and that must not happen while somebody waits for their code."""
     try:
-        return json.loads((d / "node_modules" / "aimeat" / "package.json").read_text(encoding="utf-8"))["version"]
-    except (OSError, ValueError, KeyError):
-        return None
+        subprocess.run(
+            connector_argv("connect", "--help"),
+            env=child_env(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=300,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        print(f"[aimeatagency] connector warm-up: {type(exc).__name__}: {exc}", flush=True)
 
 
 def connector_argv(*args: str) -> list[str]:
@@ -103,6 +162,9 @@ def apply_to_process() -> None:
     if shim:
         os.environ["AIMEAT_CLI"] = shim
     os.environ.setdefault("AIMEAT_HOME", str(paths.aimeat_home()))
+    from crewaimeat.aimeatagency import computer
+
+    os.environ.setdefault("AIMEAT_INSTALL_NAME", computer.label())  # what the instance calls this computer
 
 
 # 2.0 thinks through OpenRouter only (owner, 2026-09-18). `llm.get_llm` tries NVIDIA_KEY and xAI BEFORE

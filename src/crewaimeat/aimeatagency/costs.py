@@ -9,7 +9,7 @@ unpriced, not shown as free.
 
 from __future__ import annotations
 
-from crewaimeat.aimeatagency import node
+from crewaimeat.aimeatagency import computer, node
 
 DAYS = 30
 
@@ -35,8 +35,9 @@ def by_agent(asker: str) -> dict[str, dict]:
 
 
 def for_agent(agent: str) -> dict:
-    """{total, models: [{model, ...totals}]} for one agent over the last DAYS days."""
-    gaii = node.served_agents().get(agent, {}).get("gaii") or agent
-    data = node.rest_get(agent, "/v1/ledger/usage", {"group_by": "model", "agent": gaii})
-    models = [{"model": g.get("key"), **_totals(g)} for g in (data or {}).get("groups") or []]
-    return {"days": DAYS, "total": _totals((data or {}).get("totals") or {}), "models": models}
+    """One agent's own total over the last DAYS days, taken from the list by agent.
+
+    Never `?agent=`: the connector's local pass-through reads that parameter as its own and does not send it
+    on, so the instance answered with the sum of ALL the person's agents (measured 2026-12-22, aimeat 4.9.0:
+    an agent with 2 calls was shown 6, four of them another agent's)."""
+    return {"days": DAYS, "total": by_agent(computer.asker(agent)).get(agent) or _totals({})}

@@ -55,6 +55,7 @@
     <div id="progress" class="hidden">
       <div class="spin"></div>
       <div class="muted" id="status">…</div>
+      <div class="muted" id="elapsed" role="timer"></div>
     </div>
   </div>
 
@@ -66,8 +67,8 @@
                 fi:"Ladataan tarvittavat tiedostot (muutama minuutti, vaatii nettiyhteyden — vain ensimmäisellä kerralla)." },
       s2:     { en:"A small black command window opens and stays open — this is normal. It's the engine that runs your agents. Please don't close it yourself.",
                 fi:"Näytölle avautuu pieni musta komentoikkuna, joka jää auki — tämä on normaalia. Se on moottori, joka pyörittää agenttejasi. Älä sulje sitä itse." },
-      s3:     { en:"Then the app opens, and you set up your first agent step by step.",
-                fi:"Sen jälkeen sovellus avautuu, ja luot ensimmäisen agenttisi vaihe vaiheelta." },
+      s3:     { en:"Then the app opens. You connect this computer to AIMEAT once, and your agents come to it by themselves.",
+                fi:"Sen jälkeen sovellus avautuu. Yhdistät tämän koneen AIMEATiin kerran, ja agenttisi tulevat sille itse." },
       note:   { en:"Nothing happens until you click Begin. To close everything safely (the windows too), use the “Shut down” button in the app — don't close the windows yourself.",
                 fi:"Mitään ei tapahdu ennen kuin painat Aloita. Kun haluat sulkea kaiken turvallisesti (myös komentoikkunat), käytä sovelluksen “Sammuta”-painiketta — älä sulje ikkunoita itse." },
       begin:  { en:"Begin", fi:"Aloita" },
@@ -91,6 +92,13 @@
       document.getElementById("gate").classList.add("hidden");
       document.getElementById("progress").classList.remove("hidden");
       document.getElementById("status").textContent = msg || t("starting");
+      if (!_since) { _since = Date.now(); setInterval(tick, 1000); }
+    }
+    // The running time, so a long step never looks like a stopped one.
+    let _since = 0;
+    function tick() {
+      const s = Math.round((Date.now() - _since) / 1000);
+      document.getElementById("elapsed").textContent = s < 60 ? s + " s" : Math.floor(s / 60) + " min " + (s % 60) + " s";
     }
     // The Rust shell calls this to stream provisioning status onto the splash.
     window.agencyStatus = (msg) => { showProgress(msg); };
@@ -149,6 +157,12 @@
       document.getElementById("updatebanner").classList.remove("hidden");
     }
     window.agencyUpdate = (v) => showUpdate(v);
+    window.agencyDownload = (pct) => {
+      const fi = (LANG === "fi");
+      document.getElementById("update-btn").textContent = pct < 0
+        ? (fi ? "Asennetaan… sovellus aukeaa kohta uudelleen" : "Installing… the app reopens in a moment")
+        : (fi ? "Ladataan päivitystä " : "Downloading the update ") + pct + " %";
+    };
     window.agencyNoUpdate = () => proceed();
     setTimeout(proceed, 6000);   // fallback if the shell never signals (offline / older shell)
   </script>

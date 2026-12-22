@@ -6,33 +6,43 @@ The Tauri shell mints the token, passes it as AIMEAT_AGENCY_TOKEN and opens `/?b
 
 from __future__ import annotations
 
+import html
 import os
 import secrets
 import threading
+import time
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
+from crewaimeat.agent_manifest import agent_route
 from crewaimeat.aimeatagency import (
     author,
+    computer,
     connect,
+    connector_update,
     costs,
     engine,
     health,
+    jobs,
+    making,
     migrate,
+    modelkey,
     node,
     paths,
     problems,
     procs,
+    roster,
     schedule,
     store,
+    thinker,
     trial,
 )
 
 TOKEN_ENV = "AIMEAT_AGENCY_TOKEN"
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 _STATIC = Path(__file__).parent / "static"
 
 
@@ -43,14 +53,22 @@ class KeyIn(BaseModel):
     key: str
 
 
-class InstanceIn(BaseModel):
-    url: str
-    owner: str
+class ComputerIn(BaseModel):
+    url: str = "https://aimeat.io"
+    owner: str = ""  # empty: the one this instance already has (signing in again)
+    lang: str = "fi"
+    fresh: bool = False  # True = approve again although the stored key still works
+
+
+class ModelIn(BaseModel):
+    source: str | None = None  # aimeat | computer
+    model: str | None = None
 
 
 class AuthorIn(BaseModel):
     name: str
     description: str
+    instance: str | None = None
     lang: str = "fi"
     edit: bool = False  # True = change the agent's CURRENT definition (read from its instance)
 
@@ -66,6 +84,7 @@ class CreateIn(BaseModel):
     instance: str
     description: str = ""
     doc: dict
+    lang: str = "fi"
 
 
 class RunHereIn(BaseModel):
@@ -75,6 +94,7 @@ class RunHereIn(BaseModel):
 
 class PublishIn(BaseModel):
     doc: dict
+    lang: str = "fi"
 
 
 class UrlIn(BaseModel):
@@ -110,40 +130,49 @@ def _known(name: str) -> str:
     return n
 
 
-def _stage(name: str, doc: dict) -> Path:
-    """Leave the FIRST definition where the runtime publishes it from on its first start."""
-    from crewaimeat.forge_json import _doc_base
+def _asker(name: str) -> str:
+    return computer.asker(name)
 
-    d = paths.data_dir() / "crew_defs"
-    d.mkdir(parents=True, exist_ok=True)
-    p = paths.contained(d / f"{_doc_base(name)}.json")
-    paths.write_json(p, dict(doc, agent_name=name))
-    return p
+
+def _crew(name: str) -> dict:
+    """The agent's definition on its instance: {doc, revision}; `doc` None when it has none yet."""
+    data = node.rest(_asker(name), "GET", agent_route(name, "/crew")) or {}
+    if "published" not in data:  # another shape is not "no definition": said, never guessed
+        raise node.Refused(200, "DEFINITION_SHAPE", f"the answer names {', '.join(sorted(data)) or 'nothing'}")
+    live = data["published"] or {}
+    return {"doc": live.get("doc"), "revision": live.get("revision")}
 
 
 def _after_approval(name: str, st: dict | None) -> None:
-    """Approved → the daemon reloads its agent set, the agent runs one first cycle (publishes a staged
-    definition, pushes its identity), and the spawner takes it on its roster."""
+    """An agent approved with a code of its own: the daemon reloads its agent set, and the spawner serves it."""
     if not st or st.get("status") != "approved":
         return
-    store.update_agent(name, connected=True, autostart=True)
+    a = store.update_agent(name, connected=True, autostart=True)
     procs.restart_serve()
-    procs.first_cycle(name)
+    if computer.holder(a["instance"]):
+        roster.adopt_old(a["instance"])
     procs.restart_spawner()
 
 
 def _autostart() -> None:
-    if not paths.get_env_key():
-        print(
-            "[aimeatagency] autostart waits for the OpenRouter key (a runtime cannot start without a model)", flush=True
-        )
-        return
+    """Bring this computer's connection and its agents up. Waits for nothing: whether there is a model to
+    think with is each run's own question, and an agent on AIMEAT's model needs no key on this computer."""
     try:
-        if any(a.get("connected") for a in store.agents()):
+        modelkey.apply("computer" if paths.get_env_key() and modelkey.settings().get("source") != "aimeat" else None)
+        if any(computer.holder(i["url"]) for i in store.instances()) or any(a.get("connected") for a in store.agents()):
             procs.ensure_serve()
             procs.ensure_spawner()
+            for i in store.instances():
+                modelkey.status(i["url"], fresh=True)
     except Exception as exc:  # noqa: BLE001 — shown in the health view (serve / not running rows)
         print(f"[aimeatagency] autostart: {type(exc).__name__}: {exc}", flush=True)
+    engine.warm_up()
+    connector_update.run_in_background()
+
+
+def _warm() -> None:
+    """The checker and the tool catalogue load crewai (about 7 s): done while the person writes."""
+    making._warm()
 
 
 def _agent_view(a: dict, served: dict) -> dict:
@@ -155,6 +184,40 @@ def _agent_view(a: dict, served: dict) -> dict:
         "transport": served.get(a["name"], {}).get("transport"),
         "registration": st,
     }
+
+
+def _on_node(name: str, what: str) -> None:
+    """Stop and start are the owner's setting on the instance: a stopped agent is given no work there, and
+    every page of theirs says so. An agent this computer connected before it was connected itself has only
+    this app's own list."""
+    who = _asker(name)
+    if who != name:
+        node.rest(who, "POST", agent_route(name, f"/{what}"))
+
+
+def _open_when_ready(name: str) -> None:
+    """Open the approval page as soon as the connector has a code for it."""
+
+    def _wait() -> None:
+        end = time.monotonic() + 60
+        while time.monotonic() < end:
+            st = connect.state(name) or {}
+            if st.get("code"):
+                return connect.open_browser(st["verify_url"])
+            if st.get("status") in ("approved", "failed"):
+                return None
+            time.sleep(0.5)
+        return None
+
+    threading.Thread(target=_wait, name=f"open-{name}", daemon=True).start()
+
+
+def _browser_page(title: str, text: str) -> str:
+    return (
+        "<!doctype html><meta charset=utf-8><title>aimeat-agency</title>"
+        "<body style=\"font:17px/1.5 'Segoe UI',system-ui;max-width:34em;margin:18vh auto;padding:0 20px\">"
+        f"<h1 style='font-size:22px'>{html.escape(title)}</h1><p>{html.escape(text)}</p>"
+    )
 
 
 def create_app(token: str | None = None) -> FastAPI:
@@ -176,23 +239,66 @@ def create_app(token: str | None = None) -> FastAPI:
     def index(boot: str | None = Query(default=None)) -> str:
         if not (boot and secrets.compare_digest(boot.strip(), app.state.token)):
             raise _bad("open agency through the app window (or the ?boot= address printed at start)", 401)
-        html = (_STATIC / "index.html").read_text(encoding="utf-8")
-        return html.replace("__AGENCY_TOKEN__", app.state.token).replace("__AGENCY_VERSION__", VERSION)
+        page = (_STATIC / "index.html").read_text(encoding="utf-8")
+        return page.replace("__AGENCY_TOKEN__", app.state.token).replace("__AGENCY_VERSION__", VERSION)
 
     @app.get("/api/state", dependencies=auth)
     def state() -> dict:
         served = node.served_agents()
         return {
             "version": VERSION,
-            "has_key": bool(paths.get_env_key()),
             "engine": engine.status(),
-            "instances": store.instances(),
+            "instances": [
+                {**i, "connected": bool(computer.holder(i["url"])), "computer_name": computer.label()}
+                for i in store.instances()
+            ],
+            "model": modelkey.status(),
+            "jobs": jobs.running(),
             "agents": [_agent_view(a, served) for a in store.agents()],
             "migration": migrate.status(),
             "required_scopes": list(connect.REQUIRED_SCOPES),
         }
 
-    # ── setup ──
+    # ── what is going on ──
+
+    @app.get("/api/jobs/{jid}", dependencies=auth)
+    def job_get(jid: str) -> dict:
+        j = jobs.get(jid)
+        if j is None:
+            raise _bad("no such job", 404)
+        return j.public()
+
+    @app.delete("/api/jobs/{jid}", dependencies=auth)
+    def job_cancel(jid: str) -> dict:
+        return {"cancelled": jobs.cancel(jid)}
+
+    # ── this computer ──
+
+    @app.post("/api/computer", dependencies=auth)
+    def computer_connect(body: ComputerIn) -> dict:
+        try:
+            owner = body.owner.strip() or (store.instance(body.url) or {}).get("owner") or ""
+            return computer.start(body.url, owner, lang=body.lang, fresh=body.fresh).public()
+        except store.StoreError as exc:
+            raise _bad(str(exc)) from exc
+
+    # ── the model ──
+
+    @app.get("/api/model", dependencies=auth)
+    def model_get(fresh: bool = False) -> dict:
+        return modelkey.status(fresh=fresh)
+
+    @app.post("/api/model", dependencies=auth)
+    def model_set(body: ModelIn) -> dict:
+        modelkey.choose(body.source, body.model)
+        return modelkey.status(fresh=True)
+
+    @app.get("/api/models", dependencies=auth)
+    def model_list(lang: str = "fi") -> dict:
+        try:
+            return {"models": [{**m, "usual": thinker.usual_seconds(m["id"])} for m in modelkey.models()]}
+        except Exception as exc:  # noqa: BLE001 — OpenRouter's list did not come: said, never an empty list
+            raise _bad(problems.say(exc, "models", lang, kind="unreachable"), 502) from exc
 
     @app.post("/api/key", dependencies=auth)
     def set_key(body: KeyIn) -> dict:
@@ -200,25 +306,44 @@ def create_app(token: str | None = None) -> FastAPI:
         chk = health.openrouter(key)
         if not chk["ok"]:
             raise _bad(chk["detail"])
-        paths.set_env_key(key)
-        # A runtime cannot start without a model (the README expansion calls it at start), so agents
-        # that autostarted before the key existed are down now. Bring them up with the key.
-        threading.Thread(target=_autostart, name="start-after-key", daemon=True).start()
-        return chk
+        modelkey.save_key(key)
+        return {**chk, "model": modelkey.status(fresh=True)}
 
-    @app.post("/api/instances", dependencies=auth)
-    def add_instance(body: InstanceIn) -> dict:
+    @app.post("/api/openrouter", dependencies=auth)
+    def openrouter_start(request: Request) -> dict:
+        """A key with one press: OpenRouter's own page makes it and sends the browser back here."""
+        o = modelkey.oauth_start(request.url.port or 80)
+        connect.open_browser(o["url"])
+        return o
+
+    @app.get("/oauth/openrouter", response_class=HTMLResponse)
+    def openrouter_back(code: str = "", state: str = "") -> HTMLResponse:
+        # Open, because the person's browser has no agency token: `state` is this app's own one-time secret,
+        # and without it nothing is exchanged and nothing is saved.
         try:
-            url = store.normalize_url(body.url)
-        except store.StoreError as exc:
-            raise _bad(str(exc)) from exc
-        h = node.health(url)
-        if not h["ok"]:
-            raise _bad(f"{url} does not answer as an AIMEAT instance: {h['detail']}")
-        try:
-            return store.add_instance(url, body.owner, node_id=h["node_id"])
-        except store.StoreError as exc:
-            raise _bad(str(exc)) from exc
+            modelkey.save_key(modelkey.oauth_finish(code, state))
+        except Exception as exc:  # noqa: BLE001 — the whole cause goes to the log, a sentence to the browser
+            problems.note(exc, "openrouter.oauth")
+            return HTMLResponse(
+                _browser_page(
+                    "Avainta ei saatu · No key",
+                    "Palaa aimeat-agencyyn ja yritä uudelleen. · Go back to aimeat-agency and try again.",
+                ),
+                status_code=400,
+            )
+        return HTMLResponse(
+            _browser_page(
+                "Valmis · Done",
+                "Avain on tallennettu tälle koneelle. Voit sulkea tämän välilehden. "
+                "· The key is saved on this computer. You can close this tab.",
+            )
+        )
+
+    # ── the connector ──
+
+    @app.post("/api/connector/update", dependencies=auth)
+    def connector_check(lang: str = "fi") -> dict:
+        return connector_update.start(lang).public()
 
     @app.delete("/api/instances", dependencies=auth)
     def remove_instance(url: str) -> dict:
@@ -232,64 +357,47 @@ def create_app(token: str | None = None) -> FastAPI:
 
     @app.get("/api/agents", dependencies=auth)
     def agents(lang: str = "fi") -> dict:
-        served = node.served_agents()
-        local = {a["name"]: a for a in store.agents()}
         out = []
         for inst in store.instances():
-            asker = next(
-                (
-                    a
-                    for a in local.values()
-                    if a["instance"] == inst["url"] and a.get("connected") and a["name"] in served
-                ),
-                None,
-            )
-            roster, note, spend, cost_note = [], None, {}, None
-            if asker:
+            url, got, note, spend, cost_note = inst["url"], [], None, {}, None
+            h = computer.holder(url)
+            if h:
                 try:
-                    roster = node.roster(asker["name"])
+                    got = roster.sync(url)
                 except (node.Refused, node.NoDaemon) as exc:
                     note = problems.say(exc, "agents.roster", lang)
                 try:
-                    spend = costs.by_agent(asker["name"])
+                    spend = costs.by_agent(h)
                 except (node.Refused, node.NoDaemon) as exc:
                     cost_note = problems.say(exc, "agents.costs", lang)
-            else:
-                note = "no connected agent on this machine yet — the instance's list appears after the first one"
-            rows = []
-            seen = set()
-            for r in roster:
-                nm = r.get("name")
-                seen.add(nm)
-                lo = local.get(nm) if local.get(nm, {}).get("instance") == inst["url"] else None
-                channel = ((r.get("health") or {}).get("delivery") or {}).get("channel")
-                rows.append(
-                    {
-                        "name": nm,
-                        "here": bool(lo),
-                        "running_here": bool(lo and procs.running(nm)),
-                        "connected_elsewhere": (not lo) and channel == "socket",
-                        "mode": r.get("mode"),
-                        "last_seen": r.get("last_seen"),
-                        "cost": spend.get(nm),
-                    }
-                )
-            for nm, lo in local.items():
-                if lo["instance"] == inst["url"] and nm not in seen:
-                    rows.append(
-                        {
-                            "name": nm,
-                            "here": True,
-                            "running_here": bool(procs.running(nm)),
-                            "connected_elsewhere": False,
-                            "mode": None,
-                            "last_seen": None,
-                            "pending": not lo.get("connected"),
-                        }
-                    )
+            rows = [
+                {
+                    "name": r["name"],
+                    "title": r.get("display_name") or r["name"],
+                    "here": r["here"],
+                    "running_here": bool(r["here"] and procs.running(r["name"])),
+                    "elsewhere": r["elsewhere"],
+                    "last_seen": r.get("last_seen"),
+                    "cost": spend.get(r["name"]),
+                }
+                for r in got
+            ]
+            seen = {r["name"] for r in rows}
+            rows += [
+                {
+                    "name": a["name"],
+                    "title": a["name"],
+                    "here": True,
+                    "running_here": bool(procs.running(a["name"])),
+                    "elsewhere": False,
+                    "pending": not a.get("connected"),
+                }
+                for a in store.agents()
+                if a["instance"] == url and a["name"] not in seen
+            ]
             out.append(
                 {
-                    "instance": inst,
+                    "instance": {**inst, "connected": bool(h)},
                     "agents": sorted(rows, key=lambda x: (not x["here"], x["name"])),
                     "note": note,
                     "cost_note": cost_note,
@@ -323,40 +431,44 @@ def create_app(token: str | None = None) -> FastAPI:
             except (node.Refused, node.NoDaemon) as exc:
                 view["runtime_error"] = problems.say(exc, "agent.runtime", lang)
             try:
-                from crewaimeat.json_agent import load_def
-
-                doc, rev = load_def(name)
-                view["definition"] = {"revision": rev, "summary": author.summary(doc, lang), "doc": doc}
-            except Exception as exc:  # noqa: BLE001 — shown in place of the definition
-                view["definition_error"] = problems.say(exc, "agent.definition", lang, kind="read")
-                if getattr(exc, "missing", False):
+                got = _crew(name)
+                if got["doc"]:
+                    view["definition"] = {
+                        "revision": got["revision"],
+                        "summary": author.summary(got["doc"], lang),
+                        "doc": got["doc"],
+                    }
+                else:
                     view["definition_missing"] = True
+            except (node.Refused, node.NoDaemon) as exc:
+                view["definition_error"] = problems.say(exc, "agent.definition", lang)
         return view
+
+    @app.post("/api/warm", dependencies=auth)
+    def warm() -> dict:
+        threading.Thread(target=_warm, name="warm-checker", daemon=True).start()
+        return {"ok": True}
 
     @app.post("/api/author", dependencies=auth)
     def author_route(body: AuthorIn) -> dict:
-        try:
-            name = store.check_agent_name(body.name)
-        except store.StoreError as exc:
-            raise _bad(str(exc)) from exc
-        if not paths.get_env_key():
-            raise _bad("save the OpenRouter key first")
-        current = None
-        if body.edit:
-            from crewaimeat.json_agent import load_def
-
+        """Starts the writing; the page follows `/api/jobs/<id>` and finds the plan in its `result`."""
+        if len(body.description.split()) < 2:
+            raise _bad("kuvaile tehtävä muutamalla sanalla" if body.lang == "fi" else "describe the job in a few words")
+        current, url = None, body.instance
+        if body.edit or store.known(body.name):
+            name = _known(body.name)
+            url = store.agent(name)["instance"]
+            if body.edit:
+                try:
+                    current = _crew(name)["doc"]
+                except (node.Refused, node.NoDaemon) as exc:
+                    raise _bad(problems.say(exc, "author.current_definition", body.lang)) from exc
+        else:
             try:
-                current, _ = load_def(name)
-            except Exception as exc:  # noqa: BLE001
-                raise _bad(problems.say(exc, "author.current_definition", body.lang, kind="read")) from exc
-        res = author.author(name, body.description, lang=body.lang, current=current)
-        return {  # author() returns sentences + references only (see its docstring)
-            "ok": res["ok"],
-            "doc": res["doc"],
-            "errors": res["errors"],
-            "attempts": res["attempts"],
-            "summary": author.summary(res["doc"], body.lang) if res.get("doc") else None,
-        }
+                name = store.check_agent_name(store.tidy_name(body.name))
+            except store.StoreError as exc:
+                raise _bad(str(exc)) from exc
+        return making.write(name, body.description, url=url, lang=body.lang, current=current).public()
 
     @app.post("/api/trials", dependencies=auth)
     def trial_start(body: TrialIn) -> dict:
@@ -373,20 +485,14 @@ def create_app(token: str | None = None) -> FastAPI:
 
     @app.post("/api/agents", dependencies=auth)
     def create(body: CreateIn) -> dict:
-        from crewaimeat.crew_def import validate_crew_doc
-
         try:
-            row = store.add_agent(body.name, body.instance, description=body.description)
+            name = store.check_agent_name(store.tidy_name(body.name))
+            inst = store.instance(body.instance)
         except store.StoreError as exc:
             raise _bad(str(exc)) from exc
-        row = store.agent(_known(row["name"]))  # from here on: the stored row, not the request's
-        doc = dict(body.doc, agent_name=row["name"])
-        errs = validate_crew_doc(doc)
-        if errs:
-            store.remove_agent(row["name"])
-            raise _bad("the definition is not valid: " + "; ".join(errs))
-        _stage(row["name"], doc)
-        return connect.start(row["name"], row["instance"], row["owner"], on_done=_after_approval)
+        if inst is None:
+            raise _bad("add the instance first")
+        return making.make(name, body.doc, body.description, url=inst["url"], lang=body.lang).public()
 
     @app.post("/api/agents/run-here", dependencies=auth)
     def run_here(body: RunHereIn) -> dict:
@@ -395,7 +501,9 @@ def create_app(token: str | None = None) -> FastAPI:
         except store.StoreError as exc:
             raise _bad(str(exc)) from exc
         row = store.agent(_known(row["name"]))
-        return connect.start(row["name"], row["instance"], row["owner"], on_done=_after_approval)
+        st = connect.start(row["name"], row["instance"], row["owner"], on_done=_after_approval)
+        _open_when_ready(row["name"])
+        return st
 
     @app.post("/api/agents/{name}/reconnect", dependencies=auth)
     def reconnect(name: str) -> dict:
@@ -404,7 +512,9 @@ def create_app(token: str | None = None) -> FastAPI:
         if not a:
             raise _bad(f"no agent '{name}' on this machine", 404)
         store.update_agent(name, connected=False)
-        return connect.start(name, a["instance"], a["owner"], on_done=_after_approval, fresh=True)
+        st = connect.start(name, a["instance"], a["owner"], on_done=_after_approval, fresh=True)
+        _open_when_ready(name)
+        return st
 
     @app.post("/api/agents/{name}/start", dependencies=auth)
     def start(name: str) -> dict:
@@ -412,64 +522,63 @@ def create_app(token: str | None = None) -> FastAPI:
         a = store.agent(name)
         if not a or not a.get("connected"):
             raise _bad("connect the agent first")
+        _on_node(name, "start")
         procs.ensure_serve()
         store.update_agent(name, autostart=True)
-        return procs.restart_spawner()
+        # The instance holds back a stopped agent's work and hands it over at the start, so the service
+        # that waits for it stays as it is: a restart here would drop another agent's check in flight.
+        return procs.ensure_spawner() if computer.holder(a["instance"]) else procs.restart_spawner()
 
     @app.post("/api/agents/{name}/stop", dependencies=auth)
     def stop(name: str) -> dict:
         name = _known(name)
-        if not store.agent(name):
+        a = store.agent(name)
+        if not a:
             raise _bad(f"no agent '{name}' on this machine", 404)
+        _on_node(name, "stop")
         store.update_agent(name, autostart=False)
-        procs.restart_spawner()
+        if not computer.holder(a["instance"]):
+            procs.restart_spawner()
         return {"stopped": True}
+
+    def _put_definition(name: str, body: PublishIn, how: str) -> dict:
+        name = _known(name)
+        a = store.agent(name)
+        if not a or not a.get("connected"):
+            raise _bad("connect the agent first")
+        procs.ensure_spawner()  # it answers the instance's "can this run here" for this computer's agents
+        try:
+            got = node.rest(
+                _asker(name),
+                "POST",
+                agent_route(name, f"/crew/{how}"),
+                {"doc": dict(body.doc, agent_name=name)},
+                timeout=90,
+            )
+        except (node.Refused, node.NoDaemon) as exc:
+            raise _bad(problems.say(exc, f"agent.{how}", body.lang)) from exc
+        return {"ok": True, "revision": (got or {}).get("revision")}
 
     @app.post("/api/agents/{name}/define", dependencies=auth)
     def define(name: str, body: PublishIn) -> dict:
-        """The FIRST definition for an agent that is connected here but has none (e.g. one made on the
-        node). It is staged and one cycle run: an agent publishes its own first definition, and only
-        into an EMPTY key (`json_agent.seed_from_staged`), so an existing one is never overwritten."""
-        name = _known(name)
-        from crewaimeat.crew_def import validate_crew_doc
-
-        a = store.agent(name)
-        if not a or not a.get("connected"):
-            raise _bad("connect the agent first")
-        doc = dict(body.doc, agent_name=name)
-        errs = validate_crew_doc(doc)
-        if errs:
-            raise _bad("the definition is not valid: " + "; ".join(errs))
-        _stage(name, doc)
-        store.update_agent(name, autostart=True)
-        rec = procs.first_cycle(name)
-        procs.restart_spawner()
-        return rec
+        """The FIRST definition for an agent that has none. The instance refuses it when there is one."""
+        return _put_definition(name, body, "seed")
 
     @app.post("/api/agents/{name}/publish", dependencies=auth)
     def publish(name: str, body: PublishIn) -> dict:
-        """A change to a RUNNING agent goes through the node's publish route: the agent's own runtime
-        validates it, the node numbers the revision and wakes the runtime (crew_registry docstring)."""
-        name = _known(name)
-        from crewaimeat.crew_registry import publish_crew_def_live
-
-        a = store.agent(name)
-        if not a or not a.get("connected"):
-            raise _bad("connect the agent first")
-        if not procs.running(name):
-            raise _bad("start the agent first — its own runtime checks a change before the instance takes it")
-        procs.ensure_spawner()  # the spawner answers the node's crew.validate for its agents
-        ok, key, detail = publish_crew_def_live(dict(body.doc, agent_name=name), agent=name)
-        if not ok:
-            raise _bad(detail)
-        return {"ok": True, "key": key}
+        """A change goes through the instance's publish route: the agent's own runtime checks it there, the
+        instance numbers the revision, and the next run uses it."""
+        return _put_definition(name, body, "publish")
 
     @app.delete("/api/agents/{name}", dependencies=auth)
     def remove(name: str) -> dict:
         """Stops it HERE and forgets it on this machine. The agent and its definition stay on the instance."""
         name = _known(name)
-        if not store.agent(name):
+        a = store.agent(name)
+        if not a:
             raise _bad(f"no agent '{name}' on this machine", 404)
+        if a.get("connected") and computer.holder(a["instance"]):
+            raise _bad("the instance places this agent on this computer: stop it here, or delete or move it in AIMEAT")
         store.remove_agent(name)
         procs.restart_spawner()
         return {"ok": True}
@@ -567,11 +676,9 @@ def create_app(token: str | None = None) -> FastAPI:
 
     @app.post("/api/open", dependencies=auth)
     def open_url(body: UrlIn) -> dict:
-        import webbrowser
-
         if not body.url.startswith(("http://", "https://")):
             raise _bad("only http(s) addresses")
-        webbrowser.open(body.url)
+        connect.open_browser(body.url)
         return {"ok": True}
 
     @app.post("/api/shutdown", dependencies=auth)
@@ -581,8 +688,6 @@ def create_app(token: str | None = None) -> FastAPI:
         procs.stop_serve()
 
         def _exit() -> None:
-            import time
-
             time.sleep(0.5)
             os._exit(0)
 
@@ -592,11 +697,24 @@ def create_app(token: str | None = None) -> FastAPI:
     return app
 
 
+def _set_old_crews_aside() -> None:
+    """0.8.x wrote its agents as files into `crews/`, and a crew file on the computer wins over a definition
+    in AIMEAT: an agent made again under its old name would have run its old file. They move to
+    `crews-from-0.8`, unread and unchanged. Only in the installed app: a developer's checkout has crews of
+    its own there."""
+    if os.environ.get("AIMEAT_AGENCY") != "1":
+        return
+    old, aside = paths.data_dir() / "crews", paths.data_dir() / "crews-from-0.8"
+    if old.is_dir() and not aside.exists():
+        old.rename(aside)
+
+
 def main() -> None:
     import uvicorn
 
     engine.quiet_env()  # FIRST: before anything can import crewai (it would load a stray .env)
     engine.apply_to_process()
+    _set_old_crews_aside()
     shell = bool(os.environ.get(TOKEN_ENV))
     token = os.environ.get(TOKEN_ENV) or secrets.token_urlsafe(32)
     host = "127.0.0.1"

@@ -11,7 +11,7 @@ $installRoot = Join-Path $env:LOCALAPPDATA ("aimeat-agency-smoke-" + [guid]::New
 New-Item -ItemType Directory -Path $smokeRoot | Out-Null
 $cockpit = $null
 $savedEnv = @{}
-foreach ($name in @('AIMEAT_HOME','AIMEAT_AGENCY_DATA','AIMEAT_AGENCY_NODE_DIR','AIMEAT_AGENCY_CONNECTOR_DIR','AIMEAT_AGENCY_TOKEN','AIMEAT_AGENCY_PORT','OTEL_SDK_DISABLED','CREWAI_TELEMETRY_DISABLED')) {
+foreach ($name in @('AIMEAT_HOME','AIMEAT_AGENCY_DATA','AIMEAT_AGENCY_NODE_DIR','AIMEAT_AGENCY_CONNECTOR_DIR','AIMEAT_AGENCY_ENGINE_ROOT','AIMEAT_AGENCY_NO_BROWSER','AIMEAT_AGENCY_TOKEN','AIMEAT_AGENCY_PORT','OTEL_SDK_DISABLED','CREWAI_TELEMETRY_DISABLED')) {
     $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 try {
@@ -45,6 +45,8 @@ try {
     $env:AIMEAT_AGENCY_DATA = Join-Path $smokeRoot 'data'
     $env:AIMEAT_AGENCY_NODE_DIR = $nodeExe[0].Directory.FullName
     $env:AIMEAT_AGENCY_CONNECTOR_DIR = $connectorJs[0].Directory.Parent.Parent.Parent.Parent.FullName
+    $env:AIMEAT_AGENCY_ENGINE_ROOT = Join-Path $smokeRoot 'engine'
+    $env:AIMEAT_AGENCY_NO_BROWSER = '1'
     $env:AIMEAT_AGENCY_TOKEN = [guid]::NewGuid().ToString('N')
     $env:AIMEAT_AGENCY_PORT = "$port"
     $env:OTEL_SDK_DISABLED = 'true'
@@ -68,6 +70,8 @@ try {
     # The cockpit says the version the installer was built as: the release workflow holds the tag to tauri.conf.json.
     $expected = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../aimeat-agency/src-tauri/tauri.conf.json') | ConvertFrom-Json).version
     if ($state.version -ne $expected) { throw "Cockpit says version $($state.version), the installer was built as $expected" }
+    # A new installation starts from the computer: nothing connected and no model until the person says so.
+    if (@($state.instances).Count -ne 0 -or $null -ne $state.model.source) { throw "A new installation is not empty: $($state | ConvertTo-Json -Depth 6 -Compress)" }
     $health = Invoke-RestMethod "$base/api/health" -Headers $headers
     if (-not ($health.rows | Where-Object id -eq 'engine' | Where-Object level -eq 'ok')) { throw 'Health view does not report the bundled engine as ok' }
     $page = Invoke-WebRequest "$base/?boot=$env:AIMEAT_AGENCY_TOKEN"

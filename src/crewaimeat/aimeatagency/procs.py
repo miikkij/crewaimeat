@@ -23,7 +23,7 @@ import sys
 import time
 from pathlib import Path
 
-from crewaimeat.aimeatagency import engine, paths
+from crewaimeat.aimeatagency import engine, node, paths
 
 SPAWN = "crewaimeat.aimeatagency.spawn"
 RUN_ONCE = "crewaimeat.run_once"
@@ -116,17 +116,37 @@ def _kill_tree(pid: int) -> None:
 # ── the spawner ──────────────────────────────────────────────────────────────
 
 
+_SEEN: tuple[float, dict | None] = (-1e9, None)
+
+
 def spawner() -> dict | None:
-    return _alive("_spawner", SPAWN)
+    """The live spawner. Remembered for 3 s: asking Windows for a command line starts a PowerShell (about a
+    second), and one page asks this once per agent."""
+    global _SEEN
+    if time.monotonic() - _SEEN[0] > 3:
+        _SEEN = (time.monotonic(), _alive("_spawner", SPAWN))
+    return _SEEN[1]
+
+
+def _forget_seen() -> None:
+    global _SEEN
+    _SEEN = (-1e9, None)
 
 
 def ensure_spawner() -> dict:
-    return spawner() or _launch("_spawner", [engine.python_exe(), "-m", SPAWN], paths.logs_dir() / "spawner.log")
+    _forget_seen()
+    rec = spawner()
+    if not rec:
+        rec = _launch("_spawner", [engine.python_exe(), "-m", SPAWN], paths.logs_dir() / "spawner.log")
+        _forget_seen()
+    return rec
 
 
 def stop_spawner() -> bool:
+    _forget_seen()
     rec = spawner()
     _pid_path("_spawner").unlink(missing_ok=True)
+    _forget_seen()
     if not rec:
         return False
     _kill_tree(int(rec["pid"]))
@@ -141,13 +161,19 @@ def restart_spawner() -> dict:
 
 
 def running(name: str) -> dict | None:
-    """On duty: the spawner is alive and this agent is on its roster."""
-    from crewaimeat.aimeatagency import spawn, store
+    """On duty: the spawner is alive, and this agent is connected here and not stopped."""
+    from crewaimeat.aimeatagency import store
 
-    rec = spawner()
-    if rec and name in spawn.roster() and store.agent(name):
-        return rec
-    return None
+    a = store.agent(name)
+    return spawner() if a and a.get("connected") and a.get("autostart", True) else None
+
+
+def on_duty(name: str) -> bool:
+    """The spawner itself says it waits for this agent's work (its status file)."""
+    from crewaimeat import spawn_state
+
+    snap = spawn_state.read_json(spawn_state.status_file()) or {}
+    return any(str(a).split("#")[0] == name for a in snap.get("agents") or {})
 
 
 def first_cycle(name: str) -> dict:
@@ -169,13 +195,11 @@ def tail(name: str, max_bytes: int = 24_000) -> str:
     if runs.is_dir():
         from crewaimeat import spawn_state
 
-        # The spawner's own naming (`<agent>-<run_id>.log`), taken from it rather than restated here.
-        prefix = spawn_state.log_file(name, "RUN").name[: -len("RUN.log")]
-        run_id_start = spawn_state.log_file(name, f"{name}-X").name[: -len("X.log")]
-        mine = sorted(
-            (p for p in runs.glob("*.log") if p.name.startswith(run_id_start) and p.name.startswith(prefix)),
-            key=lambda p: p.stat().st_mtime,
-        )
+        # The spawner's own naming (`<agent>-<run_id>.log`), taken from it rather than restated here. It
+        # calls an agent by its identity; an older app's runs were filed under the bare name.
+        ids = [name, node.served_agents().get(name, {}).get("gaii")]
+        starts = tuple(spawn_state.log_file(i, f"{i}-X").name[: -len("X.log")] for i in ids if i)
+        mine = sorted((p for p in runs.glob("*.log") if p.name.startswith(starts)), key=lambda p: p.stat().st_mtime)
         parts.extend(mine[-2:])
     out = []
     budget = max_bytes

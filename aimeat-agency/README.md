@@ -1,13 +1,13 @@
 # aimeat-agency — the desktop app
 
 A downloadable desktop app for people who **describe agents instead of coding them**: describe an agent
-in your own words, connect it to any AIMEAT instance, and watch it run. No terminal and no JSON.
-Current version **2.1.0**.
+in your own words, approve it in AIMEAT, and watch it run on your computer. No terminal and no JSON.
+Current version **2.2.0**.
 
 It is a **thin Tauri shell over a local Python cockpit**, `crewaimeat.aimeatagency` (FastAPI). The agent's
 definition lives on the AIMEAT node (`crews.registry.<agent>`); the app does only what needs the
-person's own machine: it runs the agents, keeps the OpenRouter key, connects to one or more AIMEAT
-instances, and shows whether everything is healthy. (Contrast aimeat-desktop, which runs a full local
+person's own machine: it connects the computer to one or more AIMEAT instances, runs the agents that
+arrive there, keeps an OpenRouter key if the person uses one, and shows whether everything is healthy. (Contrast aimeat-desktop, which runs a full local
 *node*; this app does not.)
 
 ```
@@ -19,7 +19,7 @@ instances, and shows whether everything is healthy. (Contrast aimeat-desktop, wh
 └────────────────────────────────────────────────────────────────────────┘
          │ http (127.0.0.1, token-gated)
 ┌────────▼──────────── cockpit  (crewaimeat.aimeatagency, FastAPI) ────────────┐
-│  create · try · connect · edit · run here · schedules · costs · health  │
+│  this computer · model · agents (make, try, edit, schedule, costs) · health  │
 └────────────────────────────────────────────────────────────────────────┘
          │ runs
    one serve daemon + one spawner (agents cost nothing while they wait)
@@ -29,10 +29,20 @@ instances, and shows whether everything is healthy. (Contrast aimeat-desktop, wh
 
 ## What it does
 
+- **This computer first.** One approval in the browser gives the computer a connection of its own
+  (`agency-<computer>-<four characters>`, `computer.py`), and AIMEAT lists the computer at once. That
+  connection does no work: it is what AIMEAT hands the keys of approved agents to, and what the app reads
+  and proposes with. Its key lasts 90 days; Health offers a new sign-in two weeks before the end.
+- **Agents arrive.** An agent approved for this computer comes to it without a restart, wherever it was
+  made: here, in AIMEAT's own pages, or by the person's AI. The list on the page is AIMEAT's list.
+- **The model.** After the sign-in the app asks AIMEAT whether the person has a key there. If not, they add
+  one there, or sign in at OpenRouter and the key comes to this computer by itself. The Model page shows
+  who pays and which model runs. That never changes without the person (`modelkey.py`).
 - **Create.** You describe the agent; the model writes a crew definition, which is validated (errors
-  are fed back and the best attempt is kept). You try it once locally, in a child process, then
-  connect it with `aimeat connect … --mode task-runner`, approving the agent and its mode in one
-  consent. The agent publishes its own first definition when it first starts.
+  are fed back and the best attempt is kept). You can try it once locally, in a child process. Then it is
+  proposed to AIMEAT, you approve it in the browser, and it is ready in seconds.
+- **What is happening is always on the page.** Everything slow is a job with named steps, a running time
+  and a cancel button (`jobs.py`).
 - **Edit.** Describe the change, try it, and publish it through the node's route; the agent's own
   runtime validates it. An agent made on the node's own pages can be run here and given its first
   definition.
@@ -45,8 +55,10 @@ instances, and shows whether everything is healthy. (Contrast aimeat-desktop, wh
   tunnel) and, per agent, its key, permissions, mode, whether it runs and its definition. Every red
   row names its fix, and a failure shows one sentence with a reference; the whole cause is one click
   away.
-- **Its own engine.** The installer ships a portable Node and the AIMEAT connector (npm latest at build
-  time), and every process uses those, never the machine's.
+- **Its own engine, kept new.** The installer ships a portable Node and the AIMEAT connector (npm latest at
+  build time), and every process uses those, never the machine's. The connector then follows npm by itself
+  (`connector_update.py`): fetched beside the old one into `%LOCALAPPDATA%\aimeat-agency\engine`, tried,
+  taken into use when no agent is working, and taken back if the computer does not come online with it.
 - **Its own environment.** OpenRouter only. A stray `.env` that a library loads is taken back out, so
   a developer checkout's keys never reach the app.
 - **From 0.8.x.** A one-time notice lists the old brains and prefills "make again" with the person's
@@ -83,20 +95,21 @@ The installer **bundles** the crewaimeat source snapshot, the `uv` binary, a por
 AIMEAT connector (staged in CI; Node is SHA256-checked). On the first launch, and after each new
 version, `src-tauri/src/main.rs`:
 
-1. copies the bundled source to `%LOCALAPPDATA%\aimeat-agency\runtime` (keeping its `.aimeat` and
+1. removes the app's own package of the earlier version and copies the bundled source to `%LOCALAPPDATA%\aimeat-agency\runtime` (keeping its `.aimeat` and
    `.venv`),
 2. runs `uv sync --extra agency` with the bundled `uv` (uv fetches Python and the dependencies, so that
    run needs the internet),
 3. spawns the cockpit from that checkout's virtual environment (`python -m crewaimeat.aimeatagency`) and
    points the window at it.
 
-The splash shows progress.
+The splash says which step is running and for how long, and an update shows its download in percent.
 
 ## Version and release
 
 The version lives in five places: `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`,
 `src-tauri/Cargo.lock` and the cockpit's `VERSION`. A test holds them together, and the release tag
-must match `tauri.conf.json`. `.github/workflows/release-agency.yml` builds the installer; only a
+must match `tauri.conf.json`. How a release is prepared, and the check that nothing in it is old:
+[skills/crewaimeat-release](../skills/crewaimeat-release/SKILL.md). `.github/workflows/release-agency.yml` builds the installer; only a
 release tag signs and publishes it.
 
 ## Installer verification

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 
 import pytest
 
@@ -35,7 +36,7 @@ def test_url_is_normalized_and_junk_refused():
         store.normalize_url("ftp://x")
 
 
-@pytest.mark.parametrize("bad", ["ab", "Mapmaker", "-x-", "a b c", "x" * 65])
+@pytest.mark.parametrize("bad", ["ab", "Mapmaker", "-x-", "a b c", "1uutiset", "x" * 41])
 def test_agent_name_follows_the_connector_rule(bad):
     with pytest.raises(store.StoreError):
         store.check_agent_name(bad)
@@ -158,69 +159,78 @@ def _serve_json(home, agents):
 
 
 def test_health_without_a_key_offers_the_key_fix():
-    rows = health.check("en", openrouter_fn=lambda: {"ok": False, "detail": "no key saved"})
-    key = next(r for r in rows if r["id"] == "openrouter")
-    assert key["level"] == "error" and key["fix"] == "key"
+    row = next(r for r in health.check("en") if r["id"] == "model")
+    assert row["level"] == "error" and row["fix"] == "model"
 
 
-def test_health_flags_scope_mode_and_stopped_runtime(_isolated):
-    store.add_instance("http://localhost:40561", "teemu")
-    store.add_agent("uutiset", "http://localhost:40561")
+def _health(**kw):
+    """`health.check` of a connected computer where everything is well, but for what `kw` replaces."""
+    good = {
+        "openrouter_fn": lambda: {"ok": True, "detail": "", "usage": 0.5, "limit_remaining": 9.0},
+        "model_fn": lambda: {"source": "computer", "model": "m"},
+        "health_fn": lambda url: {"ok": True, "node_id": "n", "detail": {}},
+        "computer_fn": lambda url: {"name": "Kone", "online": True},
+        "roster_fn": lambda url: [{"name": "uutiset", "here": True, "attached": True, "mode": "task-runner"}],
+        "running_fn": lambda name: {"pid": 1},
+    }
+    return {r["id"]: r for r in health.check("en", **{**good, **kw})}
+
+
+def _connected(url="http://localhost:40561"):
+    store.add_instance(url, "teemu")
+    store.update_instance(url, computer={"name": "agency-kone-ab12", "approved": True})
+    store.add_agent("uutiset", url)
     store.update_agent("uutiset", connected=True)
-    _serve_json(
-        _isolated / "home",
-        [{"agent": "uutiset", "gaii": "uutiset#teemu@n", "node_url": "http://localhost:40561", "transport": "tunnel"}],
-    )
-    roster = [{"name": "uutiset", "mode": "interactive", "default_scopes": ["memory:read"]}]
-    rows = health.check(
-        "en",
-        openrouter_fn=lambda: {"ok": True, "detail": "", "usage": 0.5, "limit_remaining": 9.0},
-        health_fn=lambda url: {"ok": True, "node_id": "n", "detail": {}},
-        roster_fn=lambda name: roster,
+
+
+def test_health_flags_the_mode_and_a_stopped_agent():
+    _connected()
+    rows = _health(
+        roster_fn=lambda url: [{"name": "uutiset", "here": True, "attached": True, "mode": "interactive"}],
         running_fn=lambda name: None,
     )
-    row = next(r for r in rows if r["id"] == "agent:uutiset")
-    assert row["level"] == "error" and row["fix"] == "reconnect:uutiset"
-    assert "task:write" in row["detail"] and "interactive" in row["detail"] and "not running" in row["detail"]
+    row = rows["agent:uutiset"]
+    assert row["level"] == "warn" and row["fix"] == "start:uutiset"
+    assert "interactive" in row["detail"] and "not running" in row["detail"]
 
 
-def test_health_names_a_revoked_key_as_a_refusal(_isolated):
-    store.add_instance("http://localhost:40561", "teemu")
-    store.add_agent("uutiset", "http://localhost:40561")
-    store.update_agent("uutiset", connected=True)
-    _serve_json(_isolated / "home", [{"agent": "uutiset", "gaii": "g", "node_url": "u", "transport": "tunnel"}])
+def test_health_offers_a_new_sign_in_when_the_computers_key_is_refused():
+    _connected()
 
-    def refused(name):
+    def refused(url):
         raise node.Refused(401, "UNAUTHORIZED", "token revoked")
 
-    rows = health.check(
-        "en",
-        openrouter_fn=lambda: {"ok": True, "detail": ""},
-        health_fn=lambda url: {"ok": True, "node_id": "n", "detail": {}},
-        roster_fn=refused,
-        running_fn=lambda name: {"pid": 1},
-    )
-    row = next(r for r in rows if r["id"] == "agent:uutiset")
-    assert row["level"] == "error" and "refused" in row["detail"] and row["fix"] == "reconnect:uutiset"
+    row = _health(computer_fn=refused)["instance:http://localhost:40561"]
+    assert row["level"] == "error" and row["fix"] == "computer:http://localhost:40561"
+
+
+def test_health_says_the_computer_is_not_connected_and_offers_it():
+    store.add_instance("http://localhost:40561", "teemu")
+    row = _health()["instance:http://localhost:40561"]
+    assert row["level"] == "error" and row["fix"] == "computer:http://localhost:40561"
+
+
+def test_health_an_agent_list_that_cannot_be_read_is_said_and_stops_nothing_else():
+    _connected()
+
+    def down(url):
+        raise node.NoDaemon("no answer")
+
+    rows = _health(roster_fn=down)
+    assert rows["agents:http://localhost:40561"]["level"] == "error"
+    assert rows["agent:uutiset"]["level"] == "ok"
 
 
 def test_health_warns_about_an_instance_without_the_live_connection(_isolated):
-    store.add_instance("http://localhost:40561", "teemu")
-    store.add_agent("uutiset", "http://localhost:40561")
-    store.update_agent("uutiset", connected=True)
-    _serve_json(_isolated / "home", [{"agent": "uutiset", "gaii": "g", "node_url": "u", "transport": "direct"}])
-    rows = health.check(
-        "en",
-        openrouter_fn=lambda: {"ok": True, "detail": ""},
-        health_fn=lambda url: {"ok": True, "node_id": "n", "detail": {}},
-        roster_fn=lambda n: [
-            {"name": "uutiset", "mode": "task-runner", "default_scopes": list(connect.REQUIRED_SCOPES)}
-        ],
-        running_fn=lambda n: {"pid": 1},
+    _connected()
+    _serve_json(
+        _isolated / "home",
+        [{"agent": "agency-kone-ab12", "gaii": "agency-kone-ab12#teemu@n", "node_url": "u", "transport": "direct"}],
     )
-    inst = next(r for r in rows if r["id"].startswith("instance:"))
+    rows = _health()
+    inst = rows["instance:http://localhost:40561"]
     assert inst["level"] == "warn" and "30 s" in inst["detail"]
-    assert next(r for r in rows if r["id"] == "agent:uutiset")["level"] == "ok"
+    assert rows["agent:uutiset"]["level"] == "ok"
 
 
 # ── migration from 0.8.x ─────────────────────────────────────────────────────
@@ -273,7 +283,7 @@ def test_every_api_call_needs_the_token():
     assert c.get("/").status_code == 401
     assert c.get("/?boot=tok").status_code == 200
     r = c.get("/api/state", headers={"Authorization": "Bearer tok"})
-    assert r.status_code == 200 and r.json()["has_key"] is False
+    assert r.status_code == 200 and r.json()["model"]["source"] is None
 
 
 def test_a_bad_key_is_refused_before_it_is_saved(monkeypatch):
@@ -289,12 +299,18 @@ def test_a_bad_key_is_refused_before_it_is_saved(monkeypatch):
 
 
 def test_an_instance_that_does_not_answer_is_not_added(monkeypatch):
-    from crewaimeat.aimeatagency import app as app_mod
+    from crewaimeat.aimeatagency import computer, jobs
 
-    monkeypatch.setattr(app_mod.node, "health", lambda url: {"ok": False, "node_id": None, "detail": "ConnectionError"})
+    monkeypatch.setattr(computer.node, "health", lambda url: {"ok": False, "node_id": None, "detail": "x"})
     c = _client()
-    r = c.post("/api/instances", json={"url": "localhost:1", "owner": "teemu"}, headers={"Authorization": "Bearer tok"})
-    assert r.status_code == 400 and store.instances() == []
+    r = c.post("/api/computer", json={"url": "localhost:1", "owner": "teemu"}, headers={"Authorization": "Bearer tok"})
+    assert r.status_code == 200
+    job = jobs.get(r.json()["id"])
+    for _ in range(200):
+        if job.status != "running":
+            break
+        time.sleep(0.02)
+    assert job.status == "failed" and "localhost:1" in job.error and store.instances() == []
 
 
 # ── the environment belongs to the app ───────────────────────────────────────
@@ -338,8 +354,10 @@ def test_children_never_get_the_other_providers(monkeypatch):
 
 
 def test_healthz_is_open_and_says_the_version():
+    from crewaimeat.aimeatagency import app
+
     r = _client().get("/healthz")
-    assert r.status_code == 200 and r.json() == {"ok": True, "version": "2.1.0"}
+    assert r.status_code == 200 and r.json() == {"ok": True, "version": app.VERSION}
 
 
 def test_the_cockpit_says_the_version_the_installer_is_built_as():
@@ -432,26 +450,34 @@ def test_bad_schedule_input_is_refused():
     assert schedule.describe("*/5 * * * *", "fi") == "*/5 * * * *"  # not ours: shown as it is, not guessed
 
 
-def test_the_list_shows_only_this_agents_task_schedules(monkeypatch):
+def test_the_list_shows_this_agents_task_schedules(monkeypatch):
     from crewaimeat.aimeatagency import schedule
 
     rows = {
-        "schedules": [
+        "managed": [
             {
                 "id": "a",
                 "type": "agent_task",
-                "agentName": "uutiset",
                 "cron": "0 7 * * *",
                 "enabled": True,
                 "taskTemplate": {"title": "t", "description": "Kerää uutiset"},
             },
-            {"id": "b", "type": "agent_task", "agentName": "toinen", "cron": "0 8 * * *"},
             {"id": "c", "type": "ai", "cron": "0 9 * * *"},
         ]
     }
-    monkeypatch.setattr(schedule.node, "call", lambda agent, tool, args=None, **kw: rows)
+    asked = []
+    monkeypatch.setattr(schedule.node, "rest", lambda agent, method, path, *a, **kw: asked.append(path) or rows)
     got = schedule.list_for("uutiset", "fi")
+    assert asked == ["/v1/agents/uutiset/schedules"]
     assert [(g["id"], g["when"], g["what"]) for g in got] == [("a", "joka päivä klo 07.00", "Kerää uutiset")]
+
+
+def test_an_answer_without_the_schedule_list_is_a_failure_not_an_empty_list(monkeypatch):
+    from crewaimeat.aimeatagency import schedule
+
+    monkeypatch.setattr(schedule.node, "rest", lambda *a, **kw: {"something": []})
+    with pytest.raises(node.Refused, match="SCHEDULE_SHAPE"):
+        schedule.list_for("uutiset", "fi")
 
 
 def test_schedules_need_their_scopes_at_approval():
@@ -494,41 +520,24 @@ def test_the_single_model_path_asks_openrouter_for_the_real_cost(monkeypatch, tm
 
 
 def test_costs_come_from_the_ledger_and_unpriced_is_not_free(monkeypatch):
+    """The filter `?agent=` is lost on the way (the connector reads it as its own), so one agent's total is
+    taken from the list by agent and never from the sum of all of them."""
     from crewaimeat.aimeatagency import costs
 
     def fake(agent, path, params=None, **kw):
-        assert path == "/v1/ledger/usage"
-        if params.get("group_by") == "agent":
-            return {
-                "groups": [
-                    {
-                        "key": "uutiset#teemu@n",
-                        "cost_usd": 0.0123,
-                        "calls": 4,
-                        "total_tokens": 900,
-                        "unpriced_calls": 1,
-                    },
-                ]
-            }
-        return {
-            "groups": [
-                {
-                    "key": "deepseek/deepseek-v4-pro",
-                    "cost_usd": 0.0123,
-                    "calls": 4,
-                    "total_tokens": 900,
-                    "unpriced_calls": 1,
-                }
-            ],
-            "totals": {"cost_usd": 0.0123, "calls": 4, "total_tokens": 900, "unpriced_calls": 1},
-        }
+        assert path == "/v1/ledger/usage" and params == {"group_by": "agent"}
+        row = {"cost_usd": 0.0123, "calls": 4, "total_tokens": 900, "unpriced_calls": 1}
+        return {"groups": [{"key": "uutiset#teemu@n", **row}, {"key": "toinen#teemu@n", **row, "calls": 90}]}
 
     monkeypatch.setattr(costs.node, "rest_get", fake)
-    assert costs.by_agent("uutiset") == {
-        "uutiset": {"cost_usd": 0.0123, "calls": 4, "tokens": 900, "unpriced_calls": 1}
+    assert costs.by_agent("uutiset")["toinen"]["calls"] == 90
+    assert costs.for_agent("uutiset")["total"] == {
+        "cost_usd": 0.0123,
+        "calls": 4,
+        "tokens": 900,
+        "unpriced_calls": 1,
     }
-    one = costs.for_agent("uutiset")
-    assert one["total"]["unpriced_calls"] == 1 and one["models"][0]["model"] == "deepseek/deepseek-v4-pro"
+    assert costs.for_agent("uusi")["total"]["calls"] == 0
 
 
 def test_costs_need_their_scope_at_approval():
@@ -562,16 +571,18 @@ def test_children_carry_the_environment_hook():
     assert "_silence_bare_load_dotenv" in text and "import crewai" not in text
 
 
-def test_the_spawn_roster_is_this_apps_connected_agents_only():
+def test_agents_an_older_app_connected_run_until_the_computer_itself_is_connected():
     from crewaimeat.aimeatagency import spawn
 
-    store.add_instance("http://localhost:40561", "teemu")
-    store.add_agent("uutiset", "http://localhost:40561")
-    store.add_agent("pysaytetty", "http://localhost:40561")
-    store.add_agent("kesken", "http://localhost:40561")
+    url = "http://localhost:40561"
+    store.add_instance(url, "teemu")
+    for name in ("uutiset", "pysaytetty", "kesken"):
+        store.add_agent(name, url)
     store.update_agent("uutiset", connected=True)
     store.update_agent("pysaytetty", connected=True, autostart=False)
-    assert spawn.roster() == ["uutiset"]
+    assert spawn.unadopted() == ["uutiset"]
+    store.update_instance(url, computer={"name": "agency-kone-ab12", "approved": True})
+    assert spawn.unadopted() == []  # from here on the instance's own list says who runs here
 
 
 # ── what reaches the disk and a command line ─────────────────────────────────
