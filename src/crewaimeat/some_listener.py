@@ -25,6 +25,7 @@ from crewai.tools import tool
 
 from crewaimeat.aimeat_crew import _aimeat_call, today_local
 from crewaimeat.some_sources import HIRING, bluesky_hits, hn_hits, mastodon_hits
+from crewaimeat.workspace_pages import open_records
 from crewaimeat.workspace_tools import OBJECTS_BATCH, published_ids, read_workspace_objects
 
 # Social Radar workspace (the crewaimeat dogfood organism) — where scanned opportunities land.
@@ -153,12 +154,8 @@ def age_out(index, today: datetime.date | None = None, limit: int = AGE_OUT_PER_
         for start in range(0, len(ids), OBJECTS_BATCH):
             if budget <= 0:
                 break
-            got = read(
-                "aimeat_workspace_read",
-                {"organism_id": _ORG_ID, "ws": _RADAR_WS, "space": space, "ids": ids[start : start + OBJECTS_BATCH]},
-            )
-            items = got.get("items") if isinstance(got, dict) else None
-            if not isinstance(items, list):
+            items = open_records(read, _ORG_ID, _RADAR_WS, space, ids[start : start + OBJECTS_BATCH])
+            if items is None:
                 print(f"[some-listener] age-out could not read {space}; nothing changed there", file=sys.stderr)
                 failed += 1
                 break

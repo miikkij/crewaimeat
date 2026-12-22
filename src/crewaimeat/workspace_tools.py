@@ -46,6 +46,7 @@ import uuid
 
 from crewaimeat.agent_scopes import TOOL_NEEDS
 from crewaimeat.aimeat_crew import _aimeat_call
+from crewaimeat.workspace_pages import open_records, whole_index
 
 # What the node asks of each tool id (see the module docstring for where each one is enforced).
 # The words are agent_scopes.TOOL_NEEDS's rows "workspace" / "workspace_write" (the one table).
@@ -165,14 +166,17 @@ def read_workspace_objects(read, organism_id: str, ws: str, spaces=None):
 
     NOT SEEN IS NOT THE SAME AS NOT THERE. When any read of the records does not come back, the
     answer is None, as for a workspace that could not be read at all: a caller that took half a list
-    for the whole would write again what it could not see.
+    for the whole would write again what it could not see. The node answers in pages and cuts a long
+    batch (crewaimeat.workspace_pages), so `index` and `objects` here hold every page of every space.
     """
-    where = {"organism_id": organism_id, "ws": ws}
-    data = read("aimeat_workspace_read", dict(where))
+    data = read("aimeat_workspace_read", {"organism_id": organism_id, "ws": ws})
     if not isinstance(data, dict) or not isinstance(data.get("manifest"), dict):
         return data
     if isinstance(data.get("objects"), dict):
         return data
+    data = whole_index(read, organism_id, ws, data)
+    if data is None:
+        return None
     index = data.get("index") if isinstance(data.get("index"), dict) else {}
     objects: dict[str, list[dict]] = {}
     for kind in data["manifest"].get("objectTypes") or []:
@@ -186,9 +190,8 @@ def read_workspace_objects(read, organism_id: str, ws: str, spaces=None):
             str(r["id"]) for r in index.get(name) or [] if isinstance(r, dict) and r.get("id") and r.get("published")
         ]
         for start in range(0, len(ids), OBJECTS_BATCH):
-            got = read("aimeat_workspace_read", {**where, "space": name, "ids": ids[start : start + OBJECTS_BATCH]})
-            items = got.get("items") if isinstance(got, dict) else None
-            if not isinstance(items, list):
+            items = open_records(read, organism_id, ws, name, ids[start : start + OBJECTS_BATCH])
+            if items is None:
                 print(
                     f"[workspace] the records of {name} in {ws} could not be read "
                     f"({len(ids)} listed); the workspace is treated as not read",

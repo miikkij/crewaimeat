@@ -439,10 +439,14 @@ def _is_stub(it) -> bool:
     return bool(it.get("id")) and not payload
 
 
-def read_all_crm_records(oid: str, wid: str) -> dict | None:
-    """Read every field of the five CRM spaces in (oid, wid). The proven 0.16.x connector returns full
-    record values under `objects[<space>]`; a newer two-step connector returns id/title index stubs —
-    detected here and batch-opened with ids:[...]. Returns {space: [records]} or None (no access)."""
+def read_all_crm_records(oid: str, wid: str) -> tuple[dict, set[str]] | None:
+    """`({space: [published records]}, the id of every crm-task there)` of the five CRM spaces in
+    (oid, wid), or None (no access, or not readable whole).
+
+    THE IDS INCLUDE THE DRAFTS, and the records do not. In the propose band this agent writes drafts
+    only, so a check against the published tasks never saw its own work: every start wrote the same 39
+    drafts again with new dates, over whatever the owner had changed in them (measured 2026-12-22, the
+    drafts were at version 53). They come from the index, where a draft is an entry like any other."""
     data = read_workspace_objects(_call, oid, wid, spaces=_CRM_SPACES)
     if not data or data.get("manifest") is None:
         return None
@@ -455,7 +459,9 @@ def read_all_crm_records(oid: str, wid: str) -> dict | None:
             full = _call("aimeat_workspace_read", {"organism_id": oid, "ws": wid, "space": space, "ids": ids}) or {}
             items = list((full.get("objects") or {}).get(space) or items)
         out[space] = items
-    return out
+    index = data.get("index") if isinstance(data.get("index"), dict) else {}
+    task_ids = {str(t["id"]) for t in [*(index.get(TASK) or []), *out[TASK]] if isinstance(t, dict) and t.get("id")}
+    return out, task_ids
 
 
 def _resolve_band(band: str | None) -> str:
@@ -473,7 +479,8 @@ def process_cadence_followups(
     `targets` scopes the scan to specific (organism_id, ws) pairs (the record-push path passes just the
     event's own workspace); None auto-discovers member workspaces AND self-gates on engagements. `band`
     picks the autonomy level. Bounded to `max_items` created tasks per pass. Output-dedup on the
-    deterministic task id makes every pass idempotent. Returns counts."""
+    deterministic task id makes every pass idempotent: a task that is there, a draft included, is left
+    as it is. Returns counts."""
     band = _resolve_band(band)
     pairs = targets if targets is not None else contract_pairs(AGENT, CONTRACT)
     if targets is None:  # gate the discovery/poll path on engagements (the push path is gated by the daemon)
@@ -487,10 +494,10 @@ def process_cadence_followups(
     for oid, wid in pairs:
         if created >= max_items:
             break
-        data = read_all_crm_records(oid, wid)
-        if data is None:
+        found = read_all_crm_records(oid, wid)
+        if found is None:
             continue
-        existing_task_ids = {t.get("id") for t in data.get(TASK) or [] if isinstance(t, dict)}
+        data, existing_task_ids = found
         for p in scan(data, None, None):
             if created >= max_items:
                 break

@@ -54,6 +54,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from crewaimeat.agent_manifest import agent_local_name, agent_route
+from crewaimeat.workspace_pages import whole_index
 
 # Where the agent keeps what it has handled, per watched space. Keyed by the agent NAME (see
 # crew_registry.registry_key): the identity is in the transport, never in the key.
@@ -241,12 +242,15 @@ class RecordWake:
         )
 
     def _index(self, space: dict) -> tuple[dict, str, list[dict]]:
-        """`(the object type of this namespace, the workspace's name, its index rows)`."""
-        where = {"organism_id": space["organism_id"], "ws": space["ws"]}
-        index = self._ask(
-            self._call(self.agent_name, "aimeat_workspace_read", where, return_error=True),
-            f"read of workspace {space['ws']}",
-        )
+        """`(the object type of this namespace, the workspace's name, its index rows)`: every page of
+        them, because a backfill makes a task of each published record there."""
+
+        def read(tool, payload):
+            return self._ask(
+                self._call(self.agent_name, tool, payload, return_error=True), f"read of workspace {space['ws']}"
+            )
+
+        index = read("aimeat_workspace_read", {"organism_id": space["organism_id"], "ws": space["ws"]})
         manifest = index.get("manifest") if isinstance(index.get("manifest"), dict) else {}
         kinds = [o for o in manifest.get("objectTypes") or [] if isinstance(o, dict)]
         kind = next((o for o in kinds if o.get("namespace") == space["space"]), None)
@@ -256,6 +260,7 @@ class RecordWake:
                 f"workspace {space['ws']} has no space with the namespace {space['space']!r} (it has: {names}); "
                 "correct `record_spaces` in the agent's definition"
             )
+        index = whole_index(read, space["organism_id"], space["ws"], index, spaces=(kind.get("name"),)) or {}
         rows = (index.get("index") or {}).get(kind.get("name"))
         if not isinstance(rows, list):
             raise RecordWakeError(

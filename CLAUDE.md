@@ -87,6 +87,13 @@ status cells, append decisions), so the two sides stay synced without drifting p
   missing `objects` had run for a week with no error, and postman sent the morning report twice a
   day because its "already there" check never matched. A test
   double of this read mirrors the measured shape (`tests/test_concierge_followup.py::WsNode`).
+  **And it answers in PAGES** (aimeat-protocol 6a0784cad1, 2026-11-24): 50 entries per space, the rest
+  named in `page.more`, and a read by `ids` names what it had no room for in `not_opened`. A cut list
+  looks like a short one. For four weeks cadence-followup saw 50 of 266 contacts and none of 21 published
+  tasks, and some-listener's "already there" check knew 50 of the radar's records (found 2026-12-22).
+  `crewaimeat.workspace_pages` (`whole_index`, `open_records`) reads all of it, checks the list against
+  the node's `counts`, and answers None when it is not whole; `read_workspace_objects` and `record_wake`
+  go through it. A check for "is it already there" counts the DRAFTS too, in an agent that writes drafts.
 - **"Today's news" is the tool id `news`, never `web` (2026-10-12).** `news_headlines(topic, hours,
   max_items)` reads the publishers' own RSS feeds (`crewaimeat.news_headlines.NEWS_FEEDS`: politiikka,
   kotimaa, paauutiset; Yle, HS, IS, IL) in one call: no query, no search engine. Two node-defined
