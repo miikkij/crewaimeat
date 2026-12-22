@@ -196,7 +196,9 @@ def build_crew_def(
         data = (
             f'Your data is the workspace "{workspace["name"]}" in the organism "{org}". Read its index first '
             f'with read_workspace(workspace="{workspace["name"]}", organism="{workspace["organism_id"]}"), then '
-            "the records you need, before you answer. Name the records your answer is based on, and say so "
+            "the records you need, before you answer. To look up a person, a company or a topic, call it with "
+            "find=<the words>: the index shows only the newest records of a large workspace. Name the records "
+            "your answer is based on, and say so "
             "plainly when they hold nothing that answers the request.\n\n"
         )
     elif {"workspace", "workspace_write"} & set(tools):
@@ -208,7 +210,8 @@ def build_crew_def(
         )
     if "workspace_write" in tools:
         data += (
-            "When the request is to add or change something, look the record up first so you update it "
+            "When the request is to add or change something, look the record up first (read_workspace with "
+            "find) so you update it "
             "rather than create a duplicate, write it with write_workspace_record, and say which records "
             "you created or updated. Never claim a write the tool did not confirm.\n\n"
         )

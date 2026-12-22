@@ -46,7 +46,7 @@ import uuid
 
 from crewaimeat.agent_scopes import TOOL_NEEDS
 from crewaimeat.aimeat_crew import _aimeat_call
-from crewaimeat.workspace_pages import open_records, whole_index
+from crewaimeat.workspace_pages import PAGE, open_records, whole_index
 
 # What the node asks of each tool id (see the module docstring for where each one is enforced).
 # The words are agent_scopes.TOOL_NEEDS's rows "workspace" / "workspace_write" (the one table).
@@ -133,16 +133,107 @@ def workspace_index(agent_name: str, organism_id: str, ws: str):
     """The workspace's index: its spaces and, per space, each record's id and title. No bodies.
 
     None when the node answered nothing. The index is the node's own small form of a workspace however
-    large it is (aimeat_workspace_read without ids), so it is safe to hand to a model whole.
+    large it is (aimeat_workspace_read without ids): the newest 50 entries of each space. Give it to a
+    model together with `what_is_left`, because a cut list looks exactly like a short one.
     """
     return _aimeat_call(agent_name, "aimeat_workspace_read", {"organism_id": organism_id, "ws": ws}, quiet=True)
 
 
-def workspace_records(agent_name: str, organism_id: str, ws: str, ids: list[str]):
-    """The full values of the records `ids` in one workspace."""
-    return _aimeat_call(
-        agent_name, "aimeat_workspace_read", {"organism_id": organism_id, "ws": ws, "ids": ids}, quiet=True
-    )
+def what_is_left(index) -> str:
+    """`contact (50 of 266 shown), ...` for the spaces an index answer does not hold whole, else ""."""
+    page = index.get("page") if isinstance(index, dict) else None
+    more = page.get("more") if isinstance(page, dict) else None
+    counts, shown = index.get("counts") or {}, (page or {}).get("shown") or {}
+    return ", ".join(f"{name} ({shown.get(name, 0)} of {counts.get(name, '?')} shown)" for name in more or {})
+
+
+def _leaves(value, path: str = ""):
+    """Every plain value inside a record, with the name of the field that holds it."""
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            yield from _leaves(inner, f"{path}.{key}" if path else str(key))
+    elif isinstance(value, list):
+        for inner in value:
+            yield from _leaves(inner, path)
+    elif value is not None:
+        yield path or "text", str(value)
+
+
+EXCERPT = 200  # characters of a long field shown around the word that was found; `ids` gives it whole
+
+
+def _excerpt(text: str, words: list[str]) -> str:
+    if len(text) <= EXCERPT:
+        return text
+    at = min(i for i in (text.casefold().find(w) for w in words) if i >= 0)
+    start = max(0, at - EXCERPT // 2)
+    end = start + EXCERPT
+    return ("..." if start else "") + text[start:end] + ("..." if end < len(text) else "")
+
+
+def _found_in(record_id: str, bodies: list, words: list[str]) -> dict[str, str] | None:
+    """The fields of one record that hold the words, or None when some word is nowhere in it. Each word
+    may be in a field of its own: CADENCE keeps a first name and a last name apart."""
+    fields: dict[str, str] = {}
+    missing = set(words)
+    for name, text in [("id", record_id), *(leaf for body in bodies for leaf in _leaves(body))]:
+        here = {w for w in words if w in text.casefold()}
+        missing -= here
+        if here:
+            fields.setdefault(name, _excerpt(text, words))
+    return None if missing else fields
+
+
+def find_in_workspace(read, organism_id: str, ws: str, text: str, space: str = "") -> dict | None:
+    """The records of a workspace (or of its one `space`) whose CONTENT holds every word of `text`.
+
+    WHY THE CONTENT IS READ. The node's own search (`q`) looks at titles and ids, and CADENCE's contacts
+    have no title but their id: `q: "Kalle"` found nothing in a workspace with several of them
+    (production, 2026-12-22). So an agent told to look a person up before adding them could not, whatever
+    page it read. Opening the 544 contacts and tasks there took 2.7 s, and none of it is model work.
+
+    `{matches, records, searched, not_searched}`: `records` are the newest PAGE of the matches, each with
+    the fields the words were found in. A refusal is returned as the node gave it. None when the
+    workspace could not be read whole: "no match" is only said of records that were all looked at.
+    """
+    words = text.casefold().split()
+    first = {"organism_id": organism_id, "ws": ws, **({"space": space, "limit": PAGE} if space else {})}
+    data = read("aimeat_workspace_read", first)
+    if isinstance(data, dict) and data.get("ok") is False:
+        return data
+    if not isinstance(data, dict) or not isinstance(data.get("index"), dict):
+        return None
+    kinds = [k for k in (data.get("manifest") or {}).get("objectTypes") or [] if isinstance(k, dict) and k.get("name")]
+    if space:
+        kinds = [k for k in kinds if space in (k["name"], k.get("namespace"))]
+    rows = [k["name"] for k in kinds if "rows" in (k.get("backing"), k.get("mode"))]
+    names = [k["name"] for k in kinds if k["name"] not in rows]
+    data = whole_index(read, organism_id, ws, data, spaces=names)
+    if data is None:
+        return None
+    records: list[dict] = []
+    searched: dict[str, int] = {}
+    for name in names:
+        entries = {str(r["id"]): r for r in data["index"].get(name) or [] if isinstance(r, dict) and r.get("id")}
+        searched[name] = len(entries)
+        items = open_records(read, organism_id, ws, name, list(entries)) if entries else []
+        if items is None:
+            return None
+        by_id = {str(i.get("id")): i for i in items if isinstance(i, dict)}
+        for record_id, entry in entries.items():
+            item = by_id.get(record_id)
+            fields = _found_in(record_id, [item.get("value"), item.get("draft")], words) if item else None
+            if fields is None:
+                continue
+            hit = {"space": name, "id": record_id, "updated": entry.get("updated"), "published": entry.get("published")}
+            if entry.get("title") not in (None, "", record_id):
+                hit["title"] = entry["title"]
+            risk = item.get("content_risk")
+            if risk and not (isinstance(risk, dict) and risk.get("marked") is False):
+                hit["content_risk"] = risk  # the node's warning about this text; an unmarked record has none
+            records.append({**hit, "found_in": fields})
+    records.sort(key=lambda r: str(r["updated"] or ""), reverse=True)
+    return {"matches": len(records), "records": records[:PAGE], "searched": searched, "not_searched": rows}
 
 
 OBJECTS_BATCH = 50  # record ids opened per read
@@ -229,8 +320,17 @@ def render_workspaces(found: list[dict]) -> str:
 
 
 def make_workspace_tools(agent_name: str) -> list:
-    """The crew_def `workspace` tool: list the owner's workspaces, read one's index or its records."""
+    """The crew_def `workspace` tool: list the owner's workspaces, read one's index, its records by id, or
+    the records that hold some words.
+
+    THE ANSWER SAYS WHEN IT IS NOT ALL OF IT. The node gives the newest 50 entries of a space
+    (crewaimeat.workspace_pages), and this tool passed that on as "every record's id and title": in a
+    CRM of 266 contacts an agent reading it saw 50 and had no way to the rest (found 2026-12-22). The
+    line above the JSON names each cut space and the two ways on, `find` and `space` with `cursor`."""
     from crewai.tools import tool
+
+    def read(name: str, payload: dict):
+        return _aimeat_call(agent_name, name, payload, quiet=True, return_error=True)
 
     @tool("list_workspaces")
     def list_workspaces_tool() -> str:
@@ -239,22 +339,65 @@ def make_workspace_tools(agent_name: str) -> list:
         return render_workspaces(list_workspaces(agent_name))
 
     @tool("read_workspace")
-    def read_workspace(workspace: str, ids: str = "", organism: str = "") -> str:
-        """Read a workspace, named as list_workspaces shows it (e.g. "CADENCE"). Without `ids`: its index
-        (the spaces and every record's id and title). With `ids` (comma-separated record ids from the
-        index): those records in full. `organism` only when two organisms have a workspace of that name."""
+    def read_workspace(
+        workspace: str, ids: str = "", organism: str = "", find: str = "", space: str = "", cursor: str = ""
+    ) -> str:
+        """Read a workspace, named as list_workspaces shows it (e.g. "CADENCE"). Three ways:
+        1. Only `workspace`: its index, which is its spaces and the id and title of the newest records in
+        each. The first line says when a space has more records than are shown.
+        2. `find`: the records whose content holds all these words, from every record there is, e.g.
+        find="Virtanen". Use it to look up a person, a company or a topic, and before you add a record
+        that may exist already. Give the shortest form of a word: "Virtanen", not "Virtasen".
+        3. `ids` (comma-separated, from the index or from `find`): those records in full.
+        `space` limits 1, 2 and 3 to one space of the workspace. `cursor` goes with `space` and gives the
+        next page of its index. `organism` only when two organisms have a workspace of that name."""
         hit, why = resolve_workspace(agent_name, workspace, organism)
         if hit is None:
             return why
+        where = {"organism_id": hit["organism_id"], "ws": hit["ws"]}
         wanted = [i.strip() for i in (ids or "").split(",") if i.strip()]
-        data = (
-            workspace_records(agent_name, hit["organism_id"], hit["ws"], wanted)
-            if wanted
-            else workspace_index(agent_name, hit["organism_id"], hit["ws"])
-        )
+        space, cursor, find = (space or "").strip(), (cursor or "").strip(), (find or "").strip()
+        if cursor and not space:
+            return "`cursor` needs `space`: the space whose next page it is."
+        if wanted:
+            data = read("aimeat_workspace_read", {**where, "ids": wanted, **({"space": space} if space else {})})
+        elif find:
+            data = find_in_workspace(read, hit["organism_id"], hit["ws"], find, space)
+        else:
+            page = {"space": space, "limit": PAGE, **({"cursor": cursor} if cursor else {})} if space else {}
+            data = read("aimeat_workspace_read", {**where, **page})
         if data is None:
-            return f"Could not read the workspace {hit['name']} (not readable for me, or it is empty)."
-        return json.dumps(data, ensure_ascii=False)
+            return (
+                f"Could not read all of the workspace {hit['name']}, so this says nothing about what is in it."
+                if find and not wanted
+                else f"Could not read the workspace {hit['name']} (not readable for me, or it is empty)."
+            )
+        refused = _refused(data, f"read of the workspace {hit['name']}")
+        if refused:
+            return refused
+        note = ""
+        if wanted:
+            unopened = [str(i) for i in data.get("not_opened") or []]
+            if unopened:
+                note = (
+                    f"NOT ALL OPENED: the answer had no room for these. Read them next with ids={', '.join(unopened)}"
+                )
+        elif find:
+            looked = ", ".join(f"{n} {name}" for name, n in data["searched"].items()) or "no records"
+            note = f"{data['matches']} record(s) hold all of: {find}. Looked through every record ({looked})."
+            if data["matches"] > len(data["records"]):
+                note += f" The newest {len(data['records'])} are shown: add a word or name a `space` to see the others."
+            if data["not_searched"]:
+                note += f" Not looked through, because they hold rows: {', '.join(data['not_searched'])}."
+        else:
+            data = {k: v for k, v in data.items() if k != "hint"}  # the node's, for its own tool's arguments
+            left = what_is_left(data)
+            if left:
+                note = (
+                    f"NOT ALL OF IT: {left}. To look something up, call again with find=<words>. For the next "
+                    "page of a space, call again with space=<its name> and cursor=<its next_cursor in page.more>."
+                )
+        return f"{note}\n{json.dumps(data, ensure_ascii=False)}" if note else json.dumps(data, ensure_ascii=False)
 
     return [list_workspaces_tool, read_workspace]
 

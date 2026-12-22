@@ -425,7 +425,9 @@ def _concierge_tools(sink: dict, *, ask_to: str | None = None, ask_conv: str | N
             return f"No workspace matches '{name}'.\n\n{text}"
         index = workspace_tools.workspace_index(AGENT_NAME, hit["organism_id"], hit["ws"])
         shown = json.dumps(index, ensure_ascii=False) if index is not None else "(empty, or not readable for me)"
-        return f"{text}\n\nThe workspace {hit['name']}:\n{shown}"
+        left = workspace_tools.what_is_left(index)
+        cut = f" (only the newest records are listed: {left})" if left else ""
+        return f"{text}\n\nThe workspace {hit['name']}{cut}:\n{shown}"
 
     @tool("propose_agent")
     def propose_agent(
