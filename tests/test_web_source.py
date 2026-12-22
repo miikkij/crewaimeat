@@ -206,3 +206,60 @@ def test_the_concierge_does_not_say_that_nothing_exists(web, concierge, name):
     assert out.startswith("NOT SEARCHED") and "not that nothing exists" in out
     web.answer = EMPTY
     assert out != (empty := concierge[name].run(query="hakemus")) and "NOT SEARCHED" not in empty
+
+
+# ── Bing's pages that have nothing to do with the search ────────────────────────────────────
+
+
+def _bing(title, url="https://x.example/", engines=("bing",)):
+    return {"title": title, "url": url, "content": "", "engines": list(engines)}
+
+
+JUNK = [_bing("Gemini daily horoscope"), _bing("A forum on Germany's trains")]
+
+
+def test_unrelated_bing_pages_do_not_hide_a_refusal(web):
+    web.answer = {**REFUSED, "results": JUNK}
+    web.yahoo = [PAGE]
+    assert web_source.search("Germany AI agent consultancy", 5) == [PAGE]
+    web.yahoo = []
+    got = web_source.search("Germany AI agent consultancy", 5)
+    assert got == [] and "bing: answered with pages that have nothing to do" in got.not_searched
+
+
+@pytest.mark.parametrize(
+    ("query", "title"),
+    [
+        ("sähkön hinta huomenna", "Pörssisähkön hintatiedot"),
+        ("site:finder.fi Overscale Solutions", "Overscale Solutions Oy"),
+        ("OpenAI", "OpenAI news"),
+        ("Suomen kiinteistömarkkinat 2026", "Kiinteistömarkkinoiden katsaus, Suomi: suomen talous"),
+    ],
+)
+def test_a_bing_page_that_matches_is_kept(web, query, title):
+    web.answer = {**REFUSED, "results": [*JUNK, _bing(title)]}
+    assert [r["title"] for r in web_source.search(query, 5)] == [title] and web.asked_yahoo == []
+
+
+def test_a_year_and_one_word_are_not_a_match(web):
+    web.answer = {**REFUSED, "results": [_bing("Suomen jääkiekko 2026")]}
+    assert web_source.search("Suomen kiinteistömarkkinat 2026", 5) == []
+
+
+def test_only_pages_that_bing_alone_gave_are_judged(web):
+    others = [
+        _bing("Kone", engines=["startpage"]),
+        _bing("Kone", engines=["bing", "brave"]),
+        {"title": "K", "url": "u"},
+    ]
+    web.answer = {**EMPTY, "results": others}
+    assert web_source.search("Germany AI agent consultancy", 5) == others
+
+
+def test_the_agents_tool_does_not_hand_over_unrelated_pages(web, monkeypatch):
+    from crewaimeat import searxng_search
+
+    monkeypatch.setattr(searxng_search, "backup_results", web.backup)
+    web.answer = {**REFUSED, "results": JUNK}
+    out = searxng_search.SearxngSearchTool()._run("Germany AI agent consultancy")
+    assert out.startswith(searxng_search.BLOCKED) and "horoscope" not in out

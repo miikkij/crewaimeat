@@ -10,14 +10,16 @@ CAPTCHA, too many requests) it still answers 200 with an empty list, and names t
 agent got that answer for "managed IT services" and for 22 more of its 27 searches, and tried the same
 questions in new words. An empty answer while an engine refused now starts with ``BLOCKED``.
 Not every engine that failed is in the field: Bing and Google gave nothing that day and were not named.
-So one refusal is enough to say BLOCKED; "all of them refused" would never have been true.
+So one refusal is enough to say BLOCKED; "all of them refused" would never have been true. And Bing's
+pages that do not match the search are left out first (``web_source.related_only``).
 
 A BLOCKED SEARCH IS ASKED ONCE FROM YAHOO (``ddg_search.backup_results``; the owner's decision,
 2026-12-22) before the agent hears BLOCKED, and the answer says when its results came from there.
 
 THE TOOL NEVER STOPS SEARCHING BY ITSELF. Blocks come and go: in the logs of 49 runs (1200 answers with
 results, 1595 empty) a stop after 5 empty answers in a row would have lost up to 42 % of the good ones,
-after 10 18 %, after 15 7 %. So the advice to finish comes at ENOUGH_BLOCKED, and it is advice.
+after 10 18 %, after 15 7 %. (Bing's unrelated pages count as good there: the logs do not name the engine.)
+So the advice to finish comes at ENOUGH_BLOCKED, and it is advice.
 
 Wire it into a crew exactly like any CrewAI tool::
 
@@ -40,7 +42,7 @@ from crewai.tools import BaseTool
 from pydantic import BaseModel, Field
 
 from crewaimeat.ddg_search import backup_results
-from crewaimeat.web_source import failed_engines, refused
+from crewaimeat.web_source import failed_engines, refused, related_only
 
 # The first words of the answer to a search the engines refused. A test holds them.
 BLOCKED = "[Web Search] BLOCKED:"
@@ -72,7 +74,7 @@ def nothing_came(data: dict, query: str, category: str) -> str:
         return f"[Web Search] no results found for {query!r}." + (f" Did not answer: {named}." if named else "")
     row = _in_a_row(category, True)
     said = (
-        f"{BLOCKED} the search for {query!r} was refused by {named}, and the backup search on Yahoo gave nothing. It is not known whether there are "
+        f"{BLOCKED} the search for {query!r} was not answered by {named}, and the backup search on Yahoo gave nothing. It is not known whether there are "
         "results, so never report this as nothing found. Do not try the question in new words one after "
         "another: go on to your next question, or open a page whose address you know. A block can pass, so "
         "ask this once more later if you still need it."
@@ -122,7 +124,7 @@ class SearxngSearchTool(BaseTool):
             r = requests.get(f"{base}/search", params=params, timeout=15)
             if r.status_code != 200:
                 return f"[Web Search error] SearXNG at {base} returned HTTP {r.status_code} for query {query!r}."
-            data = r.json()
+            data = related_only(r.json(), query)
         except Exception as exc:  # noqa: BLE001 — never crash the agent on a search failure
             return f"[Web Search error] could not reach SearXNG at {base}: {exc}"
 

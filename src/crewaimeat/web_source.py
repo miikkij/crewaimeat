@@ -9,19 +9,27 @@ person could be told "no fresh hits today" about a search nobody had made.
 `search` gives a list as before, and the list says why it is empty when the search was not made:
 `Hits.not_searched`. A refused search is asked once from Yahoo first (`ddg_search.backup_results`, the
 owner's decision 2026-12-22). `searxng_search.SearxngSearchTool` is the same search for an agent; it
-reads SearXNG's refusals with the functions here.
+reads SearXNG's answer with the functions here.
+
+BING ANSWERS WITH PAGES THAT HAVE NOTHING TO DO WITH THE SEARCH. Measured the same day, while the other
+engines refused: "Germany AI agent consultancy" gave horoscopes, "Overscale Solutions" Facebook's front
+page, and 0 of 80 results over ten searches had two of the search's words. Such a list hid the refusal: it
+was not empty, so Yahoo was not asked and the reader got the pages. Bing is not always wrong ("sähkön hinta
+huomenna": 8 of 8 right), so it is judged by the page and not left out: see `related_only`.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 import requests
 
 # SearXNG's own words for an engine that turned it away, alone or as "Suspended: <word>". Its other
 # reasons (timeout, HTTP error, parsing error) are one engine's fault and say nothing about the rest.
-_REFUSALS = ("captcha", "too many requests", "access denied")
+_UNRELATED = "answered with pages that have nothing to do with the search"
+_REFUSALS = ("captcha", "too many requests", "access denied", _UNRELATED)
 
 
 def failed_engines(data: dict) -> list[tuple[str, str]]:
@@ -36,6 +44,27 @@ def failed_engines(data: dict) -> list[tuple[str, str]]:
 def refused(data: dict) -> bool:
     """Whether an engine turned this search away."""
     return any(word in why.lower() for _name, why in failed_engines(data) for word in _REFUSALS)
+
+
+def _shares_words(query: str, result: dict) -> bool:
+    """Whether the result has two of the search's words (the one, when it has one), endings aside."""
+    plain = re.sub(r"\b(?:site|intitle|inurl|filetype):", " ", query.lower())
+    words = {w for w in re.findall(r"\w+", plain) if len(w) > 1 and not w.isdigit()}
+    text = " ".join(str(result.get(k) or "") for k in ("title", "content", "url")).lower()
+    tokens = set(re.findall(r"\w+", text))
+    shared = sum(w[:5] in text if len(w) > 4 else w in tokens for w in words)
+    return shared >= min(2, len(words))
+
+
+def related_only(data: dict, query: str) -> dict:
+    """SearXNG's answer without the pages that only Bing gave and that do not match the search. When any
+    were left out, Bing is named among the engines that failed, so `refused` is true of the answer."""
+    results = [it for it in data.get("results") or [] if isinstance(it, dict)]
+    kept = [it for it in results if it.get("engines") != ["bing"] or _shares_words(query, it)]
+    if len(kept) == len(results):
+        return data
+    failed = [*(data.get("unresponsive_engines") or []), ["bing", _UNRELATED]]
+    return {**data, "results": kept, "unresponsive_engines": failed}
 
 
 class Hits(list):
@@ -69,7 +98,7 @@ def search(
         r = requests.get(f"{base}/search", params=params, timeout=timeout)
         if r.status_code != 200:
             return _nothing(query, f"the search engine answered HTTP {r.status_code}")
-        data = r.json()
+        data = related_only(r.json(), query)
         found = [it for it in data.get("results") or [] if isinstance(it, dict) and it.get("url")]
     except Exception as exc:  # noqa: BLE001 -- a search that fails costs its caller one source, not the run
         return _nothing(query, f"the search engine did not answer ({type(exc).__name__})")
