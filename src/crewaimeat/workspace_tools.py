@@ -42,16 +42,25 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 import uuid
 
 from crewaimeat.agent_scopes import TOOL_NEEDS
 from crewaimeat.aimeat_crew import _aimeat_call
+from crewaimeat.contract_workspaces import _parallel
 from crewaimeat.workspace_pages import PAGE, open_records, whole_index
 
 # What the node asks of each tool id (see the module docstring for where each one is enforced).
 # The words are agent_scopes.TOOL_NEEDS's rows "workspace" / "workspace_write" (the one table).
 READ_SCOPES = TOOL_NEEDS["workspace"].scopes
 WRITE_SCOPES = TOOL_NEEDS["workspace_write"].scopes
+
+# The node's word that an organism's workspaces are not this agent's to list, which is an answer. Read by
+# its code: the connector gives a refusal and a fault alike as HTTP 400 (measured 2026-12-22).
+_NOT_MINE = frozenset({"ACCESS_DENIED", "FORBIDDEN", "NOT_FOUND"})
+
+# How long one set of tools goes on using the list of workspaces it read (KnownWorkspaces).
+KEEP_SECONDS = 600.0
 
 
 class WorkspaceWriteError(RuntimeError):
@@ -64,30 +73,78 @@ def _items(data, key: str) -> list[dict]:
     return [x for x in got if isinstance(x, dict)] if isinstance(got, list) else []
 
 
-def list_workspaces(agent_name: str) -> list[dict]:
-    """Every workspace this agent can see, as {organism_id, organism, ws, name}.
+def _scan_workspaces(agent_name: str) -> tuple[list[dict], bool]:
+    """(what `list_workspaces` answers, whether every list was answered).
 
-    One organism the agent cannot read does not hide the others: a probe of an organism it is not an
-    active member of is an expected answer while scanning, so it is asked quietly and skipped.
+    One read for the organisms, then one per organism, READ_CONCURRENCY at a time: the owner's 67 on
+    aimeat.io took 9-10 s one after another (measured 2026-12-22). The order is the node's.
+    A refusal is an answer: the agent is listed in an organism it is not an active member of, which is
+    expected while scanning, so it is asked quietly and skipped. No answer, or an error of any other
+    kind than _NOT_MINE, is not one, and the list is then not whole.
     """
-    orgs = _items(_aimeat_call(agent_name, "aimeat_organism_list", {}) or {}, "organisms")
-    out: list[dict] = []
-    for o in orgs:
-        oid = o.get("id")
-        if not oid:
+    answer = _aimeat_call(agent_name, "aimeat_organism_list", {})
+    orgs = [o for o in _items(answer or {}, "organisms") if o.get("id")]
+
+    def ask(org: dict):
+        return _aimeat_call(
+            agent_name, "aimeat_workspace_list", {"organism_id": org["id"]}, quiet=True, return_error=True
+        )
+
+    whole, out = answer is not None, []
+    for org, wl in zip(orgs, _parallel(ask, orgs)):
+        if wl is None or (isinstance(wl, dict) and wl.get("ok") is False):
+            err = (wl or {}).get("error")
+            whole = whole and isinstance(err, dict) and err.get("code") in _NOT_MINE
             continue
-        wl = _aimeat_call(agent_name, "aimeat_workspace_list", {"organism_id": oid}, quiet=True) or {}
         for w in _items(wl, "workspaces"):
             if w.get("id"):
                 out.append(
                     {
-                        "organism_id": oid,
-                        "organism": o.get("name") or oid,
+                        "organism_id": org["id"],
+                        "organism": org.get("name") or org["id"],
                         "ws": w["id"],
                         "name": w.get("name") or w["id"],
                     }
                 )
-    return out
+    return out, whole
+
+
+def list_workspaces(agent_name: str) -> list[dict]:
+    """Every workspace this agent can see, as {organism_id, organism, ws, name}, read from the node now.
+
+    One organism the agent cannot read does not hide the others (`_scan_workspaces`).
+    """
+    return _scan_workspaces(agent_name)[0]
+
+
+class KnownWorkspaces:
+    """The owner's workspaces as one set of tools last read them, so a run lists them once.
+
+    Every call of read_workspace and of the two writing tools listed all of them again to turn a name
+    into ids, 9-10 s before the read itself. What is kept is only that: names and ids. Whether the agent
+    may read or write a workspace is the node's answer to each call, as before.
+
+    `resolve_workspace` takes a kept list's word for one thing, a name or id that matches exactly one
+    workspace. Everything else (no match, a part of a name, two of one name) is read again first, so a
+    workspace made during the run is found. A list that is not whole is never kept: it could hide the
+    second workspace of a name for the rest of the run. And none is kept past KEEP_SECONDS, because
+    nothing here knows how long the tool lives.
+    """
+
+    def __init__(self, agent_name: str):
+        self.agent_name = agent_name
+        self._kept: tuple[list[dict], float] | None = None
+
+    def read(self) -> tuple[list[dict], bool]:
+        """(the list, whether it is whole) from the node now, kept when it is whole."""
+        found, whole = _scan_workspaces(self.agent_name)
+        self._kept = (found, time.monotonic()) if whole else None
+        return found, whole
+
+    def kept(self) -> list[dict] | None:
+        if self._kept is None or time.monotonic() - self._kept[1] > KEEP_SECONDS:
+            return None
+        return self._kept[0]
 
 
 def find_workspace(found: list[dict], name: str) -> dict | None:
@@ -102,7 +159,18 @@ def find_workspace(found: list[dict], name: str) -> dict | None:
     return partial[0] if len(partial) == 1 else None
 
 
-def resolve_workspace(agent_name: str, workspace: str, organism: str = "") -> tuple[dict | None, str]:
+def _named(found: list[dict], workspace: str, organism: str) -> tuple[list[dict], list[dict]]:
+    """(the workspaces in `organism`, or all of them, and those of them called exactly `workspace`)."""
+    org = (organism or "").strip().lower()
+    if org:
+        found = [w for w in found if org in (w["organism_id"].lower(), str(w["organism"]).lower())]
+    want = (workspace or "").strip().lower()
+    return found, [w for w in found if want and want in (w["name"].lower(), w["ws"].lower())]
+
+
+def resolve_workspace(
+    agent_name: str, workspace: str, organism: str = "", known: KnownWorkspaces | None = None
+) -> tuple[dict | None, str]:
     """`(the workspace, "")`, or `(None, what to say instead)`, for a workspace NAMED by the model.
 
     THE MODEL NAMES; CODE LOOKS UP. The tools used to take raw organism and workspace ids, and a proposed
@@ -111,22 +179,31 @@ def resolve_workspace(agent_name: str, workspace: str, organism: str = "") -> tu
     id, and the organism's name or id when two organisms have one of that name), the owner's real list is
     read here, and a miss answers with that list, so the next step is a choice from it rather than
     another guess.
+
+    `known` is the caller's own KnownWorkspaces, for one that resolves names many times in a run.
     """
-    found = list_workspaces(agent_name)
-    org = (organism or "").strip().lower()
-    if org:
-        found = [w for w in found if org in (w["organism_id"].lower(), str(w["organism"]).lower())]
-    want = (workspace or "").strip().lower()
-    exact = [w for w in found if want and want in (w["name"].lower(), w["ws"].lower())]
+    known = known or KnownWorkspaces(agent_name)
+    kept = known.kept()
+    if kept is not None:
+        _, exact = _named(kept, workspace, organism)
+        if len(exact) == 1:
+            return exact[0], ""
+    everything, whole = known.read()
+    found, exact = _named(everything, workspace, organism)
     if len(exact) > 1:
         return None, (
             f"More than one workspace is called '{workspace}'. Say which organism it is in.\n"
             + render_workspaces(exact)
         )
     hit = exact[0] if exact else find_workspace(found, workspace)
-    if hit is None:
-        return None, f"There is no workspace '{workspace}' here. {render_workspaces(list_workspaces(agent_name))}"
-    return hit, ""
+    if hit is not None:
+        return hit, ""
+    if not whole:
+        return None, (
+            f"I did not find a workspace '{workspace}', but the node did not answer for every organism, so it may "
+            f"still be there. Try again. {render_workspaces(everything)}"
+        )
+    return None, f"There is no workspace '{workspace}' here. {render_workspaces(everything)}"
 
 
 def workspace_index(agent_name: str, organism_id: str, ws: str):
@@ -319,7 +396,7 @@ def render_workspaces(found: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def make_workspace_tools(agent_name: str) -> list:
+def make_workspace_tools(agent_name: str, known: KnownWorkspaces | None = None) -> list:
     """The crew_def `workspace` tool: list the owner's workspaces, read one's index, its records by id, or
     the records that hold some words.
 
@@ -329,6 +406,8 @@ def make_workspace_tools(agent_name: str) -> list:
     line above the JSON names each cut space and the two ways on, `find` and `space` with `cursor`."""
     from crewai.tools import tool
 
+    known = known or KnownWorkspaces(agent_name)
+
     def read(name: str, payload: dict):
         return _aimeat_call(agent_name, name, payload, quiet=True, return_error=True)
 
@@ -336,7 +415,7 @@ def make_workspace_tools(agent_name: str) -> list:
     def list_workspaces_tool() -> str:
         """List the organisms and workspaces your owner keeps, by name. Call this FIRST when you do not
         know the workspace's exact name; never guess one."""
-        return render_workspaces(list_workspaces(agent_name))
+        return render_workspaces(known.read()[0])
 
     @tool("read_workspace")
     def read_workspace(
@@ -351,7 +430,7 @@ def make_workspace_tools(agent_name: str) -> list:
         3. `ids` (comma-separated, from the index or from `find`): those records in full.
         `space` limits 1, 2 and 3 to one space of the workspace. `cursor` goes with `space` and gives the
         next page of its index. `organism` only when two organisms have a workspace of that name."""
-        hit, why = resolve_workspace(agent_name, workspace, organism)
+        hit, why = resolve_workspace(agent_name, workspace, organism, known)
         if hit is None:
             return why
         where = {"organism_id": hit["organism_id"], "ws": hit["ws"]}
@@ -545,6 +624,8 @@ def make_workspace_write_tools(agent_name: str) -> list:
     """The crew_def `workspace_write` tool: the read tools, plus writing records and appending rows."""
     from crewai.tools import tool
 
+    known = KnownWorkspaces(agent_name)
+
     @tool("write_workspace_record")
     def write_workspace_record(
         workspace: str, space: str, fields_json: str, record_id: str = "", organism: str = ""
@@ -556,7 +637,7 @@ def make_workspace_write_tools(agent_name: str) -> list:
         only the fields that change: they are merged onto the record as it stands (a field set to null is
         removed). To CREATE, leave `record_id` empty (an id is made) or pass a new one. Look the record up first so you
         do not create a duplicate. The answer says whether it was created or updated."""
-        hit, why = resolve_workspace(agent_name, workspace, organism)
+        hit, why = resolve_workspace(agent_name, workspace, organism, known)
         if hit is None:
             return f"NOT WRITTEN. {why}"
         try:
@@ -572,7 +653,7 @@ def make_workspace_write_tools(agent_name: str) -> list:
         """Append rows to a workspace's ROW space (e.g. mail messages). `rows_json` is a JSON list of
         {"body": {...}, "row_id": optional, "occurred_at": optional ISO time}. A row whose `row_id`
         already exists is replaced, which is how a row is updated."""
-        hit, why = resolve_workspace(agent_name, workspace, organism)
+        hit, why = resolve_workspace(agent_name, workspace, organism, known)
         if hit is None:
             return f"NOT WRITTEN. {why}"
         try:
@@ -584,4 +665,4 @@ def make_workspace_write_tools(agent_name: str) -> list:
             return f"NOT WRITTEN. {exc}"
         return f"Wrote {done.get('written', 0)} row(s) to {space} in workspace {hit['name']}: {done.get('row_ids')}."
 
-    return [*make_workspace_tools(agent_name), write_workspace_record, append_workspace_rows]
+    return [*make_workspace_tools(agent_name, known), write_workspace_record, append_workspace_rows]
