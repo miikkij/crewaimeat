@@ -30,6 +30,16 @@ daemons import the modules at start. `git log` has the measurement behind each e
   and makes every task of the agent wait for the owner.
 
 ### Changed
+- **Python packages brought up to date, crewai 1.15.54** (2026-12-22): crewai 1.15.50 -> 1.15.54,
+  litellm 1.114.2, pydantic 2.14.4, python-dateutil 4.0.0, playwright 1.66.1, pypdf 7.4.2, fastapi
+  0.168.4 and the rest of the lock. crewai no longer installs pdfplumber, openpyxl or instructor, and
+  Pillow came in through pdfplumber, so `map_snapshot` would have lost it: Pillow is now a declared
+  dependency with a test that draws a map. crewai and litellm lifted their caps on uv and filelock, so
+  the two `override-dependencies` are plain `constraint-dependencies` now, with the same security
+  floors. The requests that reach the model are the same as on 1.15.50 on the providers chain and on
+  the single OpenRouter model (compared against a local fake endpoint); only the native client
+  (`USE_XAI`) now sends crewai's `\nObservation:` stop word. **A computer that uses the browser tool
+  needs the Chromium of playwright 1.66: `uv run playwright install chromium` once.**
 - **aimeat-agency 2.1.0** (2026-12-19): the installer of main as it stands. Since 2.0.1 (built from
   the tree of 2026-12-07): the cockpit package is `crewaimeat.aimeatagency` and the 0.8.x cockpit is
   out of the package; a task run is closed in code and a message is answered in code; a crew can call
