@@ -74,7 +74,10 @@ A release starts from `0 to do`. Run it again at the end: new versions come out 
    serve and connect turns a process test red). The live suites in four, with `AIMEAT_PROTOCOL_DIR` set. A
    skipped test is named in the report.
 3. For the desktop app, on a throwaway local node and never on aimeat.io: connect the computer, make an agent,
-   approve it, let it run once, and look at the pages in a browser in both languages.
+   approve it, let it run once, and look at the pages in a browser in both languages. **Do it in the built
+   `aimeat-agency.exe`, not in a cockpit started by hand:** 2.2.0 was proven with hand-given paths and could not
+   connect one computer (2026-12-22). `scripts/drive_agency_app.py` says how to build a test copy and clicks
+   through its window beside the person's own open app.
 4. After the push: CI, CodeQL and Scorecard green on that commit.
 5. The installer itself is built and installed by `release-agency.yml` on Windows. It runs on the tag, before
    anything is published. A run by hand (`workflow_dispatch`) is a CI build: it needs the owner's word.

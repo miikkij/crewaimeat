@@ -8,6 +8,7 @@ the engine changed from 4.7.0 under a live connection); these pin the decisions 
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -122,6 +123,83 @@ def test_the_computer_asks_for_what_it_hands_on(monkeypatch):
     assert set(body["scopes"]) <= asked, set(body["scopes"]) - asked
     assert "agent:write" in asked  # what makes the instance hand this computer its agents' keys
     assert body["connector"] == "i" and body["run_mode"] == "spawn" and "ai:use" in body["scopes"]
+
+
+@pytest.mark.parametrize(
+    ("given", "used"),
+    [
+        ("\\\\?\\C:\\Users\\t\\resources\\node", "C:\\Users\\t\\resources\\node"),
+        ("\\\\?\\UNC\\srv\\share\\node", "\\\\srv\\share\\node"),
+        ("C:\\Users\\t\\node", "C:\\Users\\t\\node"),
+        ("/opt/node", "/opt/node"),
+    ],
+)
+def test_a_folder_named_the_way_the_shell_names_it_is_one_cmd_can_open(given, used):
+    """2.2.0 in the owner's hands (2026-12-22): "The system cannot find the path specified", on every start."""
+    assert engine.plain_path(given) == used
+
+
+def test_the_connection_program_is_started_by_node_and_not_through_cmd(tmp_path, monkeypatch):
+    from crewaimeat.node_engine import serve_command
+
+    js = engine.js_in(tmp_path / "connector")
+    js.parent.mkdir(parents=True)
+    js.write_text("", encoding="utf-8")
+    (tmp_path / "node").mkdir()
+    lead = "\\\\?\\" if os.name == "nt" else ""
+    monkeypatch.setenv("AIMEAT_AGENCY_CONNECTOR_DIR", f"{lead}{tmp_path / 'connector'}")
+    monkeypatch.setenv("AIMEAT_AGENCY_NODE_DIR", f"{lead}{tmp_path / 'node'}")
+    for v in ("PATH", "AIMEAT_CLI", "AIMEAT_INSTALL_NAME"):
+        monkeypatch.setenv(v, os.environ.get(v, ""))  # apply_to_process writes these; undone after the test
+    engine.apply_to_process()
+    argv = serve_command()
+    assert argv[1:] == [str(js)] and "cmd" not in argv, argv
+    assert os.environ["PATH"].split(os.pathsep)[0] == str(tmp_path / "node")
+
+
+def _device_flow(monkeypatch, states):
+    """The connector's device flow, answering `states` one look at a time (the last one stays)."""
+    left = list(states)
+    monkeypatch.setattr(computer.node, "health", lambda url: {"ok": True, "node_id": "n", "detail": {}})
+    monkeypatch.setattr(computer.connect, "start", lambda *a, **kw: {})
+    monkeypatch.setattr(computer.connect, "owner_of", lambda name, url: "teemu")
+    monkeypatch.setattr(computer.connect, "state", lambda name: left.pop(0) if len(left) > 1 else left[0])
+
+
+def test_the_page_is_a_step_of_its_own_and_a_retry_does_not_ask_for_the_approval_again(monkeypatch):
+    opened, started = [], []
+    code = {"status": "waiting", "code": "ABCD-EFGH", "verify_url": f"{URL}/v1/agents/verify?code=ABCD-EFGH"}
+    _device_flow(monkeypatch, [{"status": "starting"}, code, {"status": "approved", "code": "ABCD-EFGH"}])
+    monkeypatch.setattr(computer.connect, "open_browser", opened.append)
+
+    def refuse():
+        started.append(1)
+        raise procs.NotStarted("serve_guard.restart_serve failed (exit 1): The system cannot find the path specified.")
+
+    monkeypatch.setattr(computer.procs, "restart_serve", refuse)
+    first = _ended(computer.start(URL, "teemu", lang="en"))
+    assert {s["key"]: s["state"] for s in first.steps[:4]} == {
+        "address": "done",
+        "page": "done",
+        "approve": "done",
+        "service": "failed",
+    }
+    assert opened == [code["verify_url"]] and computer.holder(URL)
+    assert first.error.startswith("The connection program did not start") and "[ref:" in first.error
+
+    monkeypatch.setattr(computer.connect, "_token_file", lambda name, owner: Path("x.token"))
+    second = _ended(computer.start(URL, "teemu", lang="fi"))
+    assert [s["state"] for s in second.steps[:4]] == ["done", "skipped", "skipped", "failed"]
+    assert len(opened) == 1 and len(started) == 2 and second.error.startswith("Yhteysohjelma ei käynnistynyt")
+
+
+def test_every_step_of_connecting_says_what_happens_in_both_languages():
+    """The owner on 2.2.0: the page stood still for half a minute and they went looking for the fault."""
+    page = (Path(store.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+    for step in computer.STEPS:
+        assert page.count(f" st_{step}:") == 2, step
+        if step != "approve":  # that one says what to press, beside its button
+            assert page.count(f"h_c_{step}:") == 2, step
 
 
 # ── agents arrive by themselves ──────────────────────────────────────────────

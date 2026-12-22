@@ -8,7 +8,7 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -20,7 +20,6 @@ use tauri::{
 };
 use tauri_plugin_updater::UpdaterExt;
 
-const PORT: u16 = 8753;
 const TRAY_ID: &str = "aimeat_agency_tray";
 const ID_OPEN: &str = "open_window";
 const ID_QUIT: &str = "shutdown_quit";
@@ -41,6 +40,12 @@ fn runtime_dir() -> PathBuf {
         return PathBuf::from(local).join("aimeat-agency").join("runtime");
     }
     PathBuf::from(std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into())).join(".aimeat-agency")
+}
+
+/// Where the cockpit listens. The environment can name another port, so that a second copy (a test of the
+/// next version) runs beside the person's own.
+fn port() -> u16 {
+    std::env::var("AIMEAT_AGENCY_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8753)
 }
 
 fn run(cmd: &str, args: &[&str], cwd: Option<&Path>) -> std::io::Result<std::process::Output> {
@@ -142,13 +147,31 @@ fn provision(handle: &AppHandle, lang: &str, say: &dyn Fn(&str)) -> Result<(Stri
 /// The bundled engine (portable Node + the AIMEAT connector) ships as resources; the cockpit hands them to
 /// every agent so nothing depends on a Node the person installed (agency 2.0, spec §3A). A folder that
 /// is missing is passed anyway — the cockpit's health view names it instead of falling back silently.
+///
+/// Tauri answers `\\?\C:\…`. Node and Python open such a path and cmd.exe does not, which stopped every
+/// connection of the installed 2.2.0 while each test, given a plain path, passed. Hence `dunce`.
 fn engine_dirs(handle: &AppHandle) -> (PathBuf, PathBuf) {
-    let res = handle.path().resource_dir().unwrap_or_default();
+    let res = dunce::simplified(&handle.path().resource_dir().unwrap_or_default()).to_path_buf();
     let base = if res.join("resources").join("node").exists() { res.join("resources") } else { res };
     (base.join("node"), base.join("connector"))
 }
 
-fn spawn_cockpit(uv: &str, repo: &Path, token: &str, engine: &(PathBuf, PathBuf)) -> std::io::Result<Child> {
+/// Have the connector's files read once while the app still sets itself up. The first start after an
+/// installation is the slow one (32 s against 3.5 s, measured on a person's computer 2026-12-22), and
+/// without this they wait for it when they have just pressed Connect. Its result is not needed.
+fn warm_engine(engine: &(PathBuf, PathBuf)) {
+    let js = engine.1.join("node_modules").join("aimeat").join("dist").join("bin").join("aimeat.js");
+    let mut c = Command::new(engine.0.join("node.exe"));
+    c.arg(js).args(["connect", "--help"]);
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // CREATE_NO_WINDOW
+    let _ = c.spawn();
+}
+
+/// The cockpit's process with everything it is told about this installation. The self-check runs through
+/// here too: a check that sets these values itself cannot find a wrong one.
+fn cockpit_command(uv: &str, repo: &Path, token: &str, engine: &(PathBuf, PathBuf)) -> Command {
     // The cockpit (and later the fleet) run in their own visible windows ON PURPOSE — the splash tells the
     // user they'll open and what they are. "Shut down" closes them all safely.
     //
@@ -169,19 +192,37 @@ fn spawn_cockpit(uv: &str, repo: &Path, token: &str, engine: &(PathBuf, PathBuf)
         .env("AIMEAT_HOME", repo.join(".aimeat"))
         .env("AIMEAT_AGENCY", "1") // lets runtime code branch appliance-vs-dev explicitly
         .env("AIMEAT_AGENCY_TOKEN", token)
-        .env("AIMEAT_AGENCY_PORT", PORT.to_string())
+        .env("AIMEAT_AGENCY_PORT", port().to_string())
         .env("AIMEAT_AGENCY_DATA", repo)
         .env("AIMEAT_AGENCY_NODE_DIR", &engine.0)
         .env("AIMEAT_AGENCY_CONNECTOR_DIR", &engine.1)
         // Newer versions of the engine, which the app fetches by itself between its own releases.
-        .env("AIMEAT_AGENCY_ENGINE_ROOT", runtime_dir().with_file_name("engine"))
-        .spawn()
+        .env("AIMEAT_AGENCY_ENGINE_ROOT", runtime_dir().with_file_name("engine"));
+    c
+}
+
+/// `aimeat-agency.exe --self-check`: set the app up as a person's first start does, start its connection
+/// program once in a home of its own, and leave with 0 or 1. No window and no account. The installer's
+/// smoke test runs this, and so can a person whose app does not connect.
+fn self_check(handle: &AppHandle) -> i32 {
+    let token = handle.state::<AppState>().token.clone();
+    let done = provision(handle, "en", &|m| println!("{m}")).and_then(|(uv, repo)| {
+        let mut c = cockpit_command(&uv, &repo, &token, &engine_dirs(handle));
+        c.arg("--self-check").status().map_err(|e| e.to_string())
+    });
+    match done {
+        Ok(s) => s.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
 }
 
 fn wait_up(timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        if std::net::TcpStream::connect(("127.0.0.1", PORT)).is_ok() {
+        if std::net::TcpStream::connect(("127.0.0.1", port())).is_ok() {
             return true;
         }
         std::thread::sleep(Duration::from_millis(300));
@@ -216,16 +257,18 @@ fn start_provisioning(handle: AppHandle) {
     let lang = handle.state::<AppState>().lang.lock().unwrap().clone();
     std::thread::spawn(move || {
         let say = |m: &str| splash_say(&handle, m);
+        let engine = engine_dirs(&handle);
+        warm_engine(&engine);
         match provision(&handle, &lang, &say) {
             Ok((uv, repo)) => {
                 say(&status(&lang, "starting"));
-                match spawn_cockpit(&uv, &repo, &token, &engine_dirs(&handle)) {
+                match cockpit_command(&uv, &repo, &token, &engine).spawn() {
                     Ok(mut child) => {
                         *handle.state::<AppState>().pid.lock().unwrap() = Some(child.id());
                         if wait_up(Duration::from_secs(120)) {
                             // `boot` proves the caller knows the token — the cockpit refuses to hand
                             // the UI (with the injected token) to any local process that doesn't.
-                            let url = format!("http://127.0.0.1:{}/?lang={}&boot={}", PORT, lang, token);
+                            let url = format!("http://127.0.0.1:{}/?lang={}&boot={}", port(), lang, token);
                             if let Some(win) = handle.get_webview_window("splash") {
                                 let _ = win.eval(&format!("window.location.replace('{}')", url));
                             }
@@ -266,7 +309,7 @@ fn shutdown_and_quit(handle: &AppHandle) {
     let h = handle.clone();
     TEARDOWN_DONE.store(true, Ordering::SeqCst); // claim the teardown so ExitRequested doesn't repeat it
     std::thread::spawn(move || {
-        let _ = ureq::post(&format!("http://127.0.0.1:{PORT}/api/shutdown"))
+        let _ = ureq::post(&format!("http://127.0.0.1:{}/api/shutdown", port()))
             .set("Authorization", &format!("Bearer {token}"))
             .timeout(Duration::from_secs(30))
             .call();
@@ -360,6 +403,19 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![begin, install_update])
         .setup(move |app| {
+            if std::env::args().any(|a| a == "--self-check") {
+                let h = app.handle().clone();
+                *h.state::<AppState>().started.lock().unwrap() = true; // the splash's own Begin does nothing now
+                TEARDOWN_DONE.store(true, Ordering::SeqCst); // an app that is already open is not this one's to stop
+                if let Some(win) = h.get_webview_window("splash") {
+                    let _ = win.hide();
+                }
+                std::thread::spawn(move || {
+                    let code = self_check(&h);
+                    h.exit(code);
+                });
+                return Ok(());
+            }
             setup_tray(app)?;
             // Check for a newer signed release at startup (before provisioning, so an install is clean —
             // no fleet locking uv.exe). If one exists, tell the splash to offer "Update now".
@@ -401,7 +457,7 @@ fn main() {
                 // orphan and the next launch wastes time reaping them. Blocks briefly; we're exiting anyway.
                 if !TEARDOWN_DONE.swap(true, Ordering::SeqCst) {
                     let token = state.token.clone();
-                    let _ = ureq::post(&format!("http://127.0.0.1:{PORT}/api/shutdown"))
+                    let _ = ureq::post(&format!("http://127.0.0.1:{}/api/shutdown", port()))
                         .set("Authorization", &format!("Bearer {token}"))
                         .timeout(Duration::from_secs(30))
                         .call();

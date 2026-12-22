@@ -55,6 +55,15 @@ daemons import the modules at start. `git log` has the measurement behind each e
   the single OpenRouter model (compared against a local fake endpoint); only the native client
   (`USE_XAI`) now sends crewai's `\nObservation:` stop word. **A computer that uses the browser tool
   needs the Chromium of playwright 1.66: `uv run playwright install chromium` once.**
+- **aimeat-agency 2.2.1** (2026-12-22, the owner's first run of 2.2.0): the installed app connects. The
+  desktop shell named its own folders in a form (`\\?\C:\...`) that `cmd.exe` cannot open, so "Starting the
+  connection" failed on every computer after the approval was already given; the tests had given the app
+  plain paths and never saw it. The shell sends plain paths, the connector is started by Node without
+  `cmd.exe`, and the installer is now tested by starting the installed program itself
+  (`aimeat-agency.exe --self-check`, which anyone can run). Connecting shows the approval page's preparation
+  as a step of its own, each step says what happens and how long it usually takes, the connector's files are
+  read while the app still sets itself up, the spinner turns evenly, a connection that did not start says so
+  in words, and "Try again" goes on from the approval already given.
 - **aimeat-agency 2.2.0** (2026-12-22, after the owner's own trial of 2.1.0): the computer is connected
   to AIMEAT first, with one approval in the browser, and is listed there at once. Agents approved for it
   arrive by themselves, whether they were made in the app or anywhere else (7 s on a local node). The

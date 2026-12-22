@@ -2,7 +2,7 @@
 
 A downloadable desktop app for people who **describe agents instead of coding them**: describe an agent
 in your own words, approve it in AIMEAT, and watch it run on your computer. No terminal and no JSON.
-Current version **2.2.0**.
+Current version **2.2.1**.
 
 It is a **thin Tauri shell over a local Python cockpit**, `crewaimeat.aimeatagency` (FastAPI). The agent's
 definition lives on the AIMEAT node (`crews.registry.<agent>`); the app does only what needs the
@@ -115,7 +115,9 @@ release tag signs and publishes it.
 ## Installer verification
 
 Relevant pull requests and manual workflow runs build unsigned Windows bundles and run
-`scripts/smoke_agency_installer.ps1`. It installs NSIS and verifies the packaged backend in a
-temporary home, including dependency setup, authentication and brain persistence. Tag releases run
+`scripts/smoke_agency_installer.ps1`. It installs NSIS, runs the installed `aimeat-agency.exe --self-check`
+(set up as on a first start, then start the connection program once in a home of its own) and verifies the
+packaged backend in a temporary home. A person whose app does not connect can run the same check; its answer
+is in `%LOCALAPPDATA%\aimeat-agency\runtime\crewaimeat\.agency2\self-check.json`. Tag releases run
 the same gate before publication. WebView interaction and updater UI still require manual checks.
 See [verification](../docs/testing.md).

@@ -216,6 +216,10 @@ def tail(name: str, max_bytes: int = 24_000) -> str:
     return "\n".join(reversed(out))
 
 
+class NotStarted(RuntimeError):
+    """The connection program was started and did not come up; the text holds its own last words."""
+
+
 # ── the serve daemon of THIS home ───────────────────────────────────────────
 
 
@@ -254,7 +258,7 @@ def _serve_guard(action: str) -> dict:
             import json
 
             return json.loads(line[len("AGENCY2-SERVE ") :])
-    raise RuntimeError(f"serve_guard.{action} failed (exit {r.returncode}): {(r.stderr or r.stdout)[-800:]}")
+    raise NotStarted(f"serve_guard.{action} failed (exit {r.returncode}): {(r.stderr or r.stdout)[-800:]}")
 
 
 def ensure_serve() -> dict:

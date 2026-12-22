@@ -1,5 +1,8 @@
 # Install the built NSIS bundle and exercise its packaged backend in an isolated home.
 # Provisioning downloads Python/dependencies; the smoke itself calls only loopback HTTP.
+# THE INSTALLED PROGRAM ITSELF RUNS FIRST (`aimeat-agency.exe --self-check`): it sets the app up as a person's
+# first start does and starts the connection program with the paths the shell gives it. Until 2.2.1 this script
+# set those paths, in a form the shell never sends, and 2.2.0 went out green unable to connect any computer.
 param([Parameter(Mandatory)][string]$Installer)
 $ErrorActionPreference = 'Stop'
 $installerPath = (Resolve-Path -LiteralPath $Installer).Path
@@ -11,7 +14,7 @@ $installRoot = Join-Path $env:LOCALAPPDATA ("aimeat-agency-smoke-" + [guid]::New
 New-Item -ItemType Directory -Path $smokeRoot | Out-Null
 $cockpit = $null
 $savedEnv = @{}
-foreach ($name in @('AIMEAT_HOME','AIMEAT_AGENCY_DATA','AIMEAT_AGENCY_NODE_DIR','AIMEAT_AGENCY_CONNECTOR_DIR','AIMEAT_AGENCY_ENGINE_ROOT','AIMEAT_AGENCY_NO_BROWSER','AIMEAT_AGENCY_TOKEN','AIMEAT_AGENCY_PORT','OTEL_SDK_DISABLED','CREWAI_TELEMETRY_DISABLED')) {
+foreach ($name in @('LOCALAPPDATA','AIMEAT_HOME','AIMEAT_AGENCY_DATA','AIMEAT_AGENCY_NODE_DIR','AIMEAT_AGENCY_CONNECTOR_DIR','AIMEAT_AGENCY_ENGINE_ROOT','AIMEAT_AGENCY_NO_BROWSER','AIMEAT_AGENCY_TOKEN','AIMEAT_AGENCY_PORT','OTEL_SDK_DISABLED','CREWAI_TELEMETRY_DISABLED')) {
     $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 try {
@@ -35,8 +38,18 @@ try {
     $connectorVersion = & $nodeExe[0].FullName $connectorJs[0].FullName --version
     if ($LASTEXITCODE -ne 0) { throw 'Bundled connector does not run on the bundled node' }
     Write-Host "Bundled engine: node $(& $nodeExe[0].FullName --version), $connectorVersion"
-    & $uv[0].FullName sync --frozen --extra agency --no-dev --project $runtimePath
-    if ($LASTEXITCODE -ne 0) { throw 'Packaged runtime provisioning failed' }
+    $exe = Join-Path $installRoot 'aimeat-agency.exe'
+    $env:LOCALAPPDATA = Join-Path $smokeRoot 'local'  # where the app puts its runtime: never a real person's
+    New-Item -ItemType Directory -Path $env:LOCALAPPDATA | Out-Null
+    $shell = Start-Process -FilePath $exe -ArgumentList '--self-check' -PassThru -RedirectStandardOutput (Join-Path $smokeRoot 'shell.log') -RedirectStandardError (Join-Path $smokeRoot 'shell.err.log')
+    if (-not $shell.WaitForExit(900000)) { Stop-Process -Id $shell.Id -Force; throw 'The installed program did not finish its self-check in 15 minutes' }
+    $runtimePath = Join-Path $env:LOCALAPPDATA 'aimeat-agency/runtime/crewaimeat'
+    $checkFile = Join-Path $runtimePath '.agency2/self-check.json'
+    if (-not (Test-Path -LiteralPath $checkFile)) { throw "The installed program left no self-check (exit $($shell.ExitCode))" }
+    $check = Get-Content -Raw -LiteralPath $checkFile | ConvertFrom-Json
+    if (-not $check.ok) { throw "The installed program cannot start its connection: $($check.error)" }
+    if ($shell.ExitCode -ne 0) { throw "The self-check passed and the program left with $($shell.ExitCode)" }
+    Write-Host "Installed program: connection started and answered in $($check.seconds) s"
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $listener.Start()
     $port = $listener.LocalEndpoint.Port
@@ -76,9 +89,9 @@ try {
     if (-not ($health.rows | Where-Object id -eq 'engine' | Where-Object level -eq 'ok')) { throw 'Health view does not report the bundled engine as ok' }
     $page = Invoke-WebRequest "$base/?boot=$env:AIMEAT_AGENCY_TOKEN"
     if ($page.Content -match '__AGENCY_TOKEN__') { throw 'Cockpit token injection failed' }
-    Write-Host 'Installer smoke passed: bundle resources, bundled engine, provisioning, health, auth and HTML.'
+    Write-Host 'Installer smoke passed: the installed program starts its connection, bundle resources, bundled engine, provisioning, health, auth and HTML.'
 } catch {
-    foreach ($log in @('cockpit.log','cockpit.err.log')) {
+    foreach ($log in @('shell.log','shell.err.log','cockpit.log','cockpit.err.log')) {
         $logPath = Join-Path $smokeRoot $log
         if (Test-Path -LiteralPath $logPath) { Get-Content -LiteralPath $logPath -Tail 80 }
     }

@@ -7,7 +7,7 @@ setup tried it. 2.0 never looks at the machine's Node: the shell passes the bund
     AIMEAT_AGENCY_NODE_DIR       <resources>/node          (portable node.exe)
     AIMEAT_AGENCY_CONNECTOR_DIR  <resources>/connector     (npm install --prefix … aimeat@<ver>)
 
-and every child process gets that Node FIRST on PATH plus `AIMEAT_CLI` pointing at the bundled shim,
+and every child process gets that Node FIRST on PATH plus `AIMEAT_CLI` naming the connector's own script,
 which is the seam `node_engine.aimeat_cli()` / `serve_guard` already honour. Proven on a clean PATH
 2026-09-18 (spec §7 V0).
 
@@ -36,8 +36,17 @@ READY = ".ready"  # written once a downloaded connector has started; a folder wi
 _VERSION_DIR = re.compile(r"^\d+\.\d+\.\d+$")
 
 
+def plain_path(v: str) -> str:
+    r"""`\\?\C:\x` -> `C:\x`. Tauri names an app's resource folder in the first form, and cmd.exe cannot open
+    it ("The system cannot find the path specified"): 2.2.0's connection never started in the installed app.
+    The shell sends the plain form since 2.2.1; this holds for a caller that does not."""
+    if v.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + v[8:]
+    return v[4:] if v.startswith("\\\\?\\") and v[5:6] == ":" else v
+
+
 def _dir(var: str) -> Path | None:
-    v = os.environ.get(var, "").strip()
+    v = plain_path(os.environ.get(var, "").strip())
     return Path(v) if v else None
 
 
@@ -97,15 +106,6 @@ def connector_js() -> Path | None:
     return p if p.is_file() else None
 
 
-def connector_shim() -> str | None:
-    """The `.bin` shim — what `AIMEAT_CLI` must name, because serve_guard spawns it as a command."""
-    d = connector_dir()
-    if d is None:
-        return None
-    p = d / "node_modules" / ".bin" / ("aimeat.cmd" if os.name == "nt" else "aimeat")
-    return str(p) if p.is_file() else None
-
-
 def bundled() -> bool:
     return _dir(NODE_DIR_ENV) is not None or _dir(CONNECTOR_DIR_ENV) is not None
 
@@ -158,9 +158,9 @@ def apply_to_process() -> None:
         parts = os.environ.get("PATH", "").split(os.pathsep)
         if str(d) not in parts:
             os.environ["PATH"] = os.pathsep.join([str(d), *parts])
-    shim = connector_shim()
-    if shim:
-        os.environ["AIMEAT_CLI"] = shim
+    js = connector_js()
+    if js:  # the script and not its .cmd: node runs it directly, so no cmd.exe parses the person's folder names
+        os.environ["AIMEAT_CLI"] = str(js)
     os.environ.setdefault("AIMEAT_HOME", str(paths.aimeat_home()))
     from crewaimeat.aimeatagency import computer
 

@@ -29,6 +29,7 @@ _WORDS = {
         "not_found": "palvelimelta ei löytynyt haettua tietoa",
         "refused": "palvelin kieltäytyi",
         "no_daemon": "yhteyspalvelu ei vastaa",
+        "not_started": "yhteysohjelma ei käynnistynyt tällä koneella. Paina Yritä uudelleen; hyväksyntääsi ei tarvita toista kertaa.",
         "unreachable": "palvelin ei vastaa",
         "model": "mallin kutsu epäonnistui",
         "read": "tietoa ei voitu lukea",
@@ -41,6 +42,7 @@ _WORDS = {
         "not_found": "the instance did not have what was asked for",
         "refused": "the instance refused",
         "no_daemon": "the connection service does not answer",
+        "not_started": "the connection program did not start on this computer. Press Try again; your approval is kept.",
         "unreachable": "the instance does not answer",
         "model": "the model call failed",
         "read": "it could not be read",
@@ -79,8 +81,10 @@ def say_invalid(errors: list[str], where: str, lang: str = "fi") -> str:
 
 def kind_of(exc: BaseException) -> str:
     """Which sentence fits — decided by the failure's type and status, not by its text."""
-    from crewaimeat.aimeatagency import node
+    from crewaimeat.aimeatagency import node, procs
 
+    if isinstance(exc, procs.NotStarted):
+        return "not_started"
     if isinstance(exc, node.NoDaemon):
         return "no_daemon"
     if isinstance(exc, node.Refused):

@@ -37,6 +37,7 @@ textarea{min-height:110px;resize:vertical}
 .btn.small{padding:5px 10px;font-size:13px}
 .btn:disabled{opacity:.5;cursor:default}
 .err{color:var(--err);white-space:pre-wrap}
+a{color:var(--accent)}
 .pill{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
 .pill.ok{color:var(--ok);border-color:var(--ok)} .pill.warn{color:var(--warn);border-color:var(--warn)} .pill.err{color:var(--err);border-color:var(--err)}
 table{width:100%;border-collapse:collapse}
@@ -89,7 +90,16 @@ const T = {
  fi:{
   quit:"Sammuta", quit_ask:"Sammutetaanko sovellus? Agentit eivät tee työtä tällä koneella ennen kuin avaat sen uudelleen.", quit_done:"Sovellus on sammutettu. Voit sulkea ikkunan.",
   nav_model:"Malli", nav_computer:"Tämä kone",
-  st_address:"Tarkistetaan osoite", st_approve:"Hyväksy tämä kone AIMEATissa", st_service:"Käynnistetään yhteys", st_online:"Kone tulee näkyviin AIMEATiin", st_model:"Tarkistetaan, onko sinulla mallin avain AIMEATissa", st_agents:"Luetaan tämän koneen agentit",
+  h_c_address:"Kysytään palvelimelta, vastaako se.",
+  h_c_page:"Sivu avautuu selaimeesi itsestään. Ensimmäisellä kerralla tähän voi mennä minuutti, koska Windows tarkistaa juuri asennetut tiedostot.",
+  h_c_service:"Hyväksyntä on tallessa. Nyt käynnistyy ohjelma, joka pitää tämän koneen yhteydessä AIMEATiin. Tavallisesti 5–20 s.",
+  h_c_online:"Odotetaan, että AIMEAT näkee koneen. Tavallisesti muutama sekunti.",
+  h_c_model:"Kysytään AIMEATilta, maksaako sen avain mallin käytön. Ellei maksa, valitset avaimen seuraavaksi.",
+  h_c_agents:"Haetaan agentit, jotka olet hyväksynyt tälle koneelle.",
+  c_takes:"Koko yhdistäminen kestää tavallisesti pari minuuttia. Sinua tarvitaan vain hyväksynnässä.",
+  h_m_propose:"Agentin tiedot lähtevät AIMEATiin.", h_m_arrive:"AIMEAT antaa agentin tälle koneelle. Tavallisesti alle minuutti.", h_m_ready:"Agentti käynnistyy ensimmäisen kerran ja ilmoittautuu AIMEATiin. Tähän voi mennä minuutti.",
+  h_k_download:"Lataus on iso, ja siihen menee muutama minuutti. Voit jatkaa työtäsi.",
+  st_address:"Tarkistetaan osoite", st_page:"Valmistellaan hyväksyntäsivua", st_approve:"Hyväksy tämä kone AIMEATissa", st_service:"Käynnistetään yhteys", st_online:"Kone tulee näkyviin AIMEATiin", st_model:"Tarkistetaan, onko sinulla mallin avain AIMEATissa", st_agents:"Luetaan tämän koneen agentit",
   st_m_model:"Valitaan malli", st_write:"Malli kirjoittaa agentin", st_check:"Tarkistetaan, että agentti toimii tällä koneella",
   st_propose:"Lähetetään agentti AIMEATiin", st_m_approve:"Hyväksy agentti AIMEATissa", st_arrive:"Agentti tulee tälle koneelle", st_ready:"Agentti valmistautuu ottamaan töitä vastaan",
   st_look:"Kysytään uusin versio", st_download:"Ladataan uusi versio", st_try:"Kokeillaan, että se käynnistyy", st_wait:"Odotetaan, että agentit saavat työnsä valmiiksi", st_switch:"Otetaan uusi versio käyttöön",
@@ -138,7 +148,16 @@ const T = {
  en:{
   quit:"Shut down", quit_ask:"Shut the app down? The agents do no work on this computer until you open it again.", quit_done:"The app is shut down. You can close the window.",
   nav_model:"Model", nav_computer:"This computer",
-  st_address:"Checking the address", st_approve:"Approve this computer in AIMEAT", st_service:"Starting the connection", st_online:"The computer appears in AIMEAT", st_model:"Checking whether you have a model key in AIMEAT", st_agents:"Reading this computer's agents",
+  h_c_address:"Asking the server whether it answers.",
+  h_c_page:"The page opens in your browser by itself. The first time this can take a minute, because Windows checks the newly installed files.",
+  h_c_service:"Your approval is saved. Now the program that keeps this computer connected to AIMEAT starts. Usually 5–20 s.",
+  h_c_online:"Waiting for AIMEAT to see the computer. Usually a few seconds.",
+  h_c_model:"Asking AIMEAT whether its key pays for the model. If it does not, you choose a key next.",
+  h_c_agents:"Fetching the agents you have approved for this computer.",
+  c_takes:"Connecting usually takes a couple of minutes. You are needed only for the approval.",
+  h_m_propose:"The agent's details go to AIMEAT.", h_m_arrive:"AIMEAT hands the agent to this computer. Usually under a minute.", h_m_ready:"The agent starts for the first time and reports to AIMEAT. This can take a minute.",
+  h_k_download:"The download is large and takes a few minutes. You can go on working.",
+  st_address:"Checking the address", st_page:"Preparing the approval page", st_approve:"Approve this computer in AIMEAT", st_service:"Starting the connection", st_online:"The computer appears in AIMEAT", st_model:"Checking whether you have a model key in AIMEAT", st_agents:"Reading this computer's agents",
   st_m_model:"Choosing the model", st_write:"The model writes the agent", st_check:"Checking that the agent runs on this computer",
   st_propose:"Sending the agent to AIMEAT", st_m_approve:"Approve the agent in AIMEAT", st_arrive:"The agent comes to this computer", st_ready:"The agent gets ready to take work",
   st_look:"Asking for the newest version", st_download:"Downloading the new version", st_try:"Trying that it starts", st_wait:"Waiting for the agents to finish their work", st_switch:"Taking the new version into use",
@@ -233,9 +252,12 @@ function bindName(sel){
 const when = iso => { const d = new Date(iso||""); return isNaN(d) ? "" : d.toLocaleString(LANG==="fi"?"fi-FI":"en-GB",{day:"numeric",month:"numeric",year:"numeric",hour:"2-digit",minute:"2-digit"}); };
 
 // ── a job: its steps, drawn while they happen ──
+const STEP_HELP = {computer:"h_c_", make:"h_m_", connector:"h_k_"};  // what is happening and how long it takes, under the step in progress
 const STEP_TEXT = {make:{approve:"st_m_approve"}, write:{model:"st_m_model"}};
 function stepDetail(job, st){
   const d = st.detail || {}; const out = [];
+  const help = st.state==="active" && STEP_HELP[job.kind] && STEP_HELP[job.kind]+st.key;
+  if(help && t(help)!==help) out.push(esc(t(help)));
   if(job.kind==="computer" && st.key==="online" && d.name) out.push(esc(fill("d_computer",{name:d.name})));
   if(job.kind==="computer" && st.key==="model" && st.state==="done") out.push(esc(fill(d.source ? "d_src_"+d.source : "d_src_none",{m:d.model})));
   if(job.kind==="computer" && st.key==="agents" && st.state==="done") out.push(esc(fill("d_agents",{n:d.count})));
@@ -251,22 +273,38 @@ function stepDetail(job, st){
     out.push(`${t("approve_here")}<div class="row" style="margin-top:8px"><button class="btn small" data-open="${escRaw(job.data.url)}">${t("open_again")}</button></div>${job.data.code?`<p style="margin:10px 0 0">${t("approve_code")} <b>${esc(job.data.code)}</b></p>`:""}`);
   return out.join(" · ");
 }
-function jobHtml(job){
+const setHtml = (el, h) => { if(el._h !== h) el.innerHTML = el._h = h; };
+/** Paint `job` into `box`, changing only what changed: a spinner redrawn every second starts over and jerks,
+    and a button redrawn under the pointer loses the click. */
+function paintJob(box, job){
   const mark = {done:"✓", failed:"✕", active:'<span class="spin"></span>', todo:"·", skipped:"–"};
-  return `<ul class="job" role="status">${job.steps.filter(x=>x.state!=="skipped").map(st => `<li class="${st.state}"><span class="mark">${mark[st.state]||"·"}</span><div>${esc(t((STEP_TEXT[job.kind]||{})[st.key] || "st_"+st.key))}${st.seconds!=null && (st.state==="active"||st.seconds>=1)?`<span class="sec">${Math.round(st.seconds)} ${t("sec")}</span>`:""}
-      <div class="sub">${stepDetail(job, st)}</div></div></li>`).join("")}</ul>
-    ${job.error?`<p class="err">${esc(job.error)}</p>`:""}
-    ${job.status==="running"?`<button class="btn ghost small" data-cancel="${job.id}">${t("cancel")}</button>`:""}`;
+  if(!box._job || box._job.id !== job.id){
+    box.innerHTML = '<ul class="job"></ul><p class="muted jtakes"></p><p class="err"></p><div class="jend"></div>';
+    box._job = {id:job.id, li:{}};
+    box.onclick = ev => { const o = ev.target.closest("[data-open]"), c = ev.target.closest("[data-cancel]");
+      if(o) openUrl(o.dataset.open);
+      if(c){ c.disabled = true; api("DELETE","/api/jobs/"+c.dataset.cancel).catch(()=>{}); } };
+  }
+  const ul = box.querySelector(".job"), li = box._job.li;
+  for(const st of job.steps){
+    let el = li[st.key];
+    if(st.state==="skipped"){ if(el){ el.remove(); delete li[st.key]; } continue; }
+    if(!el){ el = li[st.key] = document.createElement("li"); el.innerHTML = '<span class="mark"></span><div><span class="what" role="status"></span><span class="sec"></span><div class="sub"></div></div>'; ul.append(el); }
+    if(el.className !== st.state) el.className = st.state;
+    setHtml(el.querySelector(".mark"), mark[st.state]||"·");
+    setHtml(el.querySelector(".what"), esc(t((STEP_TEXT[job.kind]||{})[st.key] || "st_"+st.key)));
+    setHtml(el.querySelector(".sec"), st.seconds!=null && (st.state==="active"||st.seconds>=1) ? `${Math.round(st.seconds)} ${t("sec")}` : "");
+    setHtml(el.querySelector(".sub"), stepDetail(job, st));
+  }
+  setHtml(box.querySelector(".jtakes"), job.kind==="computer" && job.status==="running" ? esc(t("c_takes")) : "");
+  setHtml(box.querySelector(".err"), job.error ? esc(job.error) : "");
+  setHtml(box.querySelector(".jend"), job.status==="running" ? `<button class="btn ghost small" data-cancel="${job.id}">${t("cancel")}</button>` : "");
 }
 /** Draw `job` into `sel` until it ends; resolves with the finished job, or null when the view was left. */
 async function follow(job, sel){
-  let drawn = "";
   for(;;){
     const box = $(sel); if(!box) return null;
-    const h = jobHtml(job);
-    if(h !== drawn){ box.innerHTML = drawn = h;
-      box.querySelectorAll("[data-open]").forEach(b => b.onclick = () => openUrl(b.dataset.open));
-      box.querySelectorAll("[data-cancel]").forEach(b => b.onclick = () => { b.disabled = true; api("DELETE","/api/jobs/"+b.dataset.cancel).catch(()=>{}); }); }
+    paintJob(box, job);
     if(job.status !== "running") return job;
     await new Promise(r => setTimeout(r, 1000));
     try{ job = await api("GET","/api/jobs/"+job.id); }catch(e){ /* the next look asks again */ }
@@ -333,18 +371,19 @@ function bindConnect(box){
   $("#cGo").onclick = start; $("#cOwner").onkeydown = e => { if(e.key==="Enter") start(); };
 }
 async function connectNow(body, box){
-  let job; try{ job = await api("POST","/api/computer",{...body, lang:LANG}); }catch(e){ $("#cErr").innerHTML = esc(e.message); return; }
+  let job; try{ job = await api("POST","/api/computer",{...body, lang:LANG}); }catch(e){ const x = $("#cErr"); if(x) x.innerHTML = esc(e.message); else alert(e.message); return; }
   return showConnect(job, box, body);
 }
 async function showConnect(job, box, body){
   const end = await follow(job, box); if(!end) return;
   if(end.status==="done"){ await load(); await new Promise(r=>setTimeout(r,1200)); return go(STATE.model.source ? "agents" : "model"); }
   $(box).insertAdjacentHTML("beforeend", `<div class="row" style="margin-top:10px"><button class="btn" id="cAgain">${t("again")}</button></div>`);
-  $("#cAgain").onclick = () => render();
+  // The same connection again: what was approved stays approved, so this goes on from where it stopped.
+  $("#cAgain").onclick = () => body ? connectNow({...body, fresh: !!body.fresh && end.steps.some(x => x.state==="failed" && (x.key==="page"||x.key==="approve"))}, box) : render();
 }
 function renderConnect(){
   $("#main").innerHTML = `<div class="card"><h2>${t("c_title")}</h2><p class="muted">${t("c_help")}</p><div id="cBox">${connectForm()}</div></div>`;
-  const j = live("computer"); if(j) return showConnect(j, "#cBox");
+  const j = live("computer"); if(j) return showConnect(j, "#cBox", {url:j.subject, owner:""});
   bindConnect("#cBox"); $("#cOwner").focus();
 }
 function renderComputer(){
@@ -353,7 +392,7 @@ function renderComputer(){
       <td style="text-align:right;width:1%;white-space:nowrap">${i.connected?`<button class="btn ghost small" data-pc="${escRaw(i.url)}">${t("c_openm")}</button> `:""}<button class="btn ${i.connected?"ghost ":""}small" data-re="${escRaw(i.url)}">${i.connected?t("c_renew"):t("c_btn")}</button>${i.connected?"":` <button class="btn ghost small" data-rm="${escRaw(i.url)}">${t("inst_remove")}</button>`}</td></tr>`).join("")}</table><div id="cJob"></div></div>
     <div class="card"><h2>${t("c_add")}</h2><p class="muted">${t("c_help")}</p><div id="cBox">${connectForm()}</div></div>`;
   bindConnect("#cBox");
-  const j = live("computer"); if(j) showConnect(j, "#cJob");
+  const j = live("computer"); if(j) showConnect(j, "#cJob", {url:j.subject, owner:""});
   document.querySelectorAll("[data-pc]").forEach(b => b.onclick = () => openUrl(b.dataset.pc+"/v1/profile?tab=agents"));
   document.querySelectorAll("[data-re]").forEach(b => b.onclick = () => connectNow({url:b.dataset.re, owner:"", fresh:true}, "#cJob"));
   document.querySelectorAll("[data-rm]").forEach(b => b.onclick = async () => { try{ await api("DELETE","/api/instances?url="+encodeURIComponent(b.dataset.rm)); render(); }catch(e){ alert(e.message); } });
@@ -496,8 +535,9 @@ function showPlan(p){
 }
 
 async function runTrial(doc, prompt, asAgent, outSel, busySel, btnSel){
-  const t0=Date.now(); const say=()=>{ if($(busySel)) $(busySel).innerHTML=`<span class="spin"></span> ${t("trying")} ${Math.round((Date.now()-t0)/1000)} ${t("sec")}`; };
-  $(outSel).innerHTML=""; say(); $(btnSel).disabled=true; const clock=setInterval(say,1000);
+  const t0=Date.now(); const say=()=>{ const x = $(busySel) && $(busySel).querySelector(".n"); if(x) x.textContent = Math.round((Date.now()-t0)/1000); };
+  $(busySel).innerHTML = `<span class="spin"></span> ${t("trying")} <span class="n">0</span> ${t("sec")}`;
+  $(outSel).innerHTML=""; $(btnSel).disabled=true; const clock=setInterval(say,1000);
   try{
     const {id} = await api("POST","/api/trials",{doc, prompt, as_agent:asAgent});
     for(;;){

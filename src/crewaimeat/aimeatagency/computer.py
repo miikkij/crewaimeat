@@ -33,7 +33,7 @@ import time
 from crewaimeat import agent_scopes
 from crewaimeat.aimeatagency import connect, jobs, node, problems, procs, store
 
-STEPS = ["address", "approve", "service", "online", "model", "agents"]
+STEPS = ["address", "page", "approve", "service", "online", "model", "agents"]
 APPROVE_WAIT_S = 30 * 60
 ONLINE_WAIT_S = 90
 
@@ -173,11 +173,13 @@ def _connect(job: jobs.Job, url: str, owner: str, lang: str, fresh: bool) -> dic
     if not name:  # kept before the approval: a second try is the same connection, not one more
         name = default_name()
         store.update_instance(url, computer={"name": name, "approved": False})
-    with job.step("approve"):
-        if fresh or not holder(url) or connect._token_file(name, inst["owner"]) is None:
-            _approve(job, name, url, owner, w, fresh)
-        real_owner = connect.owner_of(name, url) or owner
-        store.update_instance(url, owner=real_owner, computer={"name": name, "approved": True, "at": time.time()})
+    if fresh or not holder(url) or connect._token_file(name, inst["owner"]) is None:
+        _approve(job, name, url, owner, w, fresh)
+    else:  # approved earlier: a second try goes on from the connection
+        job.skip("page")
+        job.skip("approve")
+    real_owner = connect.owner_of(name, url) or owner
+    store.update_instance(url, owner=real_owner, computer={"name": name, "approved": True, "at": time.time()})
     with job.step("service"):
         procs.restart_serve()
     with job.step("online"):
@@ -205,21 +207,27 @@ def _connect(job: jobs.Job, url: str, owner: str, lang: str, fresh: bool) -> dic
     return {"instance": url, "name": name}
 
 
-def _approve(job: jobs.Job, name: str, url: str, owner: str, w: dict, fresh: bool) -> None:
-    connect.start(name, url, owner, fresh=fresh, scopes=scopes(), mode="interactive")
-    opened = False
+def _asks(job: jobs.Job, name: str, w: dict, ready) -> dict:
+    """The device flow's state once `ready(state)` holds. A flow that failed or that nobody answered ends the job."""
     end = time.monotonic() + APPROVE_WAIT_S
     while time.monotonic() < end:
         st = connect.state(name) or {}
-        if st.get("code") and not opened:
-            job.data.update(code=st["code"], url=st["verify_url"])
-            connect.open_browser(st["verify_url"])
-            opened = True
-        if st.get("status") == "approved":
-            job.data.clear()
-            return
         if st.get("status") == "failed":
             raise jobs.StepFailed(w["not_approved"].format(why=st.get("error") or "?"))
-        job.wait(0.7)
+        if ready(st):
+            return st
+        job.wait(0.5)
     connect.stop(name)
     raise jobs.StepFailed(w["timeout"])
+
+
+def _approve(job: jobs.Job, name: str, url: str, owner: str, w: dict, fresh: bool) -> None:
+    with job.step("page"):  # a step of its own: it can take a minute, and nothing is asked of the person yet
+        connect.start(name, url, owner, fresh=fresh, scopes=scopes(), mode="interactive")
+        st = _asks(job, name, w, lambda s: s.get("code") or s.get("status") == "approved")
+    with job.step("approve"):
+        if st.get("code"):
+            job.data.update(code=st["code"], url=st["verify_url"])
+            connect.open_browser(st["verify_url"])
+        _asks(job, name, w, lambda s: s.get("status") == "approved")
+        job.data.clear()

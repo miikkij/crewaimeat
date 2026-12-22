@@ -141,7 +141,8 @@ def start(kind: str, subject: str, steps: list[str], work: Callable[[Job], Any],
         except StepFailed as exc:
             job.error, job.status = str(exc), "failed"
         except Exception as exc:  # noqa: BLE001 — the whole cause goes to the problems log, a sentence here
-            job.error, job.status = problems.say(exc, f"job.{kind}", lang), "failed"
+            said = problems.say(exc, f"job.{kind}", lang)
+            job.error, job.status = said[:1].upper() + said[1:], "failed"  # it stands alone on the page
         finally:
             job.ended = time.time()
             print(f"[aimeatagency] {kind} {subject}: {job.status} in {job.ended - job.started:.0f}s", flush=True)
