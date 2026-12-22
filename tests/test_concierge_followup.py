@@ -713,7 +713,8 @@ def test_the_build_wires_both_halves_when_a_verify_pass_runs():
     tree = ast.parse(inspect.getsource(aimeat_crew.run_crew))
     build = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_build")
     src = ast.unparse(build)
-    assert "clean=_for_the_reader(spec.clean_deliverable, verified=verified)" in src
+    assert "_clean = _for_the_reader(spec.clean_deliverable, verified=verified)" in src
+    assert "clean=_clean" in src
     guarded = [
         n
         for n in ast.walk(build)

@@ -28,7 +28,7 @@ def test_the_daemon_s_environment_names_the_features_crew_menu_answers(tmp_path,
     assert (
         os.environ[FEATURES_ENV]
         == "crew_def,record_spaces,record_backfill,task_scope,required_outcome,required_outcome_write,ai_functions,"
-        "run_budget"
+        "run_budget,tool_limits"
     )
     assert os.environ[FEATURES_ENV].split(",") == menu["features"] == list(FEATURES)
 

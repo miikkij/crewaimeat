@@ -822,6 +822,9 @@ def validate_crew_doc(doc: Any) -> list[str]:
     from crewaimeat.run_budget import validation_errors as run_budget_errors
 
     errors.extend(run_budget_errors(doc.get("run_budget")))
+    from crewaimeat.tool_limits import validation_errors as tool_limit_errors
+
+    errors.extend(tool_limit_errors(doc))
 
     prof = doc.get("llm_profile")
     if prof is not None:
@@ -968,18 +971,32 @@ def build_domain_from_json(doc: dict, ctx: Any) -> tuple[list, list]:
     agents_by_key: dict[str, Any] = {}
     agent_objs: list = []
     browsers: list = []  # every member's browser, for the record that goes under the result
+    limits = None
+    if doc.get("tool_limits"):
+        # One counter for the whole run, and on ctx for the scaffold, which says under the result what a
+        # limit left undone (crewaimeat.tool_limits). Made here, from the definition this run is built on.
+        from crewaimeat.tool_limits import Limits
+
+        limits = ctx.tool_limits = Limits(doc["tool_limits"], definition=doc)
     for a in doc["agents"]:
         tools: list = []
+        built: list[tuple[str, Any]] = []  # each tool with the id that built it
         for tn in a.get("tools") or []:
             # validate_crew_doc has already refused an unresolvable name; this is the same resolver,
             # so the two can never disagree about what a tool id means.
             if tn == BROWSER_TOOL:  # its fence is the definition's own list, not something ctx carries
                 made = _tools_browser(agent_name, ctx, doc.get("browser_domains"))
-                browsers.extend(made)
-                tools.extend(made)
-                continue
-            tools.extend(resolve_tool(tn)(agent_name, ctx))
+            else:
+                made = resolve_tool(tn)(agent_name, ctx)
+            tools.extend(made)
+            built.extend((tn, t) for t in made)
         tools = _unique_tools(tools, f"{doc['agent_name']}/{a['role']}")
+        if limits is not None:
+            tools = limits.hold(tools, built)
+        if BROWSER_TOOL in (a.get("tools") or []):
+            # The one the agent holds, which a limit has made a copy of: the record is on the one that ran.
+            own = {getattr(t, "name", None) for tn, t in built if tn == BROWSER_TOOL}
+            browsers.extend(t for t in tools if getattr(t, "name", None) in own)
         kwargs: dict[str, Any] = dict(
             role=a["role"],
             goal=a["goal"],

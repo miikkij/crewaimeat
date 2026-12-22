@@ -269,9 +269,12 @@ def record(
     outcome: str = "ok",
     error: str | None = None,
     budget: dict | None = None,
+    tool_limits: dict | None = None,
 ) -> dict:
     """Append one run's line and return it. Never raises. A run stopped at its definition's cap has
-    `outcome` "budget" and carries the cap it was held to as `budget` (crewaimeat.run_budget)."""
+    `outcome` "budget" and carries the cap it was held to as `budget` (crewaimeat.run_budget). A run that
+    was refused a tool call carries `tool_limits`, per tool id the limit, the calls made and the calls
+    refused (crewaimeat.tool_limits); its outcome is its own."""
     rec: dict[str, Any] = {
         "at": timer.at,
         "agent": agent,
@@ -294,6 +297,8 @@ def record(
         rec["error"] = error[:500]
     if budget:
         rec["budget"] = dict(budget)
+    if tool_limits:
+        rec["tool_limits"] = dict(tool_limits)
     try:
         d = stats_dir()
         d.mkdir(parents=True, exist_ok=True)
@@ -375,7 +380,12 @@ def rollup(agent: str, days: int = ROLLUP_DAYS, root: Path | None = None) -> dic
         "updated": _now().isoformat(timespec="seconds"),
         **total,
         "recent": [
-            {k: r.get(k) for k in ("at", "task", "path", "duration_s", "llm_requests", "tokens_total", "outcome")}
+            {
+                **{
+                    k: r.get(k) for k in ("at", "task", "path", "duration_s", "llm_requests", "tokens_total", "outcome")
+                },
+                **({"tool_limits": r["tool_limits"]} if r.get("tool_limits") else {}),
+            }
             for r in recs[-RECENT:]
         ],
     }

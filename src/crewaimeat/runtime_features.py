@@ -43,6 +43,10 @@ FEATURES = (
     # run's statistics count it; a run at the cap ends with what it wrote and fails with the reason
     # (crewaimeat.run_budget; spec doc-mxjmoayizfx0 section 11, approved 2026-12-20).
     "run_budget",
+    # A definition caps the calls of one tool in one run, `tool_limits: {"web": 5}`; at the limit the tool
+    # does not run, the run goes on, and the result says what was left undone (crewaimeat.tool_limits; spec
+    # doc-mxjmoayizfx0 section 12, approved 2026-12-22).
+    "tool_limits",
 )
 
 # The `browser` tool opens only the hostnames the definition names in `browser_domains`

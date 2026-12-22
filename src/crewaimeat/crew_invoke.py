@@ -187,16 +187,14 @@ def _run_trial(doc: dict, prompt: str, *, agent_name: str) -> tuple[bool, dict]:
         )
         # The trial runs the DOCUMENT's crew under THIS agent's credentials: the tools must call the
         # node as somebody, and the only identity we may use is the one the invoke came in on.
-        agents, tasks = build_domain_from_json(
-            dict(doc, agent_name=agent_name),
-            BuildContext(
-                task={"id": "crew.try", "title": "trial", "description": prompt},
-                prompt=prompt,
-                llm=llm,
-                today=_now_context(),
-                directives="",
-            ),
+        ctx = BuildContext(
+            task={"id": "crew.try", "title": "trial", "description": prompt},
+            prompt=prompt,
+            llm=llm,
+            today=_now_context(),
+            directives="",
         )
+        agents, tasks = build_domain_from_json(dict(doc, agent_name=agent_name), ctx)
         crew = Crew(
             agents=agents,
             tasks=tasks,
@@ -204,6 +202,8 @@ def _run_trial(doc: dict, prompt: str, *, agent_name: str) -> tuple[bool, dict]:
             verbose=False,
         )
         output = str(crew.kickoff())
+        if ctx.tool_limits is not None:
+            output = ctx.tool_limits.under(output)
     except Exception as exc:  # noqa: BLE001 — the failure IS the answer; a spinning button is worse
         return False, {
             "code": "TRIAL_FAILED",

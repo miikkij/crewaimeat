@@ -132,7 +132,7 @@ def try_crew(
             )
         return 1
 
-    print(str(result))
+    print(ctx.tool_limits.under(str(result)) if ctx.tool_limits is not None else str(result))
     print(f"\nOK     {len(str(result))} chars from {resolved_model(llm) or '?'}", file=sys.stderr)
     return 0
 

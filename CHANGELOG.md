@@ -7,6 +7,14 @@ daemons import the modules at start. `git log` has the measurement behind each e
 ## [Unreleased] — 2026-12-19
 
 ### Added
+- **A definition can cap how many times a run calls a tool: `tool_limits`** (2026-12-22, the owner's
+  approval; spec doc-mxjmoayizfx0 section 12). `"tool_limits": {"web": 5}` counts every call of that tool id
+  in the run, whichever agent makes it. At the limit the tool does not run, the agent finishes with what it
+  has, and the run is not failed. The result says under itself how many calls were made and how many were
+  left out, a message's reply says the same, and the owner gets one notification for a definition, without
+  email, when the agent holds `notifications:send`. The run's statistics carry `tool_limits`. The runtime
+  announces the feature `tool_limits`; the Crew tab's own field for it is aimeat-protocol's work, and until
+  then it is written in the definition. A definition without the field runs as before.
 - **The connector anchor is known here, and reads the roster first** (2026-12-21, recommendation 09).
   An anchor (`aimeat connect anchor`, aimeat-protocol 2026-12-21) holds the computer's connection,
   takes on the agents the owner approves and reads the owner's agent list, and does no work. Its

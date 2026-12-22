@@ -184,6 +184,8 @@ class BuildContext:
     #   owner. But a bare name is REFUSED by a multi-owner connector (UNKNOWN_AGENT, listing the
     #   GAIIs), so every tool that calls the node needs this instead. None off a live daemon
     #   (offline validation), where nothing calls the node anyway.
+    tool_limits: Any = None  # set by the build of a definition with `tool_limits` (crew_def): this run's
+    #   counters (crewaimeat.tool_limits.Limits), which the scaffold reads when the run is published and closed.
 
 
 # build_domain returns (agents, tasks). Tasks run in `process` order; the LAST
@@ -1876,6 +1878,7 @@ class _ClosingCrew:
         source: str | None = None,
         budget: dict | None = None,
         publish: Callable[[str], None] | None = None,
+        tool_limits: Any = None,
     ) -> None:
         self._crew = crew
         self._close = close
@@ -1886,6 +1889,7 @@ class _ClosingCrew:
         self._source = source
         self._budget = budget  # the definition's run_budget, None for none
         self._publish = publish  # the deliverable's plain publish, for what a stopped run wrote
+        self._tool_limits = tool_limits  # crewaimeat.tool_limits.Limits of a definition that has them
 
     def kickoff(self, *args, **kwargs):
         from crewaimeat.run_stats import snapshot, usage_of
@@ -1932,7 +1936,10 @@ class _ClosingCrew:
                 outcome=outcome,
                 error=error,
                 budget=dict(self._budget) if outcome == "budget" and self._budget else None,
+                tool_limits=self._tool_limits.reached() if self._tool_limits is not None else None,
             )
+            if self._tool_limits is not None:
+                self._tool_limits.tell_owner(self._agent_name)  # after the close, on purpose (its docstring)
 
     def _stopped_at_budget(self, used: dict[str, int]) -> str:
         """The run reached its definition's cap (crewaimeat.run_budget). It ends with what it wrote: the
@@ -2020,6 +2027,23 @@ def _for_the_reader(then: Callable[[str], str] | None, *, verified: bool) -> Cal
         return then(body) if then else body
 
     return _clean
+
+
+def _with_limit_note(limits: Any, clean: Callable[[str], str], tid: str | None) -> Callable[[str], str]:
+    """The publish step's cleaner for a definition with `tool_limits`: the note about a call that was
+    refused goes under the published text, and into the words the task is closed with."""
+
+    def _cb(text: str) -> str:
+        body = limits.under(clean(text))
+        note = limits.note()
+        if note and tid:
+            from crewaimeat.lifecycle import has_failed_outcome, note_outcome
+
+            if not has_failed_outcome(tid):
+                note_outcome(tid, f"Crew finished. {note}")
+        return body
+
+    return _cb
 
 
 def _record_verify_report(agent_name: str, tid: str | None, report: dict) -> None:
@@ -2490,7 +2514,7 @@ def _message_reply(text: str, mem_key: str) -> str:
 
 
 def _message_reply_cb(
-    agent_name: str, mem_key: str, original: dict, last_task: Any, model: str | None
+    agent_name: str, mem_key: str, original: dict, last_task: Any, model: str | None, tool_limits: Any = None
 ) -> Callable[[Any], None]:
     """The close of a run that came as an owner-chat MESSAGE: reply in the message's own thread with the
     deliverable, in code.
@@ -2503,6 +2527,8 @@ def _message_reply_cb(
 
     def _cb(out: Any) -> None:
         text = _reply_text(out, last_task)
+        if tool_limits is not None:
+            text = tool_limits.under(text)
         payload: dict = {"content": _message_reply(text, mem_key)}
         thread = str((original or {}).get("thread_id") or "")
         if _UUID.match(thread):
@@ -3484,6 +3510,9 @@ def run_crew(spec: CrewSpec) -> None:
         publish_stopped: Callable[[str], None] | None = None
         if tasks:
             _author_cb = getattr(tasks[-1], "callback", None)
+            _clean = _for_the_reader(spec.clean_deliverable, verified=verified)
+            if ctx.tool_limits is not None:
+                _clean = _with_limit_note(ctx.tool_limits, _clean, None if run_source == "message" else tid)
             _publish = _make_publish_cb(
                 spec.agent_name,
                 mem_key,
@@ -3491,7 +3520,7 @@ def run_crew(spec: CrewSpec) -> None:
                 shared_tag,
                 eval_info,
                 task_id=tid,
-                clean=_for_the_reader(spec.clean_deliverable, verified=verified),
+                clean=_clean,
                 offer_id=(ctx.offer or {}).get("id"),
             )
 
@@ -3499,6 +3528,8 @@ def run_crew(spec: CrewSpec) -> None:
 
             def _last_cb(out, _pub=_publish, _author=_author_link):
                 _pub(out)  # deliberately UNGUARDED: a failed deliverable publish must fail the task
+                if ctx.tool_limits is not None and ctx.tool_limits.reached():
+                    _SAMPLE_STALE.discard(spec.agent_name)  # a result that may be short is no offer's sample
                 _author(out)
 
             tasks[-1].callback = _last_cb
@@ -3566,6 +3597,7 @@ def run_crew(spec: CrewSpec) -> None:
                 task.get("_original") or {},
                 tasks[-1] if tasks else None,
                 model_of(llm),
+                ctx.tool_limits,
             )
         else:
             # Guarantee the task is closed even if the liaison never calls aimeat_task_complete; when
@@ -3695,6 +3727,7 @@ def run_crew(spec: CrewSpec) -> None:
             source=run_source,
             budget=spec.run_budget,
             publish=publish_stopped,
+            tool_limits=ctx.tool_limits,
         )
 
     # Idle work runs between pushed tasks. NB the daemon now SELF-EXITS on a revoked token (aimeat-crewai

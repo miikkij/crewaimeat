@@ -261,6 +261,18 @@ status cells, append decisions), so the two sides stay synced without drifting p
   **No default and no `usd`**: the cap is the owner's number ("NO OUTPUT LIMITS"), and a price is known
   only when a provider reports one. Feature `run_budget`. Measured why: cve-vahti 0.7-2.06 M tokens per
   run and kiikari 0.1-1.2 M before their definitions were fixed, unseen by the owner.
+- **A definition can cap one tool's calls in a run: `tool_limits` (2026-12-22, Jouni's approval).** The
+  top-level `{"web": 5}`: a tool id exactly as the definition's agents name it (`mcp:orders` too), a whole
+  number above 0; an id no agent has is refused. `crewaimeat.tool_limits.Limits` is ONE counter per id for
+  the whole run, over every agent and every tool the id builds, counted before the call (a failed one
+  counts); crewai's `max_usage_count` belongs to one tool object and would give each agent the full number.
+  A limited tool is a COPY: `article_fetch` hands every run the same object. At the limit the tool does not
+  run and the model is told to finish with what it has; the run is NOT failed for it. The person is told in
+  code: under the published result and a message's reply, in the task's closing words (the only place for
+  it when the result is JSON), in the run's statistics (`tool_limits: {id: {limit, used, refused}}`), and
+  in the owner's notifications once for a definition, no email, which needs `notifications:send` and is
+  sent AFTER the close, because the completion fails a task for a refused call. The note never goes into
+  the task's output: `required_outcome` reads that. No default. Spec doc-mxjmoayizfx0 section 12.
 - **A definition agent's browser is fenced by what the browser can do, not by what the model is
   told (2026-10-13).** The tool id `browser` needs the definition's top-level `browser_domains`, 1 to
   20 hostnames and nothing but hostnames; either one without the other is refused. It is

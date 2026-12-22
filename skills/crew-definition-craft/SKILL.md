@@ -3,7 +3,7 @@ name: crew-definition-craft
 description: How to design a crew definition (the JSON document of agents, tasks and tools that an AIMEAT agent runs on the crewaimeat runtime) so that it works on its first real run. Covers which tool answers which question (today's news is `news`, never the web search), giving each task only what its job needs, saying how many tool calls a job takes, the three endings that must not read alike, output an app can read, and the order to verify in. Use when you write or change a definition for aimeat_agent_propose, aimeat_crew_publish or a crew_defs file, and when an agent's run found nothing, failed, or was marked done with nothing in it.
 license: MIT
 metadata:
-  version: "1.5.0"
+  version: "1.6.0"
   audience: author
 ---
 
@@ -90,6 +90,14 @@ that would go past it. The run ends with what its finished tasks wrote, and the 
 `RUN_BUDGET_REACHED` and the numbers. The number is the owner's: read the agent's recent runs
 (`agents.<agent>.statistics.custom.runs`) before proposing one. A cap tells you that a run ran away; the
 rules above are what keep it from running away.
+
+**The owner can cap one tool.** Where `crew.menu` lists the feature `tool_limits`, a top-level
+`"tool_limits": {"web": 5}` lets the whole run call that tool id five times, all agents together. The id is
+written as in `tools`, and an id no agent has is refused. A sixth call does not run: the agent is told to
+finish with what it has, the task ends done, and the result says how many calls were left out. Use it for a
+tool that is shared or billed by the call. Keep the number in the task's text as well ("at most five
+searches"), so the agent plans for it. When a run that got too little must not pass as done, add
+`required_outcome`.
 
 ## 4. Three endings that must not read alike
 
