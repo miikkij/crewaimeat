@@ -38,6 +38,7 @@ from crewai.tools import tool
 from crewaimeat.aimeat_crew import _aimeat_call, today_local
 from crewaimeat.contract_workspaces import contract_pairs
 from crewaimeat.ledger_report import report_llm_usage
+from crewaimeat.web_source import Hits, not_searched, search
 from crewaimeat.workspace_tools import read_workspace_objects
 
 AGENT = "image-scout"
@@ -104,21 +105,18 @@ def _own_gaii() -> str | None:
     return None
 
 
-def _searxng_images(query: str, n: int) -> list[dict]:
-    """SearXNG image search -> [{img_src, url(source page), title}]."""
-    base = os.getenv("SEARXNG_URL", "http://localhost:21333").rstrip("/")
-    try:
-        r = requests.get(base + "/search", params={"q": query, "format": "json", "categories": "images"}, timeout=20)
-        out = []
-        for it in r.json().get("results") or []:
-            src = it.get("img_src") or ""
-            if src.startswith("http"):
-                out.append({"img_src": src, "url": it.get("url") or src, "title": it.get("title") or ""})
-            if len(out) >= n:
-                break
-        return out
-    except Exception:  # noqa: BLE001
-        return []
+def _searxng_images(query: str, n: int) -> Hits:
+    """SearXNG image search -> [{img_src, url(source page), title}]; `not_searched` when it was not made."""
+    found = search(query, 200, categories="images", timeout=20)
+    out = Hits()
+    out.not_searched = found.not_searched
+    for it in found:
+        src = it.get("img_src") or ""
+        if src.startswith("http"):
+            out.append({"img_src": src, "url": it.get("url") or src, "title": it.get("title") or ""})
+        if len(out) >= n:
+            break
+    return out
 
 
 def _download_image(url: str) -> tuple[bytes, str] | None:
@@ -250,7 +248,7 @@ def build_moodboard(rid: str, brief: str, n_images: int = 6) -> tuple[list[dict]
         return [], "could not resolve this agent's GAII for public image URLs"
     candidates = _searxng_images(brief, n_images * 3)
     if not candidates:
-        return [], "image search returned nothing (is SEARXNG_URL up?)"
+        return [], not_searched(candidates) or "image search found nothing for this brief"
     seen_hashes: set[str] = set()
     rated: list[dict] = []
     for c in candidates:

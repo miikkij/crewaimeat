@@ -24,6 +24,7 @@ from crewaimeat.article_extract import _MIN_CHARS, _trafilatura_text
 from crewaimeat.contract_workspaces import contract_pairs
 from crewaimeat.fetch_pipeline import _searxng_urls
 from crewaimeat.llm import get_llm
+from crewaimeat.web_source import not_searched
 from crewaimeat.workspace_tools import read_workspace_objects
 
 AGENT = "web-researcher"
@@ -72,10 +73,11 @@ def _member_workspaces() -> list[tuple[str, str]]:
     return contract_pairs(AGENT, CONTRACT)
 
 
-def do_research(brief: str, depth: int = 5, focus: str = "") -> tuple[str | None, list[str]]:
-    """Search the web, fetch the top pages, and distill a factual research note. Returns (summary_md, sources)."""
+def do_research(brief: str, depth: int = 5, focus: str = "") -> tuple[str | None, list[str], str]:
+    """Search the web, fetch the top pages, and distill a factual research note. Returns
+    (summary_md, sources, why there is none)."""
     query = f"{brief} {focus}".strip()
-    urls = _searxng_urls(query, "en", "month", n=max(depth * 2, 8)) or []
+    urls = _searxng_urls(query, "en", "month", n=max(depth * 2, 8))
     docs: list[dict] = []
     for u in urls:
         if len(docs) >= depth:
@@ -87,7 +89,7 @@ def do_research(brief: str, depth: int = 5, focus: str = "") -> tuple[str | None
         if txt and len(txt) >= _MIN_CHARS:
             docs.append({"url": u, "text": txt[:4000]})
     if not docs:
-        return None, []
+        return None, [], not_searched(urls) or "no usable sources found"
     context = "\n\n".join(f"[{i + 1}] {d['url']}\n{d['text']}" for i, d in enumerate(docs))
     prompt = (
         f"Research brief: {brief}\n" + (f"Focus: {focus}\n" if focus else "") + f"\nSources (numbered):\n{context}\n\n"
@@ -102,7 +104,7 @@ def do_research(brief: str, depth: int = 5, focus: str = "") -> tuple[str | None
     # keeps its own default profile + model unchanged.
     llm = get_llm(for_tool_use=False, temperature=0.3, agent_name="research-contract")
     summary = (llm.call([{"role": "user", "content": prompt}]) or "").strip()
-    return (summary or None), [d["url"] for d in docs]
+    return (summary or None), [d["url"] for d in docs], "" if summary else "the model returned no summary"
 
 
 def _advance(oid: str, wid: str, req: dict, **changes) -> None:
@@ -153,14 +155,16 @@ def process_research_requests(max_items: int = 5, targets: list[tuple[str, str]]
             _PROCESSED.add(rid)
             _advance(oid, wid, req, status="in-progress")  # CLAIM
             try:
-                summary, sources = do_research(req.get("brief", ""), int(req.get("depth") or 5), req.get("focus", ""))
+                summary, sources, why = do_research(
+                    req.get("brief", ""), int(req.get("depth") or 5), req.get("focus", "")
+                )
             except Exception as exc:  # noqa: BLE001
                 _advance(oid, wid, req, status="failed", error=repr(exc)[:300])
                 failed += 1
                 print(f"[{AGENT}] research FAILED for {rid}: {exc!r}", file=sys.stderr)
                 continue
             if not summary:
-                _advance(oid, wid, req, status="failed", error="no usable sources found")
+                _advance(oid, wid, req, status="failed", error=why[:300])
                 failed += 1
                 continue
             out_id = f"res-{rid}"

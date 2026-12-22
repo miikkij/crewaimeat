@@ -40,6 +40,7 @@ from crewai.tools import BaseTool
 from pydantic import BaseModel, Field
 
 from crewaimeat.ddg_search import backup_results
+from crewaimeat.web_source import failed_engines, refused
 
 # The first words of the answer to a search the engines refused. A test holds them.
 BLOCKED = "[Web Search] BLOCKED:"
@@ -48,10 +49,6 @@ BLOCKED = "[Web Search] BLOCKED:"
 # how long after the last one the count starts again, for a process that lives longer than one run.
 ENOUGH_BLOCKED = 15
 _ROW_ENDS_AFTER_S = 600.0
-
-# SearXNG's own words for an engine that turned it away, alone or as "Suspended: <word>". Its other
-# reasons (timeout, HTTP error, parsing error) are one engine's fault and say nothing about the rest.
-_REFUSALS = ("captcha", "too many requests", "access denied")
 
 _ROW: dict[str, tuple[int, float]] = {}  # category -> (blocked answers in a row, when the last one came)
 _ROW_LOCK = threading.Lock()
@@ -67,24 +64,10 @@ def _in_a_row(category: str, blocked: bool) -> int:
         return count
 
 
-def _failed_engines(data: dict) -> list[tuple[str, str]]:
-    """(engine, SearXNG's reason) for each engine that did not answer this search."""
-    return [
-        (str(e[0]), str(e[1]))
-        for e in data.get("unresponsive_engines") or []
-        if isinstance(e, (list, tuple)) and len(e) >= 2
-    ]
-
-
-def _refused(data: dict) -> bool:
-    """Whether an engine turned this search away."""
-    return any(word in why.lower() for _name, why in _failed_engines(data) for word in _REFUSALS)
-
-
 def nothing_came(data: dict, query: str, category: str) -> str:
     """What to tell the agent when no result came: blocked (and Yahoo gave nothing either), or nothing there."""
-    named = ", ".join(f"{name} ({why})" for name, why in _failed_engines(data))
-    if not _refused(data):
+    named = ", ".join(f"{name} ({why})" for name, why in failed_engines(data))
+    if not refused(data):
         _in_a_row(category, False)
         return f"[Web Search] no results found for {query!r}." + (f" Did not answer: {named}." if named else "")
     row = _in_a_row(category, True)
@@ -161,7 +144,7 @@ class SearxngSearchTool(BaseTool):
                 break
 
         note = ""
-        if not results and _refused(data):
+        if not results and refused(data):
             results = backup_results(query, max_results, categories, language, time_range)
             note = " From the backup search on Yahoo only, because the usual sources refused this search."
         if not results:

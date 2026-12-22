@@ -21,15 +21,13 @@ from __future__ import annotations
 
 import datetime
 import json
-import os
 import sys
-
-import requests
 
 from crewaimeat.aimeat_crew import _aimeat_call
 from crewaimeat.article_extract import _MIN_CHARS, _playwright_text, _trafilatura_doc, _trafilatura_text
 from crewaimeat.edition_status import seed_status, step_status
 from crewaimeat.feed_sources import FEED_REGISTRY, _parse_feed, _recent_seen_urls, reset_seen_cache
+from crewaimeat.web_source import Hits, search
 
 # Raw is scraped SOURCE material: the desks read it during the edition and nobody reads it after the
 # paper ships. It was never expirable while it was 21 keys a day (an expiry per category is 21 chances
@@ -77,17 +75,12 @@ CATEGORY_QUERY: dict[str, tuple[str, str, str]] = {
 ALL_CATEGORIES = list(CATEGORY_QUERY.keys())
 
 
-def _searxng_urls(query: str, language: str, time_range: str, n: int = 12) -> list[str]:
-    base = os.getenv("SEARXNG_URL", "http://localhost:21333").rstrip("/")
-    try:
-        r = requests.get(
-            base + "/search",
-            params={"q": query, "format": "json", "language": language, "time_range": time_range},
-            timeout=15,
-        )
-        return [it.get("url") for it in (r.json().get("results") or []) if it.get("url")][:n]
-    except Exception:  # noqa: BLE001
-        return []
+def _searxng_urls(query: str, language: str, time_range: str, n: int = 12) -> Hits:
+    """The addresses of the pages found; `not_searched` on the list says when the search was not made."""
+    found = search(query, n, language=language, time_range=time_range)
+    urls = Hits(it["url"] for it in found)
+    urls.not_searched = found.not_searched
+    return urls
 
 
 def _scrape(url: str) -> str:

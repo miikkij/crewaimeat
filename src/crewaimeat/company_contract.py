@@ -29,6 +29,7 @@ from crewaimeat.aimeat_crew import _aimeat_call, today_local
 from crewaimeat.article_extract import _trafilatura_text
 from crewaimeat.contract_workspaces import contract_pairs
 from crewaimeat.llm import get_llm
+from crewaimeat.web_source import Hits, not_searched
 from crewaimeat.workspace_tools import read_workspace_objects
 
 AGENT = "web-researcher"
@@ -189,11 +190,12 @@ def _finder_vision(company: str) -> str:
     return f"[{url} — finder-sivun kuvaluenta (vision)]\n{desc}"
 
 
-def _financial_sources(company: str) -> list[str]:
-    """finder/asiakastieto-style pages for the company via SearXNG + trafilatura (up to 5)."""
+def _financial_sources(company: str) -> Hits:
+    """finder/asiakastieto-style pages for the company via SearXNG + trafilatura (up to 5).
+    `not_searched` says when a search behind an empty list was not made."""
     from crewaimeat.fetch_pipeline import _searxng_urls
 
-    docs: list[str] = []
+    docs = Hits()
     seen: set[str] = set()
     for q in (
         f"site:finder.fi {company}",
@@ -201,7 +203,9 @@ def _financial_sources(company: str) -> list[str]:
         f"{company} taloustiedot asiakastieto",
         f"{company} liikevaihto tulos henkilöstö",
     ):
-        for u in _searxng_urls(q, "fi", "", n=4):
+        urls = _searxng_urls(q, "fi", "", n=4)
+        docs.not_searched = docs.not_searched or not_searched(urls)
+        for u in urls:
             if u in seen or len(docs) >= 5:
                 continue
             seen.add(u)
@@ -220,6 +224,9 @@ def run_company_research(company: str, business_id: str = "") -> tuple[str | Non
     """One company profile -> (markdown | None, error)."""
     ytj = _ytj_lookup(company, business_id)
     docs = _financial_sources(company)
+    unseen = "" if docs else not_searched(docs)
+    if not ytj and unseen:
+        return None, f"the YTJ registry did not find this company, and its financial sources were not read: {unseen}"
     if not ytj and not docs:
         return None, "neither the YTJ registry nor any financial source found this company"
     facts = ""
@@ -244,6 +251,10 @@ def run_company_research(company: str, business_id: str = "") -> tuple[str | Non
         + (
             "LÄHTEET (talousluvut VAIN näistä):\n\n" + "\n\n".join(docs) + "\n\n"
             if docs
+            else "(Talouslähteitä ei voitu hakea, koska verkkohaku ei toiminut. Kirjoita profiili "
+            "rekisterifaktoista, ja kirjoita Talousluvut-osioon: 'Talouslukuja ei voitu tarkistaa, koska "
+            "verkkohaku ei toiminut.' Älä sano, ettei lukuja ole.)\n\n"
+            if unseen
             else "(Talouslähteitä ei löytynyt — kirjoita profiili rekisterifaktoista ja sano se suoraan.)\n\n"
         )
         + "Kirjoita suomeksi markdown-yritysprofiili TÄSMÄLLEEN näillä osioilla:\n"

@@ -587,6 +587,7 @@ def _competitor_section(queries: list[str] | None = None, domain: str | None = N
     from crewaimeat.article_extract import _trafilatura_text
     from crewaimeat.fetch_pipeline import _searxng_urls
     from crewaimeat.llm import get_llm
+    from crewaimeat.web_source import not_searched
 
     queries = (
         queries
@@ -594,8 +595,11 @@ def _competitor_section(queries: list[str] | None = None, domain: str | None = N
         or _COMPETITOR_QUERIES
     )
     docs: list[str] = []
+    blocked = ""
     for q in queries:
-        for u in _searxng_urls(q, "en", "week", n=3):
+        urls = _searxng_urls(q, "en", "week", n=3)
+        blocked = blocked or not_searched(urls)
+        for u in urls:
             if len(docs) >= 6:
                 break
             try:
@@ -604,6 +608,8 @@ def _competitor_section(queries: list[str] | None = None, domain: str | None = N
                 txt = ""
             if txt and len(txt) > 400:
                 docs.append(f"[{u}]\n{txt[:2500]}")
+    if not docs and blocked:
+        return "## Kilpailijakatsaus\n\n- (verkkohaku ei toiminut tänään, joten tätä ei voitu tarkistaa)\n"
     if not docs:
         return "## Kilpailijakatsaus\n\n- (ei tuoreita osumia tällä haulla tänään)\n"
     prompt = (

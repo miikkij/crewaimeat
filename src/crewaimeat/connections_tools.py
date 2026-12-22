@@ -197,11 +197,14 @@ def list_attempts(agent_name: str, *, limit=20, providers="", exclude_providers=
 
 
 # Said whenever the node's answer holds none of the owner's items: either the owner published nothing
-# here, or the agent lacks the permission that shows them. Which one cannot be told from the answer.
+# through this node, or the agent lacks the permission that shows them. The answer does not say which.
+# Until 2026-12-22 the note spoke only of the permission, and gtm-vastaukset reported in all of its 57 runs
+# that it was missing. It was there: the owner had published nothing through the node.
 OWNER_NOTE = (
-    "None of these is your owner's. Your owner's published items are listed only when you hold "
-    f"{READ_AS_OWNER}, a permission your owner gives you by hand on your page under Agents; without it, "
-    "an empty or short list does not mean your owner published nothing. Say which one you cannot tell."
+    "None of these is your owner's. There are two possible reasons, and this answer does not say which: "
+    "your owner has published nothing through this node (a post made on the platform itself is never listed "
+    f"here), or you do not hold {READ_AS_OWNER}, which your owner gives by hand on your page under Agents. "
+    "Report both as possible. Do not say that the permission is missing: you have not seen that."
 )
 
 

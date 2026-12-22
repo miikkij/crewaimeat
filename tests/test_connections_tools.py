@@ -165,11 +165,12 @@ def test_a_date_that_is_not_one_never_reaches_the_node(node):
     assert n.calls == []
 
 
-def test_an_empty_history_names_the_permission_the_owners_items_need(node):
+def test_an_empty_history_names_both_reasons_it_can_have(node):
     node(history={"attempts": []})
     out = _tools()["list_connection_history"].run()
     assert "No published item matches." in out
-    assert "connections:read-as-owner" in out and "does not mean your owner published nothing" in out
+    assert "connections:read-as-owner" in out and "published nothing through this node" in out
+    assert "Do not say that the permission is missing" in out
 
 
 def test_each_item_says_whose_it_is(node):

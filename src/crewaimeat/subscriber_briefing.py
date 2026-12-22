@@ -39,10 +39,14 @@ def _topic_section(phrases: list[str]) -> str:
     from crewaimeat.article_extract import _trafilatura_text
     from crewaimeat.fetch_pipeline import _searxng_urls
     from crewaimeat.llm import get_llm
+    from crewaimeat.web_source import not_searched
 
     docs: list[str] = []
+    blocked = ""
     for phrase in phrases:
-        for u in _searxng_urls(phrase, "en", "week", n=_PER_QUERY):
+        urls = _searxng_urls(phrase, "en", "week", n=_PER_QUERY)
+        blocked = blocked or not_searched(urls)
+        for u in urls:
             if len(docs) >= _TOPIC_DOCS:
                 break
             try:
@@ -51,6 +55,8 @@ def _topic_section(phrases: list[str]) -> str:
                 txt = ""
             if txt and len(txt) > 400:
                 docs.append(f"[{u}]\n{txt[:2500]}")
+    if not docs and blocked:
+        return "## Aiheseuranta\n\n- (verkkohaku ei toiminut tänään, joten tätä ei voitu tarkistaa)\n"
     if not docs:
         return "## Aiheseuranta\n\n- (ei tuoreita osumia näillä hakusanoilla tänään)\n"
     prompt = (

@@ -48,6 +48,7 @@ from crewaimeat.aimeat_crew import BuildContext, CrewSpec, _aimeat_call, _valid_
 from crewaimeat.crew import _web_tools
 from crewaimeat.decline import make_decline_tool
 from crewaimeat.llm import get_llm
+from crewaimeat.web_source import Hits, not_searched, search
 
 AGENT_NAME = "concierge"
 
@@ -235,21 +236,19 @@ def _download(url: str, *, max_bytes: int = _FETCH_MAX_BYTES):
         return None
 
 
-def _searxng_web(query: str, n: int = 15) -> list[dict]:
-    """SearXNG general web search -> [{url, title}]. Used by find_file to locate a downloadable document."""
-    base = os.getenv("SEARXNG_URL", "http://localhost:21333").rstrip("/")
-    try:
-        r = requests.get(base + "/search", params={"q": query, "format": "json"}, timeout=20)
-        out = []
-        for it in r.json().get("results") or []:
-            u = it.get("url") or ""
-            if u.startswith("http"):
-                out.append({"url": u, "title": it.get("title") or ""})
-            if len(out) >= n:
-                break
-        return out
-    except Exception:  # noqa: BLE001
-        return []
+def _searxng_web(query: str, n: int = 15) -> Hits:
+    """SearXNG general web search -> [{url, title}]. Used by find_file to locate a downloadable document.
+    `not_searched` says when the search was not made."""
+    found = search(query, n, timeout=20)
+    out = Hits({"url": it["url"], "title": it.get("title") or ""} for it in found if it["url"].startswith("http"))
+    out.not_searched = found.not_searched
+    return out
+
+
+def _nothing_found(answer, text: str) -> str:
+    """`text`, or that the search was not made, which a person must not hear as "there is none"."""
+    why = not_searched(answer)
+    return f"NOT SEARCHED: {why}. Say that the search did not work now, not that nothing exists." if why else text
 
 
 # THE TASK PATH HAS NO ATTACHMENTS. A task's deliverable is text on the person's task list; nothing a
@@ -328,7 +327,8 @@ def _concierge_tools(sink: dict, *, ask_to: str | None = None, ask_conv: str | N
         n = 0
         said: list[str] = []
         want = min(max(int(count or 4), 1), _MAX_IMAGES)
-        for hit in image_contract._searxng_images(query, want * 3):
+        hits = image_contract._searxng_images(query, want * 3)
+        for hit in hits:
             if n >= want:
                 break
             src = hit.get("img_src", "")  # img_src = the image; url = source page
@@ -341,7 +341,7 @@ def _concierge_tools(sink: dict, *, ask_to: str | None = None, ask_conv: str | N
             if not out.startswith(("Could not", "'")):
                 n += 1
                 said.append(out)
-        return "\n".join(said) if n else f"No usable images found for '{query}'."
+        return "\n".join(said) if n else _nothing_found(hits, f"No usable images found for '{query}'.")
 
     @tool("fetch_file")
     def fetch_file(url: str) -> str:
@@ -380,7 +380,7 @@ def _concierge_tools(sink: dict, *, ask_to: str | None = None, ask_conv: str | N
         return (
             f"Couldn't download a .{ext} for '{query}'. Closest pages: {pages}"
             if pages
-            else f"No results for '{query}'."
+            else _nothing_found(results, f"No results for '{query}'.")
         )
 
     @tool("generate_image")
@@ -516,7 +516,7 @@ def _concierge_tools(sink: dict, *, ask_to: str | None = None, ask_conv: str | N
             ordered = (direct + other)[:8]
             cands = [{"id": f"d{i}", **it} for i, it in enumerate(ordered)]
             if not cands:
-                return f"No documents found for '{query}'."
+                return _nothing_found(results, f"No documents found for '{query}'.")
             if len(cands) == 1:  # nothing to choose — just deliver it
                 c = cands[0]
                 got = _fetch_url_bytes(c["url"])

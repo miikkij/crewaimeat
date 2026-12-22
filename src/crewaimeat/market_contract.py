@@ -69,6 +69,7 @@ from crewaimeat.aimeat_crew import _aimeat_call, today_local
 from crewaimeat.article_extract import _trafilatura_text
 from crewaimeat.contract_workspaces import contract_pairs
 from crewaimeat.llm import get_llm
+from crewaimeat.web_source import Hits, not_searched
 from crewaimeat.workspace_tools import read_workspace_objects
 
 AGENT = "web-researcher"
@@ -131,13 +132,15 @@ def _build_queries(segment: str, area: str) -> list[str]:
     ]
 
 
-def _candidates(query: str, lang: str) -> list[str]:
+def _candidates(query: str, lang: str) -> Hits:
     """One query's pages from SearXNG, general then the last month, each address once."""
     from crewaimeat.fetch_pipeline import _searxng_urls
 
-    urls: list[str] = []
+    urls = Hits()
     for time_range in ("", "month"):
-        for u in _searxng_urls(query, lang, time_range, n=4):
+        found = _searxng_urls(query, lang, time_range, n=4)
+        urls.not_searched = urls.not_searched or not_searched(found)
+        for u in found:
             if u not in urls:
                 urls.append(u)
     return urls
@@ -150,7 +153,7 @@ def _page_text(url: str) -> str:
         return ""
 
 
-def _sweep(queries: list[str], lang: str) -> list[tuple[str, str, str]]:
+def _sweep(queries: list[str], lang: str) -> Hits:
     """SearXNG -> trafilatura -> up to MAX_SOURCES pages as (query, url, text), shared between the queries.
 
     Every query is asked, and the pages are taken one per query in turn: a query whose page is unusable
@@ -159,7 +162,8 @@ def _sweep(queries: list[str], lang: str) -> list[tuple[str, str, str]]:
     engine twelve times, once a week."""
     queues = [(q, _candidates(q, lang)) for q in queries]
     seen: set[str] = set()
-    sources: list[tuple[str, str, str]] = []
+    sources = Hits()  # of (query, url, text)
+    sources.not_searched = not_searched(*(urls for _, urls in queues))
     while len(sources) < MAX_SOURCES and any(urls for _, urls in queues):
         for query, urls in queues:
             if len(sources) >= MAX_SOURCES:
@@ -186,6 +190,8 @@ def run_market_scan(
     qs = [q for q in (queries or []) if isinstance(q, str) and q.strip()] or _build_queries(segment, area)
     sources = _sweep(qs, lang)
     facts: dict = {"queries": len(qs), "sources": len(sources), "off_topic": 0, "judged": False}
+    if not sources and not_searched(sources):
+        return None, f"nothing is known about this segment/area: {not_searched(sources)}", facts
     if not sources:
         return None, "no usable sources found for this segment/area (check SEARXNG_URL / queries)", facts
     docs = [f"[{i}] {url}\n{text}" for i, (_query, url, text) in enumerate(sources, 1)]
