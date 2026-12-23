@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "aimeat-agency"
-version = "2.2.2"
+version = "2.3.0"
 dependencies = [
  "dunce",
  "getrandom 0.3.4",

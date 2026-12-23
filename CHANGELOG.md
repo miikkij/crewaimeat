@@ -69,6 +69,14 @@ daemons import the modules at start. `git log` has the measurement behind each e
   the single OpenRouter model (compared against a local fake endpoint); only the native client
   (`USE_XAI`) now sends crewai's `\nObservation:` stop word. **A computer that uses the browser tool
   needs the Chromium of playwright 1.66: `uv run playwright install chromium` once.**
+- **aimeat-agency 2.3.0** (2026-12-23, the owner's wishes on 2.2.2): a switch between the light and the dark
+  look, and help. The look follows the computer until the person chooses, and the state colours are readable
+  in both (the old green, yellow and red were under 4.5:1 on dark). Help opens beside the page, so a form
+  being filled in stays as it is: first steps with what is already done, what each thing is, what to do when
+  something fails, and what leaves the computer. A "?" beside a heading opens its own entry. The empty agents
+  page says what an agent is and offers examples, each written and run with the default model. A trial no
+  longer sends CrewAI's own telemetry, as a worker has not since 2026-12-20. The writer of new agents, here and
+  in crew-forge, now has `news` in its tool menu: "today's news" was given a web search.
 - **aimeat-agency 2.2.2** (2026-12-23, the owner's first start of 2.2.1): the app says where the connection
   stands and keeps at it. On a computer busy with other work the connection program needed over a minute,
   the app gave it one and gave up for good, the reason went to the black window, and the page showed "the

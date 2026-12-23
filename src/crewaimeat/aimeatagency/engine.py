@@ -303,6 +303,9 @@ def child_env() -> dict[str, str]:
     env["AIMEAT_AGENCY_DATA"] = str(paths.data_dir())  # the hook reads the saved key there, whatever the cwd
     env["LITELLM_MODE"] = env.get("LITELLM_MODE", "PRODUCTION")
     env["PYTHONUNBUFFERED"] = "1"
+    # CrewAI's own telemetry stays off in every child, a trial included, as run_once does for a worker.
+    for var in ("CREWAI_DISABLE_TELEMETRY", "OTEL_SDK_DISABLED", "CREWAI_DISABLE_TRACKING"):
+        env.setdefault(var, "true")
     env["PYTHONIOENCODING"] = "utf-8"
     return env
 

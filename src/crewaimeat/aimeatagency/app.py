@@ -44,7 +44,7 @@ from crewaimeat.aimeatagency import (
 )
 
 TOKEN_ENV = "AIMEAT_AGENCY_TOKEN"
-VERSION = "2.2.2"
+VERSION = "2.3.0"
 _STATIC = Path(__file__).parent / "static"
 
 

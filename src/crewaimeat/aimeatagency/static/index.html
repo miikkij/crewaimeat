@@ -4,22 +4,27 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AIMEAT Agency</title>
+<script>
+// The look is decided before the page is drawn, so it never flashes: the person's choice, else the computer's own.
+(()=>{ let own=null; try{ own=localStorage.getItem("agencyTheme"); }catch(e){}
+  document.documentElement.dataset.theme = own || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"); })();
+</script>
 <style>
 :root{
   --bg:#f7f5f0; --panel:#ffffff; --ink:#1d1d1b; --muted:#6b6962; --line:#e3dfd6;
-  --accent:#0f7b6c; --accent-ink:#ffffff; --ok:#1f8a4c; --warn:#b7791f; --err:#c0392b; --soft:#eef6f4;
+  color-scheme:light;
+  --accent:#0f7b6c; --accent-ink:#ffffff; --ok:#1a7a43; --warn:#8f5e10; --err:#c0392b; --soft:#eef6f4;
   --radius:10px; --font: "Segoe UI", system-ui, -apple-system, sans-serif;
 }
-@media (prefers-color-scheme: dark){
-  :root{ --bg:#161614; --panel:#1f1f1c; --ink:#ecebe6; --muted:#a19f97; --line:#34332f; --soft:#1d2b28; --accent:#2bb39f; --accent-ink:#0b1412; }
-}
+:root[data-theme="dark"]{ color-scheme:dark; --bg:#161614; --panel:#1f1f1c; --ink:#ecebe6; --muted:#a19f97; --line:#34332f; --soft:#1d2b28; --accent:#2bb39f; --accent-ink:#0b1412;
+  --ok:#4cc27e; --warn:#e0a63a; --err:#ff8f80; }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font)}
-header{display:flex;align-items:center;gap:16px;padding:14px 22px;border-bottom:1px solid var(--line);background:var(--panel)}
+header{display:flex;align-items:center;gap:16px;padding:14px 22px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:9}
 header h1{font-size:17px;margin:0;font-weight:600;white-space:nowrap}
 header .ver{color:var(--muted);font-size:12px}
 nav{display:flex;gap:4px;margin-left:12px}
-nav button{background:none;border:0;padding:7px 12px;border-radius:8px;color:var(--muted);font:inherit;cursor:pointer}
+nav button{background:none;border:0;padding:7px 12px;border-radius:8px;color:var(--muted);font:inherit;cursor:pointer;white-space:nowrap}
 nav button.on{background:var(--soft);color:var(--ink);font-weight:600}
 .spacer{flex:1}
 select.lang{width:auto;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
@@ -70,6 +75,18 @@ tr.click{cursor:pointer} tr.click:hover{background:var(--soft)}
 .choice{border:1px solid var(--line);border-radius:8px;padding:13px 15px;margin-top:10px}
 .choice.on{border-color:var(--accent);background:var(--soft)}
 .namehint{font-size:13px;color:var(--muted);margin-top:4px;min-height:1.5em}
+.theme{display:inline-flex;align-items:center;gap:2px;padding:2px;border:1px solid var(--line);border-radius:99px;background:var(--bg);cursor:pointer;color:var(--muted)}
+.theme span{display:grid;place-items:center;width:28px;height:24px;border-radius:99px} .theme svg{width:16px;height:16px}
+:root[data-theme="light"] .theme .sun,:root[data-theme="dark"] .theme .moon{background:var(--panel);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.q{width:20px;height:20px;padding:0;margin-left:6px;border:1px solid var(--line);border-radius:50%;background:transparent;color:var(--muted);font:600 12px/1 var(--font);cursor:pointer;vertical-align:1px}
+.q:hover,.q:focus-visible{color:var(--accent);border-color:var(--accent)}
+#help{position:fixed;top:var(--head,64px);right:0;bottom:0;width:420px;max-width:100%;overflow:auto;background:var(--panel);border-left:1px solid var(--line);padding:16px 20px 28px;z-index:8;box-shadow:-8px 0 24px rgba(0,0,0,.12)}
+#help h2{font-size:17px;margin:0} #help h3{font-size:14px;margin:22px 0 6px;color:var(--muted);font-weight:600}
+#help details{border-bottom:1px solid var(--line)} #help summary{cursor:pointer;padding:9px 0;font-weight:600} #help details p{margin:0 0 12px}
+#help details.hit{background:var(--soft);box-shadow:-10px 0 0 var(--soft),10px 0 0 var(--soft)}
+.first{list-style:none;margin:8px 0 0;padding:0} .first li{display:flex;gap:10px;padding:7px 0} .first .mark{flex:0 0 22px;text-align:center;color:var(--muted)} .first .done .mark{color:var(--ok)} .first p{margin:0;color:var(--muted);font-size:14px}
+@media (min-width:1100px){ body.helping{padding-right:420px} body.helping header{margin-right:-420px} #help{box-shadow:none} }
 @media (max-width:1024px){ .strip{margin-left:22px;margin-right:22px} }
 @media (max-width:640px){ .strip{margin-left:14px;margin-right:14px;flex-wrap:wrap} header{flex-wrap:wrap} nav{margin-left:0} main{padding:14px} }
 </style>
@@ -85,11 +102,14 @@ tr.click{cursor:pointer} tr.click:hover{background:var(--soft)}
   </nav>
   <span class="spacer"></span>
   <select class="lang" id="lang"><option value="fi">Suomi</option><option value="en">English</option></select>
+  <button class="theme" id="theme" role="switch"><span class="sun"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span><span class="moon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg></span></button>
+  <button class="btn ghost small" id="helpBtn" data-t="help" aria-controls="help" aria-expanded="false"></button>
   <button class="btn ghost small" id="quit" data-t="quit"></button>
 </header>
 <div id="winNote" class="strip warn hidden" role="note"></div>
 <div id="link" class="strip hidden"></div>
 <main id="main"></main>
+<aside id="help" class="hidden" aria-labelledby="helpT"></aside>
 <div id="overlay" class="overlay hidden"><div class="card" id="overlayCard"></div></div>
 
 <script>
@@ -98,6 +118,13 @@ const T = {
  fi:{
   quit_busy:"Suljetaan yhteys ja agentit. Ikkuna sulkeutuu itse, tavallisesti alle puolessa minuutissa.", quit:"Sammuta", quit_ask:"Sammutetaanko sovellus? Agentit eivät tee työtä tällä koneella ennen kuin avaat sen uudelleen.", quit_done:"Sovellus on sammutettu. Ikkuna sulkeutuu itse. Jos se jää auki, voit sulkea sen.",
   nav_model:"Malli", nav_computer:"Tämä kone",
+  help:"Ohje", theme:"Tumma ulkoasu", hlp_about:"Mikä tämä on: {x}", hlp_first:"Näin pääset alkuun", hlp_go:"Siirry",
+  f1:"Yhdistä tämä kone", f1_t:"Hyväksyt koneen kerran selaimessa.", f2:"Valitse malli", f2_t:"Malli on tekoäly, jolla agentit ajattelevat.",
+  f3:"Tee agentti", f3_t:"Kuvaile työ omin sanoin. Näet suunnitelman ennen kuin hyväksyt sen.", f4:"Anna agentille työtä", f4_t:"Lisää aikataulu agentin sivulla, tai anna tehtävä AIMEATissa.",
+  e_title:"Tee ensimmäinen agenttisi", e_text:"Agentti on tekoälytyöntekijä, joka tekee yhtä työtä puolestasi. Kuvailet työn omin sanoin, ja agentti tekee sen tällä koneella, kun annat sille tehtävän tai aikataulun.", e_pick:"Aloita omasta kuvauksesta tai valitse esimerkki:", e_or:"Tai valitse esimerkki ja muokkaa sitä:",
+  o_text:"Nämä ovat tilisi muut agentit. Ne ovat toisella koneella, tai ne eivät ole nyt millään koneella.",
+  na_next:"Seuraavaksi malli kirjoittaa agentin. Näet suunnitelman ja voit kokeilla agenttia ennen kuin hyväksyt sen.",
+  h_legend:"Vihreä: kunnossa. Keltainen: katso, kun ehdit. Punainen: vaatii korjausta.",
   w_title:"Jätä musta ikkuna auki", w_text:"Sovelluksen mukana aukeaa musta ikkuna, jonka otsikko on AIMEAT Agency. Se pitää sovelluksen käynnissä ja näyttää, mitä sovellus tekee. Voit pienentää sen. Jos suljet sen, myös sovellus sulkeutuu. Kun haluat lopettaa, paina Sammuta: se sulkee molemmat.", w_ok:"Selvä",
   l_opening:"Avataan yhteyttä AIMEATiin", l_wait:"Sinun ei tarvitse tehdä mitään. Tavallisesti tähän menee alle puoli minuuttia.", l_slow:"Kone on nyt kovassa työssä, joten tämä kestää tavallista kauemmin, ehkä muutaman minuutin. Sovellus odottaa, ja jatkaa heti kun yhteys aukeaa.",
   l_retry:"Yhteys AIMEATiin ei vielä auennut", l_retry_text:"Sovellus yrittää itse uudelleen {n} sekunnin päästä. Agenttisi ja niiden työt ovat tallessa AIMEATissa.", l_retry_many:"Jos tämä toistuu, paina Sammuta ja avaa sovellus uudelleen. Jos sekään ei auta, käynnistä kone uudelleen.", l_now:"Yritä nyt",
@@ -128,7 +155,7 @@ const T = {
   m_ai:"AIMEATin avain", m_ai_on:"Tililläsi on avain. Malli: {m}. Vaihdat mallin AIMEATissa.", m_ai_off:"Lisää avain AIMEATiin, niin sama avain palvelee kaikkia koneitasi.", m_ai_unread:"AIMEATin avainta ei voitu juuri nyt tarkistaa.", m_ai_open:"Avaa avaimet AIMEATissa", m_ai_check:"Tarkista uudelleen",
   m_or:"Avain tälle koneelle OpenRouterista", m_or_help:"Kirjaudut OpenRouteriin selaimessa, ja avain tallentuu tälle koneelle itsestään. Mitään ei tarvitse kopioida.", m_or_btn:"Hae avain OpenRouterista", m_or_wait:"Odotetaan OpenRouteria. Hyväksy avain selaimessa.", m_or_have:"Avain on tallennettu tälle koneelle.", m_or_new:"Hae uusi avain", m_paste:"Minulla on jo avain",
   m_pick:"Malli", m_price:"hinta miljoonalta tokenilta: sisään {i} $, ulos {o} $", m_usual:"suunnittelee agentin noin {n} sekunnissa", m_sugg:"Suositellut", m_all:"Kaikki", m_use:"Käytä tätä", m_inuse:"käytössä",
-  na_send:"Tee agentti ja hyväksy se", na_write:"Suunnittele agentti", na_name2:"Nimi", na_namehint:"Nimeksi tulee {n}", na_nameshort:"Nimessä on oltava vähintään kolme merkkiä.", made:"{n} on valmis. Se alkaa työhön, kun annat sille tehtävän tai aikataulun.", open_it:"Avaa agentti", no_agents:"Tällä koneella ei ole vielä agentteja. Tee ensimmäinen tästä, tai pyydä sitä tekoälyltäsi AIMEATissa.", others:"Muualla", stays:"Agentin poistat tai siirrät toiselle koneelle AIMEATissa.",
+  na_send:"Tee agentti ja hyväksy se", na_write:"Suunnittele agentti", na_name2:"Nimi", na_namehint:"Nimeksi tulee {n}", na_nameshort:"Nimessä on oltava vähintään kolme merkkiä.", made:"{n} on valmis. Se alkaa työhön, kun annat sille tehtävän tai aikataulun.", open_it:"Avaa agentti", others:"Muualla", stays:"Agentin poistat tai siirrät toiselle koneelle AIMEATissa.",
   fix_connector:"Päivitä nyt", fix_computer:"Yhdistä", fix_model:"Valitse malli",
   sched:"Aikataulu", sched_add:"Lisää aikataulu", sched_what:"Mitä agentti tekee silloin", sched_save:"Tallenna aikataulu", sched_none:"Ei aikatauluja. Agentti tekee töitä, kun sille antaa tehtävän.", s_daily:"Joka päivä", s_weekdays:"Arkisin", s_weekly:"Kerran viikossa", s_hourly:"Joka tunti", day1:"maanantaisin", day2:"tiistaisin", day3:"keskiviikkoisin", day4:"torstaisin", day5:"perjantaisin", day6:"lauantaisin", day7:"sunnuntaisin", pause:"Keskeytä", resume:"Jatka", paused:"keskeytetty", costs:"Kulut", days:"pv", calls:"kutsua", unpriced:"ilman hintaa", tokens:"tokenia", cost_unavailable:"Kuluja ei voi näyttää: agentilta puuttuu oikeus wallet:read. Liitä se uudelleen Kunto-näkymästä.", show_details:"Näytä tiedot", details:"Tiedot", nav_agents:"Agentit", nav_health:"Kunto",
   mig_title:"Tämä on kokonaan uusi sovellus",
@@ -163,6 +190,13 @@ const T = {
  en:{
   quit_busy:"Closing the connection and the agents. The window closes by itself, usually in under half a minute.", quit:"Shut down", quit_ask:"Shut the app down? The agents do no work on this computer until you open it again.", quit_done:"The app is shut down. The window closes by itself. If it stays open, you can close it.",
   nav_model:"Model", nav_computer:"This computer",
+  help:"Help", theme:"Dark look", hlp_about:"What is this: {x}", hlp_first:"First steps", hlp_go:"Go there",
+  f1:"Connect this computer", f1_t:"You approve the computer once in the browser.", f2:"Choose a model", f2_t:"The model is the AI your agents think with.",
+  f3:"Make an agent", f3_t:"Describe the work in your own words. You see the plan before you approve it.", f4:"Give the agent work", f4_t:"Add a schedule on the agent's page, or give it a task in AIMEAT.",
+  e_title:"Make your first agent", e_text:"An agent is an AI worker that does one job for you. You describe the job in your own words, and the agent does it on this computer when you give it a task or a schedule.", e_pick:"Start with your own description or choose an example:", e_or:"Or choose an example and change it:",
+  o_text:"These are the other agents of your account. They are on another computer, or not on any computer right now.",
+  na_next:"Next, the model writes the agent. You see the plan and can try the agent before you approve it.",
+  h_legend:"Green: fine. Yellow: have a look when you have time. Red: needs fixing.",
   w_title:"Leave the black window open", w_text:"A black window titled AIMEAT Agency opens with the app. It keeps the app running and shows what the app is doing. You can minimise it. If you close it, the app closes too. When you want to stop, press Shut down: it closes both.", w_ok:"Got it",
   l_opening:"Opening the connection to AIMEAT", l_wait:"There is nothing you need to do. This usually takes under half a minute.", l_slow:"The computer is very busy right now, so this takes longer than usual, perhaps a few minutes. The app waits, and goes on as soon as the connection opens.",
   l_retry:"The connection to AIMEAT did not open yet", l_retry_text:"The app tries again by itself in {n} seconds. Your agents and their work are safe in AIMEAT.", l_retry_many:"If this keeps happening, press Shut down and open the app again. If that does not help either, restart the computer.", l_now:"Try now",
@@ -193,7 +227,7 @@ const T = {
   m_ai:"The key in AIMEAT", m_ai_on:"Your account has a key. Model: {m}. You change the model in AIMEAT.", m_ai_off:"Add a key in AIMEAT, and the same key serves all your computers.", m_ai_unread:"The key in AIMEAT could not be checked right now.", m_ai_open:"Open keys in AIMEAT", m_ai_check:"Check again",
   m_or:"A key for this computer from OpenRouter", m_or_help:"You sign in to OpenRouter in the browser, and the key is saved on this computer by itself. Nothing to copy.", m_or_btn:"Get a key from OpenRouter", m_or_wait:"Waiting for OpenRouter. Approve the key in the browser.", m_or_have:"The key is saved on this computer.", m_or_new:"Get a new key", m_paste:"I already have a key",
   m_pick:"Model", m_price:"price per million tokens: in ${i}, out ${o}", m_usual:"designs an agent in about {n} seconds", m_sugg:"Suggested", m_all:"All", m_use:"Use this", m_inuse:"in use",
-  na_send:"Make the agent and approve it", na_write:"Plan the agent", na_name2:"Name", na_namehint:"The name will be {n}", na_nameshort:"The name needs at least three characters.", made:"{n} is ready. It starts working when you give it a task or a schedule.", open_it:"Open the agent", no_agents:"There are no agents on this computer yet. Make the first one here, or ask your AI for one in AIMEAT.", others:"Elsewhere", stays:"You delete an agent, or move it to another computer, in AIMEAT.",
+  na_send:"Make the agent and approve it", na_write:"Plan the agent", na_name2:"Name", na_namehint:"The name will be {n}", na_nameshort:"The name needs at least three characters.", made:"{n} is ready. It starts working when you give it a task or a schedule.", open_it:"Open the agent", others:"Elsewhere", stays:"You delete an agent, or move it to another computer, in AIMEAT.",
   fix_connector:"Update now", fix_computer:"Connect", fix_model:"Choose a model",
   sched:"Schedule", sched_add:"Add a schedule", sched_what:"What the agent does then", sched_save:"Save the schedule", sched_none:"No schedules. The agent works when it is given a task.", s_daily:"Every day", s_weekdays:"On weekdays", s_weekly:"Once a week", s_hourly:"Every hour", day1:"on Mondays", day2:"on Tuesdays", day3:"on Wednesdays", day4:"on Thursdays", day5:"on Fridays", day6:"on Saturdays", day7:"on Sundays", pause:"Pause", resume:"Resume", paused:"paused", costs:"Costs", days:"days", calls:"calls", unpriced:"unpriced", tokens:"tokens", cost_unavailable:"Costs cannot be shown: the agent lacks the wallet:read permission. Reconnect it from the Health view.", show_details:"Show details", details:"Details", nav_agents:"Agents", nav_health:"Health",
   mig_title:"This is a completely new app",
@@ -225,6 +259,71 @@ const T = {
   st_done:"done", output:"Show the result", st_failed:"failed", st_active:"running", st_queued:"queued", model:"Model",
 
  }
+};
+// [what is asked, the answer]. A "?" on a page opens its own entry here, so a thing is explained in one place.
+const HELP = {
+ fi:[
+  ["Mitä mikäkin on", {
+   agent:["Agentti","Tekoälytyöntekijä, joka tekee yhtä työtä, jonka olet kuvaillut. Se tekee työn alusta loppuun, kun annat sille tehtävän tai kun sen aikataulu tulee täyteen. Agentti tekee työtä vain, kun tämä kone ja tämä sovellus ovat päällä. ”Käynnissä” tarkoittaa, että se on valmiina ottamaan töitä vastaan."],
+   aimeat:["AIMEAT","Palvelu, jossa agenttisi, niiden tehtävät ja tulokset ovat tallessa. Siellä hyväksyt agentit ja annat niille tehtäviä. Tämä sovellus tekee työn omalla koneellasi."],
+   computer:["Tämä kone","Kone, jolla agentit tekevät työnsä. Hyväksyt koneen kerran selaimessa. Sen jälkeen se näkyy AIMEATissa, ja sille hyväksymäsi agentit tulevat tänne itse. Kirjautuminen kestää 90 päivää, ja Kunto-sivu muistuttaa ajoissa."],
+   elsewhere:["Muualla","Tilisi muut agentit. Ne ovat toisella koneella, tai ne eivät ole nyt millään koneella. Agentin siirrät koneelta toiselle AIMEATissa."],
+   model:["Malli","Tekoäly, jolla agentit ajattelevat ja kirjoittavat. Malleilla on eri hinta ja eri nopeus. Voit aloittaa valmiiksi valitulla mallilla ja vaihtaa sen myöhemmin."],
+   key:["Avain","Avain kertoo, kenen tililtä mallin käyttö maksetaan. AIMEATiin tallennettu avain palvelee kaikkia koneitasi. Tälle koneelle haettu avain toimii vain täällä."],
+   openrouter:["OpenRouter","Palvelu, jonka kautta saat monen yrityksen malleja yhdellä tilillä. Tilille ladataan rahaa, ja mallin käyttö vähentää saldoa."],
+   costs:["Kulut","Mallin käyttö maksaa sen mukaan, kuinka paljon tekstiä agentti lukee ja kirjoittaa. Määrä lasketaan tokeneina: yksi token on lyhyt sana tai pala pidempää sanaa. Näet kulut viimeisten 30 päivän ajalta."],
+   trial:["Kokeilu","Agentti tekee työn kerran, jotta näet tuloksen ennen kuin hyväksyt sen. Kokeilu käyttää mallia, joten siitä tulee pieni kulu."],
+   schedule:["Aikataulu","Kertoo, milloin agentti aloittaa työn itse, esimerkiksi arkisin klo 7. Pidä kone ja sovellus silloin päällä."],
+   health:["Kunto","Näyttää, toimiiko kaikki: yhteys, malli ja jokainen agentti. Jos jokin vaatii korjausta, sen vieressä on tavallisesti nappi, joka korjaa sen tai vie oikeaan paikkaan."],
+   log:["Loki","Agentin tekninen päiväkirja. Tarvitset sitä vain, kun selvität vikaa jonkun kanssa."],
+   window:["Musta ikkuna","Ikkuna, jonka otsikko on AIMEAT Agency. Se pitää sovelluksen käynnissä ja näyttää, mitä sovellus tekee. Voit pienentää sen. Jos suljet sen, myös sovellus sulkeutuu."] }],
+  ["Kun jokin ei toimi", {
+   t_link:["Yhteys ei aukea","Sovellus yrittää itse uudelleen, ja sivun yläreuna kertoo tilanteen. Kiireisellä koneella avaaminen voi kestää muutaman minuutin. Jos se ei onnistu, paina Sammuta ja avaa sovellus uudelleen."],
+   t_idle:["Agentti ei tee mitään","Agentti aloittaa, kun sillä on tehtävä tai aikataulu. Katso agentin sivulta, onko sillä jompikumpi, ja Kunto-sivulta, onko sen piste vihreä."],
+   t_result:["Tulos ei ole sellainen kuin halusin","Avaa agentti ja kerro kohdassa Muuta agenttia, mitä haluat muuttaa. Voit kokeilla muutosta ennen kuin otat sen käyttöön."],
+   t_remove:["Haluan poistaa agentin","Avaa agentti ja paina Avaa AIMEATissa. Agentin poistaminen ja siirtäminen tehdään siellä."],
+   t_quit:["Haluan lopettaa","Paina Sammuta. Se sulkee sovelluksen, mustan ikkunan ja agentit. Agentit jatkavat, kun avaat sovelluksen uudelleen."],
+   t_ask:["Tarvitsen apua","Paina virheen kohdalla Näytä tiedot, kopioi teksti ja lähetä se sille, joka auttaa sinua."] }],
+  ["Tietoa sovelluksesta", {
+   privacy:["Mitä koneeltani lähtee","Agentin kuvaus, tehtävät, tulokset ja tieto kuluista tallentuvat AIMEATiin. Teksti, jota agentti käsittelee, menee mallin tarjoajalle, jotta malli voi vastata. Jos agentti hakee tietoa verkosta, hakusana menee hakupalveluun. Tälle koneelle haettu avain tallennetaan salattuna."],
+   about:["Versio ja lisenssi","AIMEAT Agency __AGENCY_VERSION__. Avointa lähdekoodia, MIT-lisenssi. Uusi versio tarjotaan, kun avaat sovelluksen.","https://github.com/miikkij/crewaimeat/releases","Katso, mitä uutta"] }],
+ ],
+ en:[
+  ["What each thing is", {
+   agent:["Agent","An AI worker that does one job you have described. It does the job from start to finish when you give it a task or when its schedule says so. An agent works only while this computer and this app are on. “Running” means that it is ready to take work."],
+   aimeat:["AIMEAT","The service where your agents, their tasks and their results are kept. You approve agents there and give them tasks. This app does the work on your own computer."],
+   computer:["This computer","The computer your agents do their work on. You approve it once in the browser. After that it is listed in AIMEAT, and the agents you approve for it come here by themselves. The sign-in lasts 90 days, and the Health page reminds you in time."],
+   elsewhere:["Elsewhere","The other agents of your account. They are on another computer, or not on any computer right now. You move an agent from one computer to another in AIMEAT."],
+   model:["Model","The AI your agents think and write with. Models differ in price and speed. You can start with the one already chosen and change it later."],
+   key:["Key","The key says whose account pays for the model. A key saved in AIMEAT serves all your computers. A key fetched for this computer works only here."],
+   openrouter:["OpenRouter","A service that gives you the models of many companies with one account. You add money to the account, and using a model takes from the balance."],
+   costs:["Costs","The price of using a model depends on how much text the agent reads and writes. The amount is counted in tokens: one token is a short word or a piece of a longer one. You see the costs of the last 30 days."],
+   trial:["Trial","The agent does the job once, so you see the result before you approve it. A trial uses the model, so it has a small cost."],
+   schedule:["Schedule","Says when the agent starts work by itself, for example on weekdays at 7. Keep the computer and the app on at that time."],
+   health:["Health","Shows whether everything works: the connection, the model and each agent. When something needs fixing, there is usually a button beside it that fixes it or takes you to the right place."],
+   log:["Log","The agent's technical diary. You need it only when you look into a fault with somebody."],
+   window:["Black window","The window titled AIMEAT Agency. It keeps the app running and shows what the app is doing. You can minimise it. If you close it, the app closes too."] }],
+  ["When something does not work", {
+   t_link:["The connection does not open","The app tries again by itself, and the top of the page says how it goes. On a busy computer it can take a few minutes. If it does not open, press Shut down and open the app again."],
+   t_idle:["The agent does nothing","An agent starts when it has a task or a schedule. Look on the agent's page whether it has either, and on the Health page whether its dot is green."],
+   t_result:["The result is not what I wanted","Open the agent and say under Change the agent what you want changed. You can try the change before you put it into use."],
+   t_remove:["I want to delete an agent","Open the agent and press Open in AIMEAT. Deleting and moving an agent is done there."],
+   t_quit:["I want to stop","Press Shut down. It closes the app, the black window and the agents. The agents go on when you open the app again."],
+   t_ask:["I need help","Press Show details beside the error, copy the text and send it to the person who helps you."] }],
+  ["About the app", {
+   privacy:["What leaves my computer","The agent's description, tasks, results and costs are saved in AIMEAT. The text an agent works on goes to the provider of the model, so that the model can answer. If an agent looks something up on the web, the search words go to the search service. A key fetched for this computer is saved encrypted."],
+   about:["Version and licence","AIMEAT Agency __AGENCY_VERSION__. Open source, MIT licence. A new version is offered when you open the app.","https://github.com/miikkij/crewaimeat/releases","See what is new"] }],
+ ]
+};
+// What a person can start from: each of these works with the tools every computer has.
+// Each was written and run with the app's default model (2026-12-23). A customer message in Finnish is not here:
+// qwen4-35b-a3b wrote words that do not exist into four of four.
+const EXAMPLES = {
+ fi:[["Päivän uutiset","paivan-uutiset","Hae päivän tärkeimmät kotimaan uutiset ja kirjoita niistä viiden kohdan yhteenveto suomeksi. Kerro jokaisen kohdan lähde."],
+     ["Muistiosta tehtävät","muistiosta-tehtavat","Tee antamistani kokousmuistiinpanoista tehtävälista. Kerro jokaisesta tehtävästä, kuka sen tekee ja mihin mennessä. Jos tieto puuttuu muistiinpanoista, kirjoita: ei sovittu."] ],
+ en:[["News of the day","news-of-the-day","Fetch today's most important news from Finland and write a five-point summary of it in English. Name the source of each point."],
+     ["Tasks from notes","tasks-from-notes","Turn the meeting notes I give you into a task list. For each task say who does it and by when. If the notes do not say, write: not agreed."],
+     ["Clear message","clear-message","Turn the text I give you into a short, friendly customer message in English, and suggest a subject line. Keep every fact as it is."]],
 };
 const qs = new URLSearchParams(location.search);
 let LANG = qs.get("lang") || (()=>{try{return localStorage.getItem("agencyLang")}catch(e){return null}})() || "fi";
@@ -338,11 +437,64 @@ const live = kind => (STATE.jobs||[]).find(j => j.kind === kind);
 
 function openUrl(url){ api("POST","/api/open",{url}).catch(e=>alert(e.message)); }
 
-$("#quit").onclick = async () => { if(!confirm(t("quit_ask"))) return; document.body.innerHTML = `<main><div class="card"><p><span class="spin"></span> ${t("quit_busy")}</p></div></main>`; try{ await api("POST","/api/shutdown"); }catch(e){}; document.body.innerHTML = `<main><div class="card"><p>${t("quit_done")}</p></div></main>`; };
+$("#quit").onclick = async () => { if(!confirm(t("quit_ask"))) return; document.body.classList.remove("helping"); document.body.innerHTML = `<main><div class="card"><p><span class="spin"></span> ${t("quit_busy")}</p></div></main>`; try{ await api("POST","/api/shutdown"); }catch(e){}; document.body.innerHTML = `<main><div class="card"><p>${t("quit_done")}</p></div></main>`; };
 let STATE = null, VIEW = "agents", DRAFT = null;
 
+// ── light and dark: the computer's own look until the person chooses another ──
+const DARK = matchMedia("(prefers-color-scheme: dark)");
+const theme = () => document.documentElement.dataset.theme;
+function paintTheme(){ const b = $("#theme"); if(!b) return; b.setAttribute("aria-checked", theme()==="dark"); b.setAttribute("aria-label", t("theme")); b.title = t("theme"); }
+$("#theme").onclick = () => { const v = theme()==="dark" ? "light" : "dark", same = (v==="dark")===DARK.matches;
+  document.documentElement.dataset.theme = v; try{ same ? localStorage.removeItem("agencyTheme") : localStorage.setItem("agencyTheme", v); }catch(e){}; paintTheme(); };
+DARK.addEventListener("change", () => { let own = null; try{ own = localStorage.getItem("agencyTheme"); }catch(e){}; if(!own){ document.documentElement.dataset.theme = DARK.matches ? "dark" : "light"; paintTheme(); } });
+
+// ── help: beside the page, so what somebody is doing stays as it is ──
+const helpEntry = id => HELP[LANG].map(x => x[1][id]).find(Boolean);
+const q = id => `<button type="button" class="q" data-help="${id}" aria-label="${escRaw(fill("hlp_about",{x:helpEntry(id)[0]}))}" title="${escRaw(helpEntry(id)[0])}">?</button>`;
+const helping = () => !$("#help").classList.contains("hidden");
+let HELP_FROM = null;
+function firstSteps(){
+  const s = STATE, done = s ? [s.instances.some(i=>i.connected), !!s.model.source, s.agents.some(a=>a.connected), false] : [false,false,false,false];
+  const next = done.indexOf(false), to = ["computer","model","agents",null], at = $("#cGo") && !done[0] ? "computer" : $("#nDesc") ? "agents" : VIEW==="agents" ? "" : VIEW;  // no button to the page already open
+  return done.map((d,i) => `<li class="${d?"done":""}"><span class="mark">${d?"✓":i+1}</span><div><b>${esc(t("f"+(i+1)))}</b><p>${esc(t("f"+(i+1)+"_t"))}</p>${!d && i===next && to[i] && to[i]!==at ? `<button class="btn small" style="margin-top:6px" data-hgo="${to[i]}">${t("hlp_go")}</button>` : ""}</div></li>`).join("");
+}
+function paintHelp(){
+  const box = $("#help"); if(!box || !helping()) return;
+  if(box._l !== LANG){
+    const open = [...box.querySelectorAll("details[open]")].map(d => d.id); box._l = LANG;
+    box.innerHTML = `<div class="row"><h2 id="helpT">${t("help")}</h2><span class="spacer"></span><button class="btn ghost small" id="helpX">${t("close")}</button></div>
+      <h3>${t("hlp_first")}</h3><ol class="first"></ol>
+      ${HELP[LANG].map(([title,items]) => `<h3>${esc(title)}</h3>${Object.entries(items).map(([id,[what,text,url,label]]) => `<details id="hlp-${id}"><summary>${esc(what)}</summary><p>${esc(text)}</p>${url?`<p><a href="#" data-hurl="${escRaw(url)}">${esc(label)}</a></p>`:""}</details>`).join("")}`).join("")}`;
+    open.forEach(id => { const d = document.getElementById(id); if(d) d.open = true; });
+    $("#helpX").onclick = closeHelp;
+  }
+  setHtml(box.querySelector(".first"), firstSteps());
+}
+function openHelp(id, from){
+  HELP_FROM = from || null; $("#help").classList.remove("hidden"); document.body.classList.add("helping"); $("#helpBtn").setAttribute("aria-expanded","true"); paintHelp();
+  $("#help").querySelectorAll(".hit").forEach(d => d.classList.remove("hit"));
+  const d = id && document.getElementById("hlp-"+id);
+  if(d){ d.open = true; d.classList.add("hit"); d.scrollIntoView({block:"center"}); d.querySelector("summary").focus({preventScroll:true}); }
+  else { $("#help").scrollTop = 0; $("#helpX").focus(); }
+}
+function closeHelp(){
+  $("#help").classList.add("hidden"); document.body.classList.remove("helping"); $("#helpBtn").setAttribute("aria-expanded","false");
+  const back = HELP_FROM && HELP_FROM.isConnected ? HELP_FROM : $("#helpBtn"); back.focus(); HELP_FROM = null;
+}
+new ResizeObserver(() => document.documentElement.style.setProperty("--head", $("header") ? $("header").offsetHeight+"px" : "0px")).observe($("header"));  // the help starts under the header, whose buttons stay in reach
+$("#helpBtn").onclick = e => helping() ? closeHelp() : openHelp(null, e.currentTarget);
+document.addEventListener("click", ev => {
+  const b = ev.target.closest && ev.target.closest("[data-help],[data-hgo],[data-hurl]"); if(!b) return;
+  ev.preventDefault();
+  if(b.dataset.help) openHelp(b.dataset.help, b); else if(b.dataset.hurl) openUrl(b.dataset.hurl);
+  else { if(innerWidth<1100) closeHelp(); b.dataset.hgo==="agents" ? newAgent() : go(b.dataset.hgo); }  // on a narrow window the help covers the page
+});
+document.addEventListener("keydown", ev => { if(ev.key==="Escape" && $("#help") && helping() && $("#overlay").classList.contains("hidden")) closeHelp(); });
+
+const exampleButtons = () => `<div class="row" style="margin-top:8px">${EXAMPLES[LANG].map((x,i) => `<button type="button" class="btn ghost small" data-ex="${i}">${esc(x[0])}</button>`).join("")}</div>`;
+
 function paintStatic(){
-  document.documentElement.lang = LANG;
+  document.documentElement.lang = LANG; paintTheme(); paintHelp();
   document.querySelectorAll("[data-t]").forEach(el => el.textContent = t(el.dataset.t));
   $("#lang").value = LANG;
 }
@@ -392,7 +544,7 @@ function windowNote(){
 function go(v){ VIEW = v; document.querySelectorAll("#nav button").forEach(x=>x.classList.toggle("on", x.dataset.view===v)); return render(); }
 document.querySelectorAll("#nav button").forEach(b => b.onclick = () => go(b.dataset.view));
 
-async function load(){ STATE = await api("GET","/api/state"); LINK = STATE.link; return STATE; }
+async function load(){ STATE = await api("GET","/api/state"); LINK = STATE.link; paintHelp(); return STATE; }
 
 async function render(){
   await load(); paintLink(); windowNote();
@@ -448,12 +600,12 @@ async function showConnect(job, box, body){
   $("#cAgain").onclick = () => body ? connectNow({...body, fresh: !!body.fresh && end.steps.some(x => x.state==="failed" && (x.key==="page"||x.key==="approve"))}, box) : render();
 }
 function renderConnect(){
-  $("#main").innerHTML = `<div class="card"><h2>${t("c_title")}</h2><p class="muted">${t("c_help")}</p><div id="cBox">${connectForm()}</div></div>`;
+  $("#main").innerHTML = `<div class="card"><h2>${t("c_title")}${q("aimeat")}</h2><p class="muted">${t("c_help")}</p><div id="cBox">${connectForm()}</div></div>`;
   const j = live("computer"); if(j) return showConnect(j, "#cBox", {url:j.subject, owner:""});
   bindConnect("#cBox"); $("#cOwner").focus();
 }
 function renderComputer(){
-  $("#main").innerHTML = `<div class="card"><h2>${t("c_view")}</h2><table>${STATE.instances.map(i=>`<tr><td><b>${esc(i.label)}</b> <span class="pill ${i.connected?"ok":"warn"}">${i.connected?t("c_on"):t("c_off")}</span>
+  $("#main").innerHTML = `<div class="card"><h2>${t("c_view")}${q("computer")}</h2><table>${STATE.instances.map(i=>`<tr><td><b>${esc(i.label)}</b> <span class="pill ${i.connected?"ok":"warn"}">${i.connected?t("c_on"):t("c_off")}</span>
       <div class="muted">${esc(i.owner)}${i.connected?` · ${t("c_as")} ${esc(i.computer_name)}`:""}</div></td>
       <td style="text-align:right;width:1%;white-space:nowrap">${i.connected?`<button class="btn ghost small" data-pc="${escRaw(i.url)}">${t("c_openm")}</button> `:""}<button class="btn ${i.connected?"ghost ":""}small" data-re="${escRaw(i.url)}">${i.connected?t("c_renew"):t("c_btn")}</button>${i.connected?"":` <button class="btn ghost small" data-rm="${escRaw(i.url)}">${t("inst_remove")}</button>`}</td></tr>`).join("")}</table><div id="cJob"></div></div>
     <div class="card"><h2>${t("c_add")}</h2><p class="muted">${t("c_help")}</p><div id="cBox">${connectForm()}</div></div>`;
@@ -468,11 +620,11 @@ function renderComputer(){
 async function renderModel(){
   const m = STATE.model, ai = m.aimeat, inst = STATE.instances.find(i=>i.connected);
   const inUse = k => m.source===k ? `<span class="pill ok">${t("m_inuse")}</span>` : "";
-  $("#main").innerHTML = `<div class="card"><h2>${t("m_title")}</h2>${m.source || ai.reason==="not_read" || opening()?"":`<p>${t("m_none")}</p>`}
-    <div class="choice ${m.source==="aimeat"?"on":""}"><div class="row"><b>${t("m_ai")}</b>${inUse("aimeat")}</div>
+  $("#main").innerHTML = `<div class="card"><h2>${t("m_title")}${q("model")}</h2>${m.source || ai.reason==="not_read" || opening()?"":`<p>${t("m_none")}</p>`}
+    <div class="choice ${m.source==="aimeat"?"on":""}"><div class="row"><span><b>${t("m_ai")}</b>${q("key")}</span>${inUse("aimeat")}</div>
       <p class="muted" style="margin:6px 0 10px">${esc(ai.ok ? fill("m_ai_on",{m:ai.model}) : t(opening()?"m_ai_opening":ai.reason==="not_read"?"m_ai_unread":"m_ai_off"))}</p>
       <div class="row">${ai.ok && m.source!=="aimeat"?`<button class="btn small" id="mUseAi">${t("m_use")}</button>`:""}${inst?`<button class="btn ${ai.ok?"ghost ":""}small" id="mOpen">${t("m_ai_open")}</button>`:""}<button class="btn ghost small" id="mCheck" ${opening()?"disabled":""}>${t("m_ai_check")}</button></div></div>
-    <div class="choice ${m.source==="computer"?"on":""}"><div class="row"><b>${t("m_or")}</b>${inUse("computer")}</div>
+    <div class="choice ${m.source==="computer"?"on":""}"><div class="row"><span><b>${t("m_or")}</b>${q("openrouter")}</span>${inUse("computer")}</div>
       <p class="muted" style="margin:6px 0 10px">${m.computer.has_key?t("m_or_have"):t("m_or_help")}</p>
       <div class="row">${m.computer.has_key && m.source!=="computer"?`<button class="btn small" id="mUsePc">${t("m_use")}</button>`:""}<button class="btn ${m.computer.has_key?"ghost ":""}small" id="mGet">${m.computer.has_key?t("m_or_new"):t("m_or_btn")}</button><span class="muted" id="mWait"></span></div>
       <details style="margin-top:10px"><summary class="muted" style="cursor:pointer">${t("m_paste")}</summary><div class="row" style="margin-top:8px"><input id="mKey" type="password" placeholder="sk-or-…" style="flex:1"><button class="btn small" id="mSave">${t("save")}</button></div></details>
@@ -531,17 +683,19 @@ async function drawAgents(){
   };
   const h = data.instances.map(block => {
     const here = block.agents.filter(a=>a.here), rest = block.agents.filter(a=>!a.here);
-    return `<div class="card"><h2>${data.instances.length>1?esc(block.instance.label)+" · ":""}${t("c_view")}</h2>
+    return `<div class="card"><h2>${data.instances.length>1?esc(block.instance.label)+" · ":""}${t("c_view")}${q("agent")}</h2>
       ${block.instance.connected?"":`<div class="row"><span class="pill warn">${t("c_off")}</span><button class="btn small" data-goc="1">${t("c_btn")}</button></div>`}
       ${block.note?`<p class="err">${esc(block.note)}</p>`:""}
-      ${here.length?`<table>${here.map(a=>row(block,a)).join("")}</table>`:`<p class="muted">${t(opening()?"l_agents":"no_agents")}</p>`}
-      ${rest.length?`<details><summary class="muted" style="cursor:pointer;margin-top:10px">${t("others")} (${rest.length})</summary><table>${rest.map(a=>row(block,a)).join("")}</table></details>`:""}</div>`;
+      ${here.length?`<table>${here.map(a=>row(block,a)).join("")}</table>`:opening() || !block.instance.connected ? `<p class="muted">${t("l_agents")}</p>`
+        : `<h3>${t("e_title")}</h3><p>${t("e_text")}</p><p class="muted" style="margin-bottom:0">${t("e_pick")}</p>${exampleButtons()}`}
+      ${rest.length?`<details><summary class="muted" style="cursor:pointer;margin-top:10px">${t("others")} (${rest.length})</summary><p class="muted" style="margin:8px 0">${t("o_text")}</p><table>${rest.map(a=>row(block,a)).join("")}</table></details>`:""}</div>`;
   }).join("");
   if(h === LISTED && box.querySelector(".card")) return;
   const open = [...box.querySelectorAll("details")].map(d=>d.open);
   box.innerHTML = LISTED = h;
   box.querySelectorAll("details").forEach((d,i)=>{ d.open = !!open[i]; });
   box.querySelectorAll("tr.click").forEach(tr => tr.onclick = () => tr.dataset.name && agentDetail(tr.dataset.name));
+  box.querySelectorAll("[data-ex]").forEach(b => b.onclick = () => { const x = EXAMPLES[LANG][+b.dataset.ex]; DRAFT = {name:x[1], description:x[2]}; newAgent(); });
   box.querySelectorAll("[data-goc]").forEach(b => b.onclick = () => go("computer"));
   box.querySelectorAll("[data-runhere]").forEach(b => b.onclick = async ev => { ev.stopPropagation(); try{ await api("POST","/api/agents/run-here",{name:b.dataset.runhere, instance:b.dataset.inst}); showCode(b.dataset.runhere); }catch(e){ alert(e.message); } });
 }
@@ -551,13 +705,17 @@ function newAgent(){
   const insts = STATE.instances.filter(i=>i.connected);
   if(!insts.length) return go("computer");
   api("POST","/api/warm").catch(()=>{});  // the checker loads while the person writes
-  $("#main").innerHTML = `<div class="card"><h2>${t("na_title")}</h2>
+  $("#main").innerHTML = `<div class="card"><h2>${t("na_title")}${q("agent")}</h2>
     <label for="nDesc">${t("na_desc")}</label><textarea id="nDesc" placeholder="${escRaw(t("na_desc_ph"))}">${esc(d.description||"")}</textarea>
+    <div id="nEx" class="${d.description?"hidden":""}"><p class="muted" style="margin:8px 0 0">${t("e_or")}</p>${exampleButtons()}</div>
     <label for="nName">${t("na_name2")}</label><input id="nName" autocomplete="off" spellcheck="false" value="${escRaw(d.name||"")}"><div class="namehint" id="nHint"></div>
     <div class="${insts.length>1?"":"hidden"}"><label for="nInst">${t("na_inst")}</label><select id="nInst">${insts.map(i=>`<option value="${escRaw(i.url)}">${esc(i.label)} · ${esc(i.owner)}</option>`).join("")}</select></div>
+    <p class="muted" style="margin:14px 0 0">${t("na_next")}</p>
     <div class="row" style="margin-top:12px"><button class="btn" id="nMake">${t("na_write")}</button><button class="btn ghost" id="nBack">${t("back")}</button></div>
     <div class="err" id="nErr"></div><div id="nJob"></div></div><div id="nPlan"></div>`;
   bindName("#nName");
+  $("#nDesc").oninput = () => $("#nEx").classList.toggle("hidden", !!$("#nDesc").value.trim());  // an example never replaces what was written
+  $("#nEx").querySelectorAll("[data-ex]").forEach(b => b.onclick = () => { const x = EXAMPLES[LANG][+b.dataset.ex]; $("#nDesc").value = x[2]; $("#nDesc").oninput(); if(!$("#nName").value){ $("#nName").value = x[1]; $("#nName").dispatchEvent(new Event("input")); } $("#nDesc").focus(); });
   $("#nBack").onclick = () => render();
   $("#nMake").onclick = async () => {
     $("#nErr").textContent=""; $("#nPlan").innerHTML=""; $("#nMake").disabled=true;
@@ -587,7 +745,7 @@ function planHtml(s){
 
 function showPlan(p){
   $("#nPlan").innerHTML = `<div class="card"><h2>${t("na_plan")}</h2>${planHtml(p.summary)}</div>
-   <div class="card"><h2>${t("try_title")}</h2><p class="muted">${t("try_note")}</p>
+   <div class="card"><h2>${t("try_title")}${q("trial")}</h2><p class="muted">${t("try_note")}</p>
     <label>${t("try_prompt")}</label><input id="tPrompt">
     <div class="row" style="margin-top:10px"><button class="btn" id="tRun">${t("try_btn")}</button><span class="muted" id="tBusy"></span></div>
     <div id="tOut"></div></div>
@@ -659,7 +817,7 @@ async function agentDetail(name){
     <div class="card ${noDef?"hidden":""}"><h2>${t("def")}</h2>${a.definition ? planHtml(a.definition.summary) : `<p class="err">${esc(a.definition_error||"")}</p>`}
       <h3>${t("edit")}</h3><textarea id="eDesc" placeholder="${escRaw(t("edit_desc"))}"></textarea>
       <div class="row" style="margin-top:8px"><button class="btn ghost" id="eMake">${t("edit_make")}</button></div><div class="err" id="eErr"></div><div id="eJob"></div><div id="ePlan"></div></div>
-    <div class="card ${a.connected?"":"hidden"}" id="schedCard"><h2>${t("sched")}</h2><div id="schedList"><p class="muted">…</p></div>
+    <div class="card ${a.connected?"":"hidden"}" id="schedCard"><h2>${t("sched")}${q("schedule")}</h2><div id="schedList"><p class="muted">…</p></div>
       <h3>${t("sched_add")}</h3>
       <div class="row">
         <select id="sPreset" style="width:auto"><option value="daily">${t("s_daily")}</option><option value="weekdays">${t("s_weekdays")}</option><option value="weekly">${t("s_weekly")}</option><option value="hourly">${t("s_hourly")}</option></select>
@@ -668,14 +826,14 @@ async function agentDetail(name){
       </div>
       <label>${t("sched_what")}</label><textarea id="sWhat" style="min-height:70px"></textarea>
       <div class="row" style="margin-top:8px"><button class="btn ghost" id="sAdd">${t("sched_save")}</button></div><div class="err" id="sErr"></div></div>
-    ${a.connected ? `<div class="card"><h2>${t("costs")} (${(a.costs||{}).days||30} ${t("days")})</h2>
+    ${a.connected ? `<div class="card"><h2>${t("costs")} (${(a.costs||{}).days||30} ${t("days")})${q("costs")}</h2>
       ${a.costs ? `<p><b>${esc(costText(a.costs.total))}</b> · ${a.costs.total.tokens.toLocaleString(LANG==="fi"?"fi-FI":"en-US")} ${t("tokens")}</p>`
         : `<p class="muted">${t("cost_unavailable")}</p>`}</div>` : ""}
     <div class="card"><h2>${t("runs")}</h2>${a.tasks_error?`<p class="err">${esc(a.tasks_error)}</p>`:""}
       ${tasks.length ? `<table><tr><th></th><th></th><th></th></tr>${tasks.map(x=>`<tr><td>${esc(x.title||x.id)}</td><td><span class="pill ${stCls(x.status)}">${esc(stLabel(x.status))}</span></td><td class="muted">${esc(when(x.completedAt||x.updatedAt||x.updated_at||x.createdAt||x.created_at))}</td></tr>
         ${x.output ? `<tr><td colspan="3"><details><summary class="muted">${t("output")}</summary><div class="out">${esc(x.output)}</div></details></td></tr>`:""}
         ${x.status==="failed" && (x.error||x.failure_reason||x.result) ? `<tr><td colspan="3" class="err">${esc(x.error||x.failure_reason||JSON.stringify(x.result)).slice(0,400)}</td></tr>`:""}`).join("")}</table>` : `<p class="muted">${t("noruns")}</p>`}</div>
-    <div class="card"><h2>${t("log")}</h2><div class="log" id="dLog">${esc(a.log||"")}</div></div>`;
+    <div class="card"><h2>${t("log")}${q("log")}</h2><div class="log" id="dLog">${esc(a.log||"")}</div></div>`;
   const lg = $("#dLog"); lg.scrollTop = lg.scrollHeight;
   $("#dBack").onclick = () => render();
   $("#dNode").onclick = () => openUrl(inst.url + "/v1/profile?tab=agents&agent=" + encodeURIComponent(name));
@@ -705,7 +863,7 @@ async function agentDetail(name){
     }catch(e){ $("#sErr").textContent=e.message; }
   };
   $("#eMake").onclick = () => write("e", {description:$("#eDesc").value, edit:true}, res => {
-    $("#ePlan").innerHTML = `${planHtml(res.summary)}<h3>${t("try_title")}</h3><input id="etPrompt" placeholder="${escRaw(t("try_prompt"))}">
+    $("#ePlan").innerHTML = `${planHtml(res.summary)}<h3>${t("try_title")}${q("trial")}</h3><input id="etPrompt" placeholder="${escRaw(t("try_prompt"))}">
       <div class="row" style="margin-top:8px"><button class="btn ghost" id="etRun">${t("try_btn")}</button><button class="btn" data-use="1">${t("publish")}</button><span class="muted" id="etBusy"></span></div><div id="etOut"></div>`;
     $("#etRun").onclick = () => runTrial(res.doc, $("#etPrompt").value, name, "#etOut", "#etBusy", "#etRun");
     $("#ePlan [data-use]").onclick = () => put("e","publish",res.doc);
@@ -724,7 +882,7 @@ async function loadSchedules(name){
 
 // ── health ──
 async function renderHealth(){
-  $("#main").innerHTML = `<div class="card"><div class="row"><h2 style="margin:0">${t("health_title")}</h2><span class="spacer"></span><button class="btn ghost small" id="hRef">${t("refresh")}</button></div><div id="hRows"><p class="muted"><span class="spin"></span></p></div><div id="hJob"></div></div>`;
+  $("#main").innerHTML = `<div class="card"><div class="row"><h2 style="margin:0">${t("health_title")}${q("health")}</h2><span class="spacer"></span><button class="btn ghost small" id="hRef">${t("refresh")}</button></div><p class="muted" style="margin:6px 0">${t("h_legend")}</p><div id="hRows"><p class="muted"><span class="spin"></span></p></div><div id="hJob"></div></div>`;
   const cu = live("connector"); if(cu) follow(cu, "#hJob").then(end => end && renderHealth());
   $("#hRef").onclick = () => renderHealth();
   let data; try{ data = await api("GET","/api/health?lang="+LANG); }catch(e){ $("#hRows").innerHTML=`<p class="err">${esc(e.message)}</p>`; return; }

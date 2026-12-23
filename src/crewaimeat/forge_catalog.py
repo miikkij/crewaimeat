@@ -81,6 +81,20 @@ CATALOG: tuple[Capability, ...] = (
         imports=("from crewaimeat.crew import _web_tools",),
         expr="_web_tools()",
     ),
+    # Left out of this menu until 2026-12-23, so every agent written for "today's news" was given `web`.
+    # It reads fixed feeds and nothing else. `article_fetch` opens any address, and this catalog is also what an
+    # app's own agent may attach (app_deploy), so that one stays out.
+    Capability(
+        id="news",
+        purpose=(
+            "today's news headlines, read straight from Finnish publishers' own feeds (topics politiikka, kotimaa, "
+            "paauutiset): ONE call returns the day's list with source, time, URL and summary. Use this, not `web`, "
+            "for today's news from Finland"
+        ),
+        when_to_use="the agent's work is the day's news from Finland",
+        imports=("from crewaimeat.news_headlines import make_news_tools",),
+        expr="[*make_news_tools()]",
+    ),
     Capability(
         id="memory",
         purpose="read/write the owner's memory at EXACT keys with a chosen visibility (public or owner)",

@@ -182,6 +182,7 @@ def _log(name: str, attempt: int, model: str, t0: float, outcome: str) -> None:
 _TOOL_WORDS = {
     "fi": {
         "web": "hakee verkosta",
+        "news": "lukee päivän uutiset suomalaisista uutislähteistä",
         "memory": "lukee ja kirjoittaa AIMEAT-muistiin",
         "schedule": "ajastaa töitä",
         "delegate": "pyytää apua toisilta agenteilta",
@@ -191,6 +192,7 @@ _TOOL_WORDS = {
     },
     "en": {
         "web": "searches the web",
+        "news": "reads the day's news from Finnish news sources",
         "memory": "reads and writes AIMEAT memory",
         "schedule": "schedules work",
         "delegate": "asks other agents for help",
