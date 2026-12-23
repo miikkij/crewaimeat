@@ -53,6 +53,8 @@ def read_index(agent: str) -> list[dict]:
 
 
 def _write_index(agent: str, items: list[dict]) -> None:
+    # Anyone reads this record, so it never says who sent a request. The desk's own message thread does.
+    items = [{k: v for k, v in it.items() if k != "sender"} for it in items]
     value = {"items": items, "updated": _today()}
     # PROVENANCE: the index is a MIXED record and the honest label depends on what is in it. Every
     # `claim` is a reader's verbatim words (human); `perustelu`/`oikaisu` are the arbiter model's
@@ -79,13 +81,23 @@ def _write_index(agent: str, items: list[dict]) -> None:
         raise CorrectionsUnavailable(f"index write failed — {INDEX_KEY} not updated (tunnel/transport)")
 
 
+def strip_senders(agent: str) -> bool:
+    """Take the senders out of an index written before it stopped naming them. True when it wrote."""
+    items = read_index(agent)
+    if not any("sender" in it for it in items):
+        return False
+    _write_index(agent, items)
+    return True
+
+
 def new_request(agent: str, *, sender: str, text: str) -> dict:
-    """File a correction request (status: vastaanotettu) into the public index. Returns the entry."""
+    """File a correction request (status: vastaanotettu) into the public index. Returns the entry with
+    its sender, for the arbiter and the owner's approval; the index itself does not name the sender."""
     items = read_index(agent)
     entry = {
         "id": f"oik-{_today()}-{len(items) + 1}",
         "created": _today(),
-        "sender": sender.split("@")[0],  # requester handle only — no node routing in a public key
+        "sender": sender.split("@")[0],  # for the caller; _write_index leaves it out of the public key
         "claim": text.strip()[:1000],
         "status": "vastaanotettu",
     }

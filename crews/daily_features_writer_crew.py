@@ -117,13 +117,21 @@ def run() -> None:
     # the 17:25 writers (or the daemon can be down at fire time) — and build_quiz now SKIPS
     # instead of fabricating when articles aren't readable, so "quiz key missing" + retry here
     # converges to a real quiz once the articles land (bit us 2026-06-11: placeholder quiz).
+    cleaned = False
+
     def _ensure_quiz() -> None:
+        nonlocal cleaned
         import datetime
         from zoneinfo import ZoneInfo
 
         from crewaimeat.aimeat_crew import _aimeat_call
-        from crewaimeat.features_pipeline import build_quiz
+        from crewaimeat.features_pipeline import build_quiz, clean_published_quizzes
 
+        if not cleaned:
+            # Once per start: a quiz published before the rule against crime questions follows it too.
+            if gone := clean_published_quizzes(AGENT_NAME):
+                print(f"[{AGENT_NAME}] {gone} crime question(s) taken out of the published quizzes", flush=True)
+            cleaned = True
         now = datetime.datetime.now(ZoneInfo("Europe/Helsinki"))
         if now.hour < 18:
             return

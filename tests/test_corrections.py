@@ -43,8 +43,16 @@ def test_new_request_files_newest_first(store):
     items = cx.read_index("sanomat-desk")
     assert [i["id"] for i in items] == [e2["id"], e1["id"]]
     assert items[1]["status"] == "vastaanotettu"
-    assert items[0]["sender"] == "toinen"  # handle only, no node routing in a public key
+    assert e2["sender"] == "toinen"  # the desk still knows who asked; handle only
+    assert all("sender" not in i for i in items)  # the public index never says who asked
     assert store.data[cx.INDEX_KEY]["items"]  # the app reads exactly this key
+
+
+def test_strip_senders_cleans_an_older_index(store):
+    store.data[cx.INDEX_KEY] = {"items": [{"id": "oik-1", "sender": "joku", "claim": "x", "status": "aiheeton"}]}
+    assert cx.strip_senders("sanomat-desk") is True
+    assert store.data[cx.INDEX_KEY]["items"] == [{"id": "oik-1", "claim": "x", "status": "aiheeton"}]
+    assert cx.strip_senders("sanomat-desk") is False
 
 
 def test_set_status_updates_entry(store):

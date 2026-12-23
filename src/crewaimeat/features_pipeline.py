@@ -34,6 +34,18 @@ _TIDBITS = {
     ),
 }
 _QUIZ_EXCL = {"koodaus", "prompt-niksi", "matikka"}
+# The quiz never makes a game of a violent or a sexual crime. Three places hold the rule: an article whose
+# excerpt tells of one never reaches the prompt, the prompt says it, and a question that still does is
+# dropped. The newspaper app (laimeatsanomat.html) draws the quiz through the same word list.
+_CRIME = re.compile(
+    r"raiska|seksuaali\S*(?:rik|väki|ahdist|hyväks)|seksirik|hyväksikäyt|ahdistel|insesti|pedofi|seksikau"
+    r"|kaupitel\S* seksi|seksiä verkossa|ihmiskau|(?<!itse)murha|tappoi|tappanee|tappami"
+    r"|tapettiin|tapetut?\b|tappo(?:a|n|ja|jen)?\b"
+    r"|tapon\b|henkirik|surmas|surmat|surman(?!sa)|surmatyö|puukot|ampumistap|ampumisväl"
+    r"|ammuske|ampuja|joukkoampu|pahoinpi|väkival|kidnap|siepattiin|sieppau|panttivan|kidut"
+    r"|silpo|kurist|huumattiin|ryöst|terrori-?isk|terrorism",
+    re.IGNORECASE,
+)
 
 
 def build_features(agent_name: str, date: str, edition: str) -> str:
@@ -130,6 +142,42 @@ def _valid_quiz(quiz: dict) -> str | None:
     return None
 
 
+def _tells_of_crime(q: dict) -> bool:
+    return bool(_CRIME.search(" ".join(str(x) for x in [q.get("q"), q.get("explain"), *(q.get("options") or [])])))
+
+
+def drop_crime_questions(quiz: dict) -> int:
+    """Drop the questions that tell of a violent or a sexual crime. Returns how many went."""
+    qs = quiz.get("questions")
+    if not isinstance(qs, list):
+        return 0
+    kept = [q for q in qs if not (isinstance(q, dict) and _tells_of_crime(q))]
+    quiz["questions"] = kept
+    return len(qs) - len(kept)
+
+
+def clean_published_quizzes(agent_name: str, *, days: int = 7) -> int:
+    """Take such questions out of the quizzes already published in the last `days` evening editions,
+    today's and tomorrow's included. Returns how many questions went."""
+    import datetime
+    from zoneinfo import ZoneInfo
+
+    gone = 0
+    day = datetime.datetime.now(ZoneInfo("Europe/Helsinki")).date() + datetime.timedelta(days=1)
+    for back in range(days + 1):
+        key = f"news.{(day - datetime.timedelta(days=back)).isoformat()}.evening.quiz"
+        rec = _aimeat_call(agent_name, "aimeat_memory_read", {"key": key})
+        quiz = rec.get("value") if isinstance(rec, dict) else None
+        if not isinstance(quiz, dict) or not (n := drop_crime_questions(quiz)):
+            continue
+        # The questions that stay are the same text, so the record keeps saying how it was made.
+        prov = declare(Level.SYNTHESIZED, method=Method.SYNTHESIZED, human_involvement=HumanInvolvement.NONE)
+        payload = {"key": key, "value": quiz, "visibility": "public", "ai_provenance": prov}
+        if _aimeat_call(agent_name, "aimeat_memory_write", payload) is not None:
+            gone += n
+    return gone
+
+
 def build_quiz(agent_name: str, date: str, edition: str) -> str:
     """The news quiz from the day's articles — SKIPPED loudly when articles aren't readable yet
     (the 17:45 schedule can race the 17:25 writers); a retry guard re-calls this until they are.
@@ -162,11 +210,9 @@ def _build_quiz(agent_name: str, date: str, edition: str) -> str:
     # "0 readable articles". A refusal that cannot tell an empty edition from an unreadable one is
     # not a safe refusal.
     for key, v in owner_scope_values(agent_name, keys).items():
-        if isinstance(v, str) and v.strip():
+        if isinstance(v, str) and v.strip() and not _CRIME.search(v[:500]):
             arts.append(f"[{key.rsplit('.', 1)[-1]}] {v[:500]}")
     if len(arts) < _MIN_QUIZ_ARTICLES:
-        import sys
-
         print(
             f"[{agent_name}] quiz SKIPPED: only {len(arts)} readable articles for {date} {edition} "
             f"(writers still running or read lag) — will not fabricate",
@@ -180,7 +226,9 @@ def _build_quiz(agent_name: str, date: str, edition: str) -> str:
         f'{{"title":"Päivän uutisvisa","date":"{date}","edition":"{edition}","questions":'
         '[{"q":"...","options":["a","b","c","d","e"],"correct":[0,2],"explain":"..."}]}\n'
         "questions-listassa TASAN 5 alkiota. correct = 0-pohjaiset numeeriset indeksit. options = OIKEAT "
-        "vastausvaihtoehdot tekstinä (esimerkin a-e ovat vain paikanvaraajia).\n\nUUTISET:\n" + "\n\n".join(arts)
+        "vastausvaihtoehdot tekstinä (esimerkin a-e ovat vain paikanvaraajia).\n"
+        "ÄLÄ tee kysymystä väkivaltarikoksesta tai seksuaalirikoksesta, äläkä nimeä sellaisen uhria.\n\nUUTISET:\n"
+        + "\n\n".join(arts)
     )
     for attempt in (1, 2):
         out = llm.call([{"role": "user", "content": quiz_prompt}])
@@ -192,6 +240,11 @@ def _build_quiz(agent_name: str, date: str, edition: str) -> str:
             if attempt == 2:
                 return f"quiz=FAILED({type(e).__name__})"
             continue
+        dropped = drop_crime_questions(quiz)
+        if dropped:
+            print(
+                f"[{agent_name}] quiz: {dropped} question(s) about a violent or sexual crime dropped", file=sys.stderr
+            )
         err = _valid_quiz(quiz)
         if err is None:
             # PROVENANCE: the quiz is written FROM the day's own articles, so it recombines real

@@ -7,6 +7,10 @@ daemons import the modules at start. `git log` has the measurement behind each e
 ## [Unreleased] — 2026-12-19
 
 ### Added
+- **The news quiz leaves out violent and sexual crimes, and the corrections index names no sender**
+  (2026-12-23). An article that tells of such a crime no longer reaches the quiz prompt, the prompt says the
+  rule, and a question that still breaks it is dropped. At their next start the two agents clean the quizzes
+  of the last seven days and the corrections index they have already published.
 - **aimeat-agency keeps the OpenRouter key encrypted on disk** (2026-12-23, CodeQL #55). It was plain text in
   the app's `.env`. Windows now encrypts it for the person's own account (`aimeatagency/keystore.py`), the
   app's processes get it in their environment, and the installed app moves an older version's key at its

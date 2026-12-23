@@ -380,6 +380,15 @@ def build_domain(ctx: BuildContext):
 
 def run() -> None:
     _seen: set = set()
+    stripped = False
+
+    def _strip_senders_once() -> None:
+        nonlocal stripped
+        if stripped:
+            return
+        if corrections.strip_senders(AGENT_NAME):
+            print(f"[{AGENT_NAME}] the public corrections index no longer names the senders", flush=True)
+        stripped = True
 
     def _responder(event: dict):
         _mid, conv, sender, _preview, _subject = dm._inbound_fields(event)
@@ -430,6 +439,8 @@ def run() -> None:
             temperature=0.3,
             listen_for=("tasks", "dms"),
             on_dm=lambda e: dm.handle_dm_event(AGENT_NAME, e, _responder, seen=_seen),
+            idle_hook=_strip_senders_once,
+            idle_hook_seconds=300,
             tags=CAPABILITY_TAGS,
             capabilities=CAPABILITIES,
             chat_commands=CHAT_COMMANDS,
