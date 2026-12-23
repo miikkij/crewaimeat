@@ -77,6 +77,10 @@ daemons import the modules at start. `git log` has the measurement behind each e
   page says what an agent is and offers examples, each written and run with the default model. A trial no
   longer sends CrewAI's own telemetry, as a worker has not since 2026-12-20. The writer of new agents, here and
   in crew-forge, now has `news` in its tool menu: "today's news" was given a web search.
+  The default model is `deepseek/deepseek-v4.1-flash` (the owner's choice): `qwen/qwen4-35b-a3b` wrote words
+  that do not exist into four of four Finnish customer messages, and this one wrote three of three clean. It
+  costs more ($0.13 in and $0.59 out per million tokens, from $0.02 and $0.15). Someone who has chosen a
+  model keeps it; someone who has not moves to the new default with the update.
 - **aimeat-agency 2.2.2** (2026-12-23, the owner's first start of 2.2.1): the app says where the connection
   stands and keeps at it. On a computer busy with other work the connection program needed over a minute,
   the app gave it one and gave up for good, the reason went to the black window, and the page showed "the

@@ -45,7 +45,8 @@ arrive there, keeps an OpenRouter key if the person uses one, and shows whether 
   made: here, in AIMEAT's own pages, or by the person's AI. The list on the page is AIMEAT's list.
 - **The model.** After the sign-in the app asks AIMEAT whether the person has a key there. If not, they add
   one there, or sign in at OpenRouter and the key comes to this computer by itself. The Model page shows
-  who pays and which model runs. That never changes without the person (`modelkey.py`).
+  who pays and which model runs. Who pays never changes without the person (`modelkey.py`). A person who
+  has not chosen a model gets the app's default, `deepseek/deepseek-v4.1-flash`.
 - **Create.** You describe the agent; the model writes a crew definition, which is validated (errors
   are fed back and the best attempt is kept). You can try it once locally, in a child process. Then it is
   proposed to AIMEAT, you approve it in the browser, and it is ready in seconds.

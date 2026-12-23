@@ -36,7 +36,7 @@ def test_an_answer_is_short_and_says_nothing_only_a_programmer_knows():
 def test_an_example_has_a_name_the_app_takes():
     js = PAGE[PAGE.index("const EXAMPLES") : PAGE.index("const qs = new URLSearchParams")]
     rows = re.findall(r'\["([^"]+)","([^"]+)","([^"]+)"\]', js)
-    assert len(rows) == 5
+    assert len(rows) == 6
     for _title, name, _text in rows:
         assert store.tidy_name(name) == name and store.check_agent_name(name) == name
 

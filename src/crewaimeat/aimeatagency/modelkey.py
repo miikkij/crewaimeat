@@ -29,8 +29,10 @@ import requests
 
 from crewaimeat.aimeatagency import engine, node, paths, problems, store
 
-DEFAULT_MODEL = "qwen/qwen4-35b-a3b"  # the owner's choice for this app, 2026-12-22
-SUGGESTED = ("qwen/qwen4-35b-a3b", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro")
+# The owner's choice for this app, 2026-12-23. Measured on Finnish customer messages: 3 of 3 without a language
+# error, where qwen4-35b-a3b (the default for a day) wrote words that do not exist into 4 of 4.
+DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
+SUGGESTED = ("deepseek/deepseek-v4.1-flash", "qwen/qwen4-35b-a3b", "deepseek/deepseek-v4-pro")
 MODELS_URL = "https://openrouter.ai/api/v1/models"
 EXCHANGE_URL = "https://openrouter.ai/api/v1/auth/keys"
 AUTH_URL = "https://openrouter.ai/auth"

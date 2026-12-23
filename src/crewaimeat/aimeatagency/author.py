@@ -61,7 +61,7 @@ def _prompt(name: str, description: str, lang: str, *, current: dict | None, err
 
 
 # What every new agent's answer is held to, added in code to its last task. Measured 2026-12-22 with
-# qwen/qwen4-35b-a3b, the app's default model: without it six messages of six came back with a blank such as
+# qwen/qwen4-35b-a3b, the default model then: without it six messages of six came back with a blank such as
 # "[Etunimi]" and a news text with claims nobody gave it; with it no blank in twelve answers.
 FINISHED = {
     "fi": "Valmis teksti, jonka voi käyttää sellaisenaan. Nimi tai tieto, jota ei annettu, jätetään pois. "
