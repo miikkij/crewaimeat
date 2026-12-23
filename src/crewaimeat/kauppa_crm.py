@@ -9,6 +9,13 @@ writes, per sale:
            has a contact with that email, which is then referenced and left exactly as it is;
   deal     `kauppa-<sale id>` (the store's order id), tila `won`, vaihe `voitettu`, arvo without VAT.
 
+A CRM THAT HAS MOVED TO ROWS (crewaimeat.workspace_rows; this one did on 2026-11-26) takes the contact as
+a row, and the deal through Sales Pipeline's own `import.apply` (the stride-engine extension), because
+deals are that app's to write. That call needs one more permission, `ext:invoke`. Until it was read here
+(2026-12-23) this agent wrote into the old copy, and two sales paid on 2026-12-01 and before never
+appeared among the live deals; the next pass brings them, because the check for "already there" reads the
+live deals.
+
 WRITTEN ONCE. A deal id already published in CADENCE is never written again, so a person may edit
 the deal or the contact afterwards and the next pass leaves both alone. A deal that stayed a draft
 (a publish that failed) is written and published on the next pass.
@@ -18,7 +25,7 @@ saapunut", the Founding programme). A TEST sale (Stripe test mode, a TEST- invoi
 unless KAUPPA_CRM_INCLUDE_TEST=1. A sale refunded before it got here is written as a lost deal.
 
 NO ANONYMOUS DOOR. Nothing here listens: CADENCE is written by this agent's own identity on aimeat.io
-(organism:read, memory:write, organism:write), and the store is read with two credentials of the
+(organism:read, memory:write, organism:write, ext:invoke), and the store is read with two credentials of the
 store node, both in this machine's environment and nowhere else:
   KAUPPA_STORE_PAT        a personal access token of a store account made for this (ext:write, ext:invoke)
   KAUPPA_CRM_FEED_TOKEN   the value of ext:shop's secret CRM_FEED_TOKEN
@@ -34,10 +41,11 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 
-from crewaimeat import workspace_tools
+from crewaimeat import workspace_rows, workspace_tools
 
 AGENT = "kauppa-crm"
 STORE_URL = "https://store.aimeat.io"
@@ -131,8 +139,8 @@ def deal_record(sale: dict, kontakti_ref: str | None, omistaja: str) -> dict:
 
 
 def plan_sales(sales, published_deals, contacts_by_email, include_test=False, omistaja=OMISTAJA):
-    """What to write: [{"contact": record|None, "kontakti_ref": id|None, "deal": record}], and the
-    sales left out by reason. Pure, so the whole decision is testable without a node."""
+    """What to write: [{"contact": record|None, "kontakti_ref": id|None, "deal": record, "sale": the
+    sale}], and the sales left out by reason. Pure, so the whole decision is testable without a node."""
     actions, skipped = [], {}
     by_email = dict(contacts_by_email)
 
@@ -157,7 +165,8 @@ def plan_sales(sales, published_deals, contacts_by_email, include_test=False, om
                 ref = contact_id_for(email)
                 contact = contact_record(sale, ref, omistaja)
                 by_email[email] = ref
-        actions.append({"contact": contact, "kontakti_ref": ref, "deal": deal_record(sale, ref, omistaja)})
+        deal = deal_record(sale, ref, omistaja)
+        actions.append({"contact": contact, "kontakti_ref": ref, "deal": deal, "sale": sale})
     return actions, skipped
 
 
@@ -186,6 +195,90 @@ def fetch_sales(store_url: str, pat: str, token: str, since: str | None = None) 
     return data["sales"]
 
 
+# ── a CRM kept as rows ─────────────────────────────────────────────────────────────────────────
+PIPELINE = "cadence"  # the pipeline Sales Pipeline made of this CRM's own stages when it moved
+WON, LOST = "voitettu", "havitty"  # its two closing stages
+
+
+def row_deal(sale: dict, deal: dict, companies: list[dict]) -> dict:
+    """The deal in Sales Pipeline's words: money in cents with its currency, the stage by its id, the day it
+    closed, and the company by its id (a name no company has is kept as text)."""
+    lost = deal["tila"] == "lost"
+    row = {k: v for k, v in deal.items() if k not in ("id", "arvo", "valuutta", "vaihe", "yritys_ref")}
+    row |= {"source_id": deal["id"], "putki_ref": PIPELINE, "vaihe_ref": LOST if lost else WON}
+    if isinstance(deal.get("arvo"), (int, float)):
+        row["arvo"] = {"minor": round(deal["arvo"] * 100), "currency": deal["valuutta"]}
+    if sale.get("paidAt"):
+        row["havitty" if lost else "voitettu"] = str(sale["paidAt"])
+    if deal.get("yritys_ref"):
+        found = workspace_rows.company_id(companies, deal["yritys_ref"])
+        row["yritys_ref" if found else "yritys_teksti"] = found or deal["yritys_ref"]
+    return row
+
+
+def import_deal(agent_name: str, org: str, ws: str, row: dict) -> None:
+    """Hand one closed deal to Sales Pipeline. Its import knows the deal by its source id, so the same deal
+    twice is one deal. Raises WorkspaceWriteError with its words when the deal is not there afterwards."""
+    answer = workspace_tools._aimeat_call(
+        agent_name,
+        "aimeat_extension_invoke",
+        {
+            "extension_name": "stride-engine",
+            "action_id": "import.apply",
+            "input": {
+                "org": org,
+                "ws": ws,
+                "space": "deals",
+                "sourceSystem": AGENT,
+                "onDuplicate": "skip",
+                "rows": [row],
+                # A command is answered from memory when its id comes again, a refusal included.
+                "commandId": f"{row['source_id']}-{int(time.time())}",
+            },
+        },
+        return_error=True,
+    )
+    why = workspace_tools._refused(answer, f"import of the deal {row['source_id']}")
+    if why:
+        raise workspace_tools.WorkspaceWriteError(why)
+    counts = answer.get("counts") if isinstance(answer, dict) else None
+    if not isinstance(counts, dict) or not (counts.get("create") or counts.get("skip")):
+        told = (answer.get("problems") or answer) if isinstance(answer, dict) else answer
+        raise workspace_tools.WorkspaceWriteError(f"Sales Pipeline did not take the deal: {str(told)[:300]}")
+
+
+def _live_rows(read, org: str, ws: str, names: dict, namespace: str) -> list[dict] | None:
+    """Every row of one of the CRM's row spaces, the removed ones included; None when not read whole."""
+    got = workspace_rows.all_rows(read, org, ws, names[namespace]) if namespace in names else None
+    return [workspace_rows.body_of(r) for r in got[0]] if got and got[1] else None
+
+
+def _crm_as_it_stands(read, org: str, ws: str):
+    """`(contacts, ids of the deals that are there, companies, the old spaces that moved)`, or the node's
+    refusal, or None. A deal is known by its own id and by the id it had where it came from."""
+    index = read("aimeat_workspace_read", {"organism_id": org, "ws": ws})
+    if not isinstance(index, dict) or not isinstance(index.get("manifest"), dict):
+        return index
+    moved = workspace_rows.moved_spaces(read, org, ws, index)
+    if moved is None:
+        return None
+    if not moved:
+        data = workspace_tools.read_workspace_objects(read, org, ws, spaces=["contact"], data=index)
+        if not isinstance(data, dict) or not isinstance(data.get("objects"), dict):
+            return data
+        return data["objects"].get("contact") or [], workspace_tools.published_ids(data, "deal"), [], moved
+    names = {k.get("namespace"): k["name"] for k in workspace_rows.object_types(index)}
+    contacts, deals, companies = (
+        _live_rows(read, org, ws, names, n) for n in ("crm.rows.contacts", workspace_rows.DEALS, "crm.rows.companies")
+    )
+    if contacts is None or deals is None or companies is None:
+        return None
+    known = {str(d["id"]) for d in deals}
+    known |= {str(t.get("id")) for d in deals for t in d.get("lahde_tunnisteet") or [] if isinstance(t, dict)}
+    live = [[b for b in rows if not workspace_rows.is_removed(b)] for rows in (contacts, companies)]
+    return live[0], known, live[1], moved
+
+
 # ── one pass ───────────────────────────────────────────────────────────────────────────────────
 def sync_store_sales(agent_name: str = AGENT, *, env=None, fetch=None) -> dict:
     """Read the store's sales and CADENCE, write what is missing. Returns a report; never raises
@@ -207,14 +300,13 @@ def sync_store_sales(agent_name: str = AGENT, *, env=None, fetch=None) -> dict:
     def read(tool, payload):
         return workspace_tools._aimeat_call(agent_name, tool, payload, return_error=True)
 
-    data = workspace_tools.read_workspace_objects(read, org, ws, spaces=["contact"])
-    if not isinstance(data, dict) or not isinstance(data.get("objects"), dict):
-        why = (data or {}).get("error") if isinstance(data, dict) else None
+    crm = _crm_as_it_stands(read, org, ws)
+    if not isinstance(crm, tuple):
+        why = crm.get("error") if isinstance(crm, dict) else None
         return {"error": f"CADENCE could not be read ({why or 'no answer'}); nothing was written", "sales": len(sales)}
-    index = data.get("index") or {}
-    published_deals = {str(r.get("id")) for r in index.get("deal") or [] if isinstance(r, dict) and r.get("published")}
+    contacts, published_deals, companies, moved = crm
     contacts_by_email = {}
-    for c in data["objects"].get("contact") or []:
+    for c in contacts:
         email = str(c.get("email") or "").strip().lower()
         if email and email not in contacts_by_email:
             contacts_by_email[email] = str(c.get("id"))
@@ -224,9 +316,13 @@ def sync_store_sales(agent_name: str = AGENT, *, env=None, fetch=None) -> dict:
     for act in actions:
         try:
             if act["contact"]:
-                workspace_tools.write_record(agent_name, org, ws, "contact", act["contact"], act["contact"]["id"])
+                space = moved.get("contact", "contact")
+                workspace_tools.write_record(agent_name, org, ws, space, act["contact"], act["contact"]["id"])
                 report["contacts"].append(act["contact"]["id"])
-            workspace_tools.write_record(agent_name, org, ws, "deal", act["deal"], act["deal"]["id"])
+            if moved:
+                import_deal(agent_name, org, ws, row_deal(act["sale"], act["deal"], companies))
+            else:
+                workspace_tools.write_record(agent_name, org, ws, "deal", act["deal"], act["deal"]["id"])
             report["deals"].append(act["deal"]["id"])
         except workspace_tools.WorkspaceWriteError as err:
             # One sale that does not land does not stop the others; it is written on the next pass.
@@ -245,5 +341,6 @@ def describe(report: dict) -> str:
         f"{len(report['contacts'])} new contact(s) into CADENCE; left out: {skipped}"
     )
     if report["failed"]:
-        line += f"; NOT written: {', '.join(f['deal'] for f in report['failed'])} (tried again next pass)"
+        line += f"; NOT written: {', '.join(f['deal'] for f in report['failed'])} (tried again next pass): "
+        line += report["failed"][0]["error"]
     return line

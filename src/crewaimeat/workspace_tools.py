@@ -23,8 +23,11 @@ A workspace holds two kinds of space, and the writing tool reaches both:
     Both are traps for a model, so they are code here: `write_record` publishes in the same call, and an
     update is merged onto the record as it stands, so a model that sends only the changed field does not
     wipe the rest of the contact.
-  - ROW spaces (crm.mail): appended, never published. The same row id again replaces that row, which is
-    how a row is updated.
+  - ROW spaces (crm.mail): appended, never published. The same row id again replaces that row whole, so
+    `write_record` reads the row and merges onto it, as it does for a record.
+A CRM that Sales Pipeline has taken over keeps its contacts, tasks and the rest as rows, and its old
+records are a copy nobody opens (crewaimeat.workspace_rows). Reading and writing go to the rows there, and
+an old space is refused with the name of the new one.
 
 Access is the node's, and it is two different gates. LISTING an organism's workspaces is gated by
 membership (routes/organisms/workspace-access.ts), and the connector merges the owner's own organisms in,
@@ -44,9 +47,11 @@ import json
 import sys
 import time
 import uuid
+from urllib.parse import quote
 
+from crewaimeat import workspace_rows
 from crewaimeat.agent_scopes import TOOL_NEEDS
-from crewaimeat.aimeat_crew import _aimeat_call
+from crewaimeat.aimeat_crew import _aimeat_call, _aimeat_request
 from crewaimeat.contract_workspaces import _parallel
 from crewaimeat.workspace_pages import PAGE, open_records, whole_index
 
@@ -261,7 +266,12 @@ def _found_in(record_id: str, bodies: list, words: list[str]) -> dict[str, str] 
     return None if missing else fields
 
 
-def find_in_workspace(read, organism_id: str, ws: str, text: str, space: str = "") -> dict | None:
+MOST_ROWS = 2000  # rows of one space looked through for a word
+
+
+def find_in_workspace(
+    read, organism_id: str, ws: str, text: str, space: str = "", moved: dict | None = None
+) -> dict | None:
     """The records of a workspace (or of its one `space`) whose CONTENT holds every word of `text`.
 
     WHY THE CONTENT IS READ. The node's own search (`q`) looks at titles and ids, and CADENCE's contacts
@@ -269,22 +279,32 @@ def find_in_workspace(read, organism_id: str, ws: str, text: str, space: str = "
     (production, 2026-12-22). So an agent told to look a person up before adding them could not, whatever
     page it read. Opening the 544 contacts and tasks there took 2.7 s, and none of it is model work.
 
+    ROWS ARE SEARCHED TOO, the newest MOST_ROWS of a space: a mail space has no upper end. `not_searched`
+    names the spaces where that was not all, and the old copies of a CRM that has moved.
+
     `{matches, records, searched, not_searched}`: `records` are the newest PAGE of the matches, each with
     the fields the words were found in. A refusal is returned as the node gave it. None when the
     workspace could not be read whole: "no match" is only said of records that were all looked at.
     """
     words = text.casefold().split()
-    first = {"organism_id": organism_id, "ws": ws, **({"space": space, "limit": PAGE} if space else {})}
-    data = read("aimeat_workspace_read", first)
+    # The index is read whole and not by `space`: the node refuses a row space there.
+    data = read("aimeat_workspace_read", {"organism_id": organism_id, "ws": ws})
     if isinstance(data, dict) and data.get("ok") is False:
         return data
     if not isinstance(data, dict) or not isinstance(data.get("index"), dict):
         return None
-    kinds = [k for k in (data.get("manifest") or {}).get("objectTypes") or [] if isinstance(k, dict) and k.get("name")]
+    kinds = workspace_rows.object_types(data)
     if space:
         kinds = [k for k in kinds if space in (k["name"], k.get("namespace"))]
-    rows = [k["name"] for k in kinds if "rows" in (k.get("backing"), k.get("mode"))]
-    names = [k["name"] for k in kinds if k["name"] not in rows]
+        if not kinds:
+            return read("aimeat_workspace_read", {"organism_id": organism_id, "ws": ws, "space": space})
+    if moved is None:
+        moved = workspace_rows.moved_spaces(read, organism_id, ws, data)
+        if moved is None:
+            return None
+    rows = [k["name"] for k in kinds if workspace_rows.is_rows(k)]
+    names = [k["name"] for k in kinds if k["name"] not in rows and k["name"] not in moved]
+    not_searched = [f"{k['name']} (an old copy, now {moved[k['name']]})" for k in kinds if k["name"] in moved]
     data = whole_index(read, organism_id, ws, data, spaces=names)
     if data is None:
         return None
@@ -305,18 +325,71 @@ def find_in_workspace(read, organism_id: str, ws: str, text: str, space: str = "
             hit = {"space": name, "id": record_id, "updated": entry.get("updated"), "published": entry.get("published")}
             if entry.get("title") not in (None, "", record_id):
                 hit["title"] = entry["title"]
-            risk = item.get("content_risk")
-            if risk and not (isinstance(risk, dict) and risk.get("marked") is False):
-                hit["content_risk"] = risk  # the node's warning about this text; an unmarked record has none
+            if _marked(item):
+                hit["content_risk"] = item["content_risk"]
+            records.append({**hit, "found_in": fields})
+    for name in rows:
+        if (data.get("counts") or {}).get(name) == 0:
+            searched[name] = 0
+            continue
+        got = workspace_rows.all_rows(read, organism_id, ws, name, most=MOST_ROWS)
+        if got is None:  # a space of its own with its own readers: the others are still searched
+            not_searched.append(f"{name} (its rows could not be read)")
+            continue
+        searched[name] = len(got[0])
+        if not got[1]:
+            not_searched.append(f"{name} beyond its newest {len(got[0])} rows")
+        for row in got[0]:
+            row_id = str(row.get("rowId"))
+            fields = None if workspace_rows.is_removed(row["body"]) else _found_in(row_id, [row["body"]], words)
+            if fields is None:
+                continue
+            hit = {"space": name, "id": row_id, "updated": row.get("updatedAt")}
+            if _marked(row):
+                hit["content_risk"] = row["content_risk"]
             records.append({**hit, "found_in": fields})
     records.sort(key=lambda r: str(r["updated"] or ""), reverse=True)
-    return {"matches": len(records), "records": records[:PAGE], "searched": searched, "not_searched": rows}
+    return {"matches": len(records), "records": records[:PAGE], "searched": searched, "not_searched": not_searched}
+
+
+def _marked(item: dict) -> bool:
+    """Does the node warn about this text? An unmarked record carries a `content_risk` that says so."""
+    risk = item.get("content_risk")
+    return bool(risk) and not (isinstance(risk, dict) and risk.get("marked") is False)
+
+
+def _row(agent_name: str, organism_id: str, ws: str, namespace: str, row_id: str) -> dict | None:
+    """One row as the node keeps it, or None when the node says there is none. Raises when it says neither:
+    a write that followed would replace a row nobody has seen."""
+    path = f"/v1/organisms/{organism_id}/workspace/rows/{namespace}/{quote(row_id, safe='')}?ws={quote(ws, safe='')}"
+    try:
+        answer = _aimeat_request(agent_name, "GET", path)
+        said = answer.json()
+    except Exception as exc:  # noqa: BLE001 - every way of not getting an answer is the same answer here
+        raise WorkspaceWriteError(f"The row {row_id} could not be read ({exc}).") from exc
+    said = said if isinstance(said, dict) else {}
+    error = said.get("error") or {}
+    if answer.status_code == 404 and error.get("code") == "NOT_FOUND":
+        return None
+    row = (said.get("data") or {}).get("row")
+    if not isinstance(row, dict) or not isinstance(row.get("body"), dict):
+        why = f"{error.get('code', '')}: {error.get('message', '')}".strip(": ") or f"HTTP {answer.status_code}"
+        raise WorkspaceWriteError(f"The row {row_id} could not be read ({why}).")
+    return row
+
+
+ROWS_SHOWN = 50  # rows in one answer to a model
+
+
+def _short(body: dict) -> dict:
+    """A row for a list: a long text is cut, and `ids` gives it whole."""
+    return {k: v[:EXCERPT] + "..." if isinstance(v, str) and len(v) > EXCERPT else v for k, v in body.items()}
 
 
 OBJECTS_BATCH = 50  # record ids opened per read
 
 
-def read_workspace_objects(read, organism_id: str, ws: str, spaces=None):
+def read_workspace_objects(read, organism_id: str, ws: str, spaces=None, data=None):
     """One workspace as the contract modules read it: the node's index answer, with `objects` filled
     in as {space name: [the published records, each with its id]}.
 
@@ -337,7 +410,8 @@ def read_workspace_objects(read, organism_id: str, ws: str, spaces=None):
     for the whole would write again what it could not see. The node answers in pages and cuts a long
     batch (crewaimeat.workspace_pages), so `index` and `objects` here hold every page of every space.
     """
-    data = read("aimeat_workspace_read", {"organism_id": organism_id, "ws": ws})
+    if data is None:  # else the index answer the caller has read already
+        data = read("aimeat_workspace_read", {"organism_id": organism_id, "ws": ws})
     if not isinstance(data, dict) or not isinstance(data.get("manifest"), dict):
         return data
     if isinstance(data.get("objects"), dict):
@@ -411,6 +485,54 @@ def make_workspace_tools(agent_name: str, known: KnownWorkspaces | None = None) 
     def read(name: str, payload: dict):
         return _aimeat_call(agent_name, name, payload, quiet=True, return_error=True)
 
+    looked: dict[str, tuple] = {}
+
+    def _spaces_of(where: dict) -> tuple:
+        """`(the workspace's index, what moved_spaces says of it)`, asked once for the tool's life: one run."""
+        if where["ws"] not in looked:
+            index = read("aimeat_workspace_read", {**where, "limit": 1})
+            if not isinstance(index, dict) or index.get("ok") is False:
+                return index, None
+            moved = workspace_rows.moved_spaces(read, where["organism_id"], where["ws"], index)
+            if moved is None:
+                return index, None
+            looked[where["ws"]] = (index, moved)
+        return looked[where["ws"]]
+
+    def _read_rows(where: dict, name: str, kind: dict, wanted: list[str], cursor: str) -> str:
+        """The rows of one space: those `wanted`, whole, or one page of the newest."""
+        space = kind["name"]
+        if wanted:
+            items, missing = [], []
+            try:
+                for row_id in wanted[:ROWS_SHOWN]:
+                    row = _row(agent_name, where["organism_id"], where["ws"], kind["namespace"], row_id)
+                    items.append({"space": space, "id": row_id, "value": row["body"]}) if row else missing.append(
+                        row_id
+                    )
+                    if row and _marked(row):
+                        items[-1]["content_risk"] = row["content_risk"]
+            except WorkspaceWriteError as exc:
+                return str(exc)
+            rest = wanted[ROWS_SHOWN:]
+            note = f"NOT ALL OPENED: read these next with ids={', '.join(rest)}\n" if rest else ""
+            return note + json.dumps({"items": items, "missing": missing}, ensure_ascii=False)
+        page = {**where, "space": space, "limit": ROWS_SHOWN, **({"cursor": cursor} if cursor else {})}
+        data = read(workspace_rows.ROWS, page)
+        refused = _refused(data, f"read of the rows of {space} in {name}")
+        if refused:
+            return refused
+        rows = []
+        for r in data.get("rows") or []:
+            if not workspace_rows.is_removed(r.get("body") or {}):
+                rows.append({"id": r.get("rowId"), "updated": r.get("updatedAt"), "value": _short(r.get("body") or {})})
+                if _marked(r):
+                    rows[-1]["content_risk"] = r["content_risk"]
+        note = f"{len(rows)} row(s) of {space}, newest first; a text ending in ... is cut, and ids=<its id> gives it whole."
+        if data.get("cursor"):
+            note = f"NOT ALL OF IT: {note} The next page: space={space} and cursor={data['cursor']}"
+        return f"{note}\n{json.dumps({'space': space, 'rows': rows}, ensure_ascii=False)}"
+
     @tool("list_workspaces")
     def list_workspaces_tool() -> str:
         """List the organisms and workspaces your owner keeps, by name. Call this FIRST when you do not
@@ -423,12 +545,13 @@ def make_workspace_tools(agent_name: str, known: KnownWorkspaces | None = None) 
     ) -> str:
         """Read a workspace, named as list_workspaces shows it (e.g. "CADENCE"). Three ways:
         1. Only `workspace`: its index, which is its spaces and the id and title of the newest records in
-        each. The first line says when a space has more records than are shown.
+        each. The first lines say when a space has more records than are shown, and which spaces hold
+        rows: read those with `space`, which lists the newest rows with their fields, long texts cut.
         2. `find`: the records whose content holds all these words, from every record there is, e.g.
         find="Virtanen". Use it to look up a person, a company or a topic, and before you add a record
         that may exist already. Give the shortest form of a word: "Virtanen", not "Virtasen".
         3. `ids` (comma-separated, from the index or from `find`): those records in full.
-        `space` limits 1, 2 and 3 to one space of the workspace. `cursor` goes with `space` and gives the
+        `space` limits 1, 2 and 3 to one space of the workspace; for rows, 3 needs it. `cursor` goes with `space` and gives the
         next page of its index. `organism` only when two organisms have a workspace of that name."""
         hit, why = resolve_workspace(agent_name, workspace, organism, known)
         if hit is None:
@@ -438,10 +561,23 @@ def make_workspace_tools(agent_name: str, known: KnownWorkspaces | None = None) 
         space, cursor, find = (space or "").strip(), (cursor or "").strip(), (find or "").strip()
         if cursor and not space:
             return "`cursor` needs `space`: the space whose next page it is."
+        kind, moved = None, None
+        if space or wanted:
+            index, moved = _spaces_of(where)
+            refused = _refused(index, f"read of the workspace {hit['name']}")
+            if refused:
+                return refused
+            if moved is None:
+                return f"Could not read where the workspace {hit['name']} keeps its records, so nothing was read."
+            kind = _object_type(index, space) if space else None
+            if kind and kind["name"] in moved:
+                return _old_copy(kind["name"], moved[kind["name"]])
+        if kind and workspace_rows.is_rows(kind) and not find:
+            return _read_rows(where, hit["name"], kind, wanted, cursor)
         if wanted:
             data = read("aimeat_workspace_read", {**where, "ids": wanted, **({"space": space} if space else {})})
         elif find:
-            data = find_in_workspace(read, hit["organism_id"], hit["ws"], find, space)
+            data = find_in_workspace(read, hit["organism_id"], hit["ws"], find, space, moved)
         else:
             page = {"space": space, "limit": PAGE, **({"cursor": cursor} if cursor else {})} if space else {}
             data = read("aimeat_workspace_read", {**where, **page})
@@ -461,24 +597,71 @@ def make_workspace_tools(agent_name: str, known: KnownWorkspaces | None = None) 
                 note = (
                     f"NOT ALL OPENED: the answer had no room for these. Read them next with ids={', '.join(unopened)}"
                 )
+            old = [i for i in data.get("items") or [] if isinstance(i, dict) and i.get("space") in moved]
+            if old:
+                data = {**data, "items": [i for i in data["items"] if i not in old]}
+                where_now = ", ".join(f"{i.get('id')} with space={moved[i['space']]}" for i in old)
+                note += ("\n" if note else "") + f"NOT SHOWN, because these are old copies: read {where_now}."
+            if data.get("missing"):
+                note += ("\n" if note else "") + (
+                    f"NOT AMONG THE RECORDS: {', '.join(map(str, data['missing']))}. If it is a row, name its `space`."
+                )
         elif find:
             looked = ", ".join(f"{n} {name}" for name, n in data["searched"].items()) or "no records"
             note = f"{data['matches']} record(s) hold all of: {find}. Looked through every record ({looked})."
             if data["matches"] > len(data["records"]):
                 note += f" The newest {len(data['records'])} are shown: add a word or name a `space` to see the others."
             if data["not_searched"]:
-                note += f" Not looked through, because they hold rows: {', '.join(data['not_searched'])}."
+                note += f" Not looked through: {', '.join(data['not_searched'])}."
         else:
             data = {k: v for k, v in data.items() if k != "hint"}  # the node's, for its own tool's arguments
+            lines = []
+            if not space:
+                moved = workspace_rows.moved_spaces(read, hit["organism_id"], hit["ws"], data)
+                if moved is None:
+                    return f"Could not read where the workspace {hit['name']} keeps its records, so nothing was read."
+                data = _without(data, moved)
+                counts = data.get("counts") or {}
+                held = [k["name"] for k in workspace_rows.object_types(data) if workspace_rows.is_rows(k)]
+                full = [f"{n} ({counts[n]})" for n in held if counts.get(n)]
+                if full:
+                    lines.append(f"THESE SPACES HOLD ROWS: {', '.join(full)}. Read one with space=<its name>.")
             left = what_is_left(data)
             if left:
-                note = (
+                lines.append(
                     f"NOT ALL OF IT: {left}. To look something up, call again with find=<words>. For the next "
                     "page of a space, call again with space=<its name> and cursor=<its next_cursor in page.more>."
                 )
+            note = "\n".join(lines)
         return f"{note}\n{json.dumps(data, ensure_ascii=False)}" if note else json.dumps(data, ensure_ascii=False)
 
     return [list_workspaces_tool, read_workspace]
+
+
+def _old_copy(space: str, new: str) -> str:
+    return f"{space!r} is an old copy that nobody opens since this CRM moved to rows. Use the space {new!r} instead."
+
+
+def _without(data: dict, spaces) -> dict:
+    """An index answer without some spaces, so a model is not shown an old copy beside the live one."""
+    if not spaces:
+        return data
+    data = dict(data)
+    for part in ("index", "counts"):
+        if isinstance(data.get(part), dict):
+            data[part] = {k: v for k, v in data[part].items() if k not in spaces}
+    if isinstance(data.get("page"), dict):
+        page = data["page"]
+        data["page"] = {
+            k: {n: x for n, x in v.items() if n not in spaces} if isinstance(v, dict) else v for k, v in page.items()
+        }
+    if isinstance(data.get("manifest"), dict):
+        gone = {k.get("namespace") for k in workspace_rows.object_types(data) if k["name"] in spaces}
+        if isinstance(data.get("schemas"), dict):
+            data["schemas"] = {k: v for k, v in data["schemas"].items() if k not in gone}
+        kept = [k for k in workspace_rows.object_types(data) if k["name"] not in spaces]
+        data["manifest"] = {**data["manifest"], "objectTypes": kept}
+    return data
 
 
 def _refused(answer, what: str) -> str | None:
@@ -543,12 +726,12 @@ def _current(agent_name: str, organism_id: str, ws: str, type_name: str, record_
 
 
 def write_record(agent_name: str, organism_id: str, ws: str, space: str, fields: dict, record_id: str = "") -> dict:
-    """Create or update one record and publish it. Returns {id, space, namespace, created}.
+    """Create or update one record and publish it, or one row. Returns {id, space, namespace, created}.
 
     With `record_id` naming a record that exists, `fields` are merged onto it (a field set to None is
     removed); otherwise the record is created from `fields`, under `record_id` when one is given and under
     a new `<space>-<12 hex>` id when not -- the node makes no id for a record and refuses a write without
-    one (measured on a local node: "A records write needs an id").
+    one (measured on a local node: "A records write needs an id"). A row is live as soon as it is stored.
     Raises WorkspaceWriteError with the node's words when any step is refused.
     """
     if not isinstance(fields, dict) or not fields:
@@ -562,8 +745,9 @@ def write_record(agent_name: str, organism_id: str, ws: str, space: str, fields:
         types = (index.get("manifest") or {}).get("objectTypes") or []
         names = ", ".join(str(o.get("name")) for o in types if isinstance(o, dict))
         raise WorkspaceWriteError(f"Workspace {ws} has no space {space!r}. Its spaces: {names}.")
-    if ot.get("backing") == "rows" or ot.get("mode") == "rows":
-        raise WorkspaceWriteError(f"{space!r} is a row space; append to it with append_workspace_rows.")
+    _refuse_the_wrong_copy(agent_name, organism_id, ws, index, ot)
+    if workspace_rows.is_rows(ot):
+        return _write_row(agent_name, organism_id, ws, index, ot, fields, record_id)
     current = _current(agent_name, organism_id, ws, str(ot.get("name")), record_id) if record_id else None
     value = dict(current or {})
     value.update(fields)
@@ -588,12 +772,72 @@ def write_record(agent_name: str, organism_id: str, ws: str, space: str, fields:
     return {"id": rid, "space": ot.get("name"), "namespace": ot.get("namespace"), "created": current is None}
 
 
+def _refuse_the_wrong_copy(agent_name: str, organism_id: str, ws: str, index, ot: dict) -> None:
+    """Raise when `ot` is the copy of the CRM's records that its apps do not show, or its deals' rows."""
+    namespace = ot.get("namespace")
+    if namespace not in workspace_rows.MOVED and namespace not in workspace_rows.CRM_ROWS:
+        return
+
+    def read(tool: str, payload: dict):
+        return _aimeat_call(agent_name, tool, payload, return_error=True)
+
+    moved = workspace_rows.moved_spaces(read, organism_id, ws, index)
+    if moved is None:
+        raise WorkspaceWriteError("Whether this CRM keeps its records as rows could not be read. Nothing was written.")
+    if ot["name"] in moved:
+        raise WorkspaceWriteError(_old_copy(ot["name"], moved[ot["name"]]))
+    if namespace == workspace_rows.DEALS:
+        raise WorkspaceWriteError("Deals belong to Sales Pipeline: they are made and moved with its own tools.")
+    if namespace in workspace_rows.CRM_ROWS and ot["name"] not in moved.values():
+        raise WorkspaceWriteError(f"This CRM has not moved to rows, so {ot['name']!r} is not in use yet.")
+
+
+def _write_row(agent_name: str, organism_id: str, ws: str, index, ot: dict, fields: dict, row_id: str) -> dict:
+    """`write_record` for a row space: read the row, merge, store it whole."""
+    name, namespace = ot["name"], str(ot.get("namespace"))
+    row_id = row_id or f"{name}-{uuid.uuid4().hex[:12]}"
+    row = _row(agent_name, organism_id, ws, namespace, row_id)
+    current = row["body"] if row else None
+    if current and namespace in workspace_rows.CRM_ROWS and workspace_rows.is_removed(current):
+        raise WorkspaceWriteError(
+            f"{name} {row_id} was removed from the CRM ({current['poistettu']}); it stays removed."
+        )
+    companies = None
+    if namespace in workspace_rows.CRM_ROWS and fields.get("yritys_ref"):
+        where = next(
+            (k["name"] for k in workspace_rows.object_types(index) if k.get("namespace") == "crm.rows.companies"), ""
+        )
+        got = where and workspace_rows.all_rows(lambda t, p: _aimeat_call(agent_name, t, p), organism_id, ws, where)
+        if not got:
+            raise WorkspaceWriteError("The CRM's companies could not be read, so the contact's company is not known.")
+        companies = [b for b in map(workspace_rows.body_of, got[0]) if not workspace_rows.is_removed(b)]
+    schema = (index.get("schemas") or {}).get(namespace)
+    body = workspace_rows.merged_row(namespace, schema, current, fields, row_id, agent_name, companies)
+    when = row.get("occurredAt") if row else workspace_rows.happened_at(body)
+    _append(
+        agent_name, organism_id, ws, name, [{"row_id": row_id, "body": body, **({"occurred_at": when} if when else {})}]
+    )
+    return {"id": row_id, "space": name, "namespace": namespace, "created": current is None}
+
+
 def append_rows(agent_name: str, organism_id: str, ws: str, space: str, rows: list[dict]) -> dict:
     """Append rows to a row space; a row carrying the `row_id` of an existing row replaces it.
 
     Each row is {"body": {...}} with an optional "row_id" and "occurred_at". Returns the node's answer
     ({written, row_ids, pruned}); raises WorkspaceWriteError with the node's words when refused.
     """
+    if space in ("deals", workspace_rows.DEALS):  # the one row space with a keeper of its own
+        index = _aimeat_call(
+            agent_name, "aimeat_workspace_read", {"organism_id": organism_id, "ws": ws}, return_error=True
+        )
+        why = _refused(index, f"read of workspace {ws}")
+        if why:
+            raise WorkspaceWriteError(why)
+        _refuse_the_wrong_copy(agent_name, organism_id, ws, index, _object_type(index, space) or {})
+    return _append(agent_name, organism_id, ws, space, rows)
+
+
+def _append(agent_name: str, organism_id: str, ws: str, space: str, rows: list[dict]) -> dict:
     clean = []
     for i, r in enumerate(rows or []):
         if not isinstance(r, dict) or not isinstance(r.get("body"), dict):
@@ -630,7 +874,7 @@ def make_workspace_write_tools(agent_name: str) -> list:
     def write_workspace_record(
         workspace: str, space: str, fields_json: str, record_id: str = "", organism: str = ""
     ) -> str:
-        """Create or update ONE record in a workspace's record space, and publish it so apps show it.
+        """Create or update ONE record or ONE row in a workspace, and publish it so apps show it.
         `workspace` is named as list_workspaces shows it (e.g. "CADENCE"); `organism` only when two
         organisms have one of that name. `space` is the space's name from its index ("contact", "deal").
         `fields_json` is a JSON object of the fields to set. To UPDATE, pass the record's `record_id` and
@@ -650,9 +894,10 @@ def make_workspace_write_tools(agent_name: str) -> list:
 
     @tool("append_workspace_rows")
     def append_workspace_rows(workspace: str, space: str, rows_json: str, organism: str = "") -> str:
-        """Append rows to a workspace's ROW space (e.g. mail messages). `rows_json` is a JSON list of
+        """Append NEW rows to a workspace's ROW space (e.g. mail messages). `rows_json` is a JSON list of
         {"body": {...}, "row_id": optional, "occurred_at": optional ISO time}. A row whose `row_id`
-        already exists is replaced, which is how a row is updated."""
+        already exists is replaced WHOLE: to change some fields of a row, or to write a CRM's contacts
+        and tasks, use write_workspace_record."""
         hit, why = resolve_workspace(agent_name, workspace, organism, known)
         if hit is None:
             return f"NOT WRITTEN. {why}"

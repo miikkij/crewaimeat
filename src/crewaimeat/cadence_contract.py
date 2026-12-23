@@ -12,6 +12,11 @@ Contract:
   lifecycle: record-push wake -> read the five CRM spaces -> scan() -> per proposal draft/create a
              crm-task, keyed deterministically so re-runs never duplicate.
 
+A CRM THAT HAS MOVED TO ROWS (crewaimeat.workspace_rows; the owner's did on 2026-11-26) is read from its
+row spaces and its tasks are written there. A row has no draft, so in such a CRM both bands write an open
+task; one a person has removed or closed is never written again. A row also wakes nobody: the node pushes
+records only, so there this agent runs on its daily schedule.
+
 Autonomy bands (config/env CADENCE_FOLLOWUP_BAND, default "propose"):
   propose = write the task as a DRAFT only (owner reviews + publishes)
   auto    = write AND publish the task (the workspace publish gate may still force human review)
@@ -31,6 +36,7 @@ import sys
 
 from crewai.tools import tool
 
+from crewaimeat import workspace_rows, workspace_tools
 from crewaimeat.aimeat_crew import _aimeat_call, today_local
 from crewaimeat.contract_workspaces import contract_pairs
 from crewaimeat.workspace_tools import read_workspace_objects
@@ -439,15 +445,24 @@ def _is_stub(it) -> bool:
     return bool(it.get("id")) and not payload
 
 
-def read_all_crm_records(oid: str, wid: str) -> tuple[dict, set[str]] | None:
-    """`({space: [published records]}, the id of every crm-task there)` of the five CRM spaces in
-    (oid, wid), or None (no access, or not readable whole).
+def read_all_crm_records(oid: str, wid: str) -> tuple[dict, set[str], str | None] | None:
+    """`({space: [published records]}, the id of every crm-task there, the row space of the tasks when this
+    CRM has moved to rows)` of the five CRM spaces in (oid, wid), or None (no access, or not readable whole).
 
     THE IDS INCLUDE THE DRAFTS, and the records do not. In the propose band this agent writes drafts
     only, so a check against the published tasks never saw its own work: every start wrote the same 39
     drafts again with new dates, over whatever the owner had changed in them (measured 2026-12-22, the
     drafts were at version 53). They come from the index, where a draft is an entry like any other."""
-    data = read_workspace_objects(_call, oid, wid, spaces=_CRM_SPACES)
+    index = _call("aimeat_workspace_read", {"organism_id": oid, "ws": wid})
+    if not isinstance(index, dict) or not isinstance(index.get("manifest"), dict):
+        return None
+    moved = workspace_rows.moved_spaces(_call, oid, wid, index)
+    if moved is None:
+        print(f"[{AGENT}] whether the CRM {wid} keeps rows could not be read; it is left for the next run")
+        return None
+    if moved:
+        return _read_rows(oid, wid, index, moved)
+    data = read_workspace_objects(_call, oid, wid, spaces=_CRM_SPACES, data=index)
     if not data or data.get("manifest") is None:
         return None
     objects = data.get("objects") or {}
@@ -461,7 +476,30 @@ def read_all_crm_records(oid: str, wid: str) -> tuple[dict, set[str]] | None:
         out[space] = items
     index = data.get("index") if isinstance(data.get("index"), dict) else {}
     task_ids = {str(t["id"]) for t in [*(index.get(TASK) or []), *out[TASK]] if isinstance(t, dict) and t.get("id")}
-    return out, task_ids
+    return out, task_ids, None
+
+
+def _read_rows(oid: str, wid: str, index: dict, moved: dict[str, str]) -> tuple[dict, set[str], str | None] | None:
+    """`read_all_crm_records` for a CRM kept as rows. Removed and archived rows are not read by the scan,
+    and the ids of the tasks have the removed ones too: a task a person took away is not made again."""
+    namespaces = {k["name"]: k.get("namespace") for k in workspace_rows.object_types(index)}
+    out: dict = {}
+    task_ids: set[str] = set()
+    for space in _CRM_SPACES:
+        name = moved.get(space)
+        got = workspace_rows.all_rows(_call, oid, wid, name) if name else None
+        if got is None or not got[1]:
+            print(f"[{AGENT}] the rows of {name or space} in {wid} could not be read whole", file=sys.stderr)
+            return None
+        bodies = [workspace_rows.body_of(r) for r in got[0]]
+        if space == TASK:
+            task_ids = {str(b["id"]) for b in bodies}
+        out[space] = [
+            workspace_rows.as_record(str(namespaces.get(name)), b)
+            for b in bodies
+            if not workspace_rows.is_removed(b) and not b.get("arkistoitu")
+        ]
+    return out, task_ids, moved[TASK]
 
 
 def _resolve_band(band: str | None) -> str:
@@ -497,7 +535,7 @@ def process_cadence_followups(
         found = read_all_crm_records(oid, wid)
         if found is None:
             continue
-        data, existing_task_ids = found
+        data, existing_task_ids, task_rows = found
         for p in scan(data, None, None):
             if created >= max_items:
                 break
@@ -510,6 +548,17 @@ def process_cadence_followups(
                 continue
             _PROCESSED.add(key)
             rec = build_task_from_action(p, luonut=luonut, today=today)
+            if task_rows:
+                try:
+                    workspace_tools.write_record(AGENT, oid, wid, task_rows, rec, rec["id"])
+                except workspace_tools.WorkspaceWriteError as exc:
+                    failed += 1
+                    print(f"[{AGENT}] task {tid} was not written in {wid}: {exc}", file=sys.stderr)
+                    continue
+                created += 1
+                published += 1
+                existing_task_ids.add(tid)
+                continue
             wrote = _call(
                 "aimeat_workspace_write", {"organism_id": oid, "ws": wid, "space": TASK, "id": rec["id"], "value": rec}
             )

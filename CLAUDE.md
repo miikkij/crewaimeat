@@ -105,6 +105,15 @@ status cells, append decisions), so the two sides stay synced without drifting p
   `crewaimeat.workspace_pages` (`whole_index`, `open_records`) reads all of it, checks the list against
   the node's `counts`, and answers None when it is not whole; `read_workspace_objects` and `record_wake`
   go through it. A check for "is it already there" counts the DRAFTS too, in an agent that writes drafts.
+- **The CRM's records are ROWS since 2026-11-26, and its old records are a copy nobody opens
+  (`crewaimeat.workspace_rows`, 2026-12-23).** Sales Pipeline's migration moved CADENCE's contacts,
+  companies, deals, activities, tasks and notes into row spaces (`crm.rows.*`) under the same ids. Six
+  agents went on writing the old spaces for four weeks with no error. `moved_spaces` asks each CRM (its
+  record `config` in `crm.strideconfig`), because the owner's other two CRMs have not moved. Read and write
+  through `workspace_tools`: `write_record` takes a row space too (it reads the row, merges, raises
+  `version`) and refuses the old space with the name of the new one. A deal is never written as a row: it
+  goes through stride-engine's actions, which need `ext:invoke`. **A row has no draft and wakes nobody**
+  (the node pushes records only), so an agent whose work arrives as a row needs a schedule.
 - **"Today's news" is the tool id `news`, never `web` (2026-10-12).** `news_headlines(topic, hours,
   max_items)` reads the publishers' own RSS feeds (`crewaimeat.news_headlines.NEWS_FEEDS`: politiikka,
   kotimaa, paauutiset; Yle, HS, IS, IL) in one call: no query, no search engine. Two node-defined

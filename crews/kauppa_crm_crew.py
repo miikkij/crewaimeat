@@ -8,10 +8,10 @@ price without VAT. The whole decision is code, `crewaimeat.kauppa_crm`; no model
 It never writes to the store and never sends anything to anybody. A sale a person has already seen
 in CADENCE is never written again, so edits made there stay.
 
-Register + approve with exactly the scopes the work needs (read CADENCE, write and publish its
-records), then restart the fleet:
+Register + approve with exactly the scopes the work needs (read CADENCE, write its contacts, hand the
+deals to Sales Pipeline), then restart the fleet:
   npx aimeat@latest connect --url https://aimeat.io --owner <you> --agent kauppa-crm \
-    --mode task-runner --scopes organism:read,memory:write,organism:write
+    --mode task-runner --scopes organism:read,memory:write,organism:write,ext:invoke
 Two store credentials go in this machine's environment (the fleet's .env), never in git:
   KAUPPA_STORE_PAT=<a personal access token of the store account made for this>
   KAUPPA_CRM_FEED_TOKEN=<ext:shop's CRM_FEED_TOKEN>

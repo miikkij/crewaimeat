@@ -28,6 +28,9 @@ class Node:
             return {"organisms": [{"id": "o1", "name": "Koe Oy"}]}
         if tool == "aimeat_workspace_list":
             return {"workspaces": [{"id": "ws-1", "name": "CADENCE"}]}
+        if tool == "aimeat_workspace_rows_read":
+            rows = [{"rowId": i, "updatedAt": "2026-12-20", "body": b} for i, b in self.spaces.get("mail", {}).items()]
+            return {"space": "mail", "rows": rows, "cursor": None}
         assert tool == "aimeat_workspace_read"
         self.reads.append(payload)
         if self.broken and self.broken(payload):
@@ -168,7 +171,7 @@ def test_more_matches_than_are_shown_are_counted(crm):
 def test_no_match_is_said_of_records_that_were_all_read(crm):
     node, read = crm({"contact": contacts(400), "mail": {}})
     out = read(find="Kalle")
-    assert out.startswith("0 record(s)") and "400 contact" in out and "they hold rows: mail" in out
+    assert out.startswith("0 record(s)") and "400 contact" in out and "0 mail" in out
     for broken in (lambda p: "ids" in p, lambda p: "cursor" in p):
         node.broken = broken
         out = read(find="Kalle")

@@ -7,6 +7,12 @@ daemons import the modules at start. `git log` has the measurement behind each e
 ## [Unreleased] — 2026-12-19
 
 ### Added
+- **A CRM that keeps its records as rows is read and written as rows** (2026-12-23). Sales Pipeline moved
+  the owner's CRM into row spaces on 2026-11-26, and six agents went on with the old copy that nobody
+  opens. `read_workspace` now lists, opens and searches rows, `write_workspace_record` changes a row
+  without losing the fields it does not name, and the old copy is refused with the name of the new space.
+  cadence-followup and kauppa-crm follow the CRM; kauppa-crm needs the permission `ext:invoke` to hand a
+  sale to Sales Pipeline. A CRM that has not moved works as before.
 - **A definition can cap how many times a run calls a tool: `tool_limits`** (2026-12-22, the owner's
   approval; spec doc-mxjmoayizfx0 section 12). `"tool_limits": {"web": 5}` counts every call of that tool id
   in the run, whichever agent makes it. At the limit the tool does not run, the agent finishes with what it

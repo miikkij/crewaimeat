@@ -594,10 +594,12 @@ def test_a_space_that_is_not_there_names_the_ones_that_are(ws):
         workspace_tools.write_record("crm", "o", "w", "deals", {"x": 1})
 
 
-def test_a_row_space_is_not_written_as_a_record(ws):
-    ws()
-    with pytest.raises(workspace_tools.WorkspaceWriteError, match="row space"):
-        workspace_tools.write_record("crm", "o", "w", "mailmessage", {"x": 1})
+def test_a_row_space_is_never_written_with_the_record_tools(ws, monkeypatch):
+    n = ws()
+    monkeypatch.setattr(workspace_tools, "_row", lambda *a: None)
+    workspace_tools.write_record("crm", "o", "w", "mailmessage", {"x": 1}, "m-1")
+    assert n.sent("aimeat_workspace_write") == []
+    assert n.sent("aimeat_workspace_rows_append")[0]["rows"] == [{"row_id": "m-1", "body": {"x": 1}}]
 
 
 def test_a_refused_publish_says_the_draft_is_there_but_not_shown(ws):

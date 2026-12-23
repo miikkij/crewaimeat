@@ -58,7 +58,8 @@ relationship or closing deal:
   **closing-soon / stale / no-task deal**
 
 Governed by an **autonomy band** (`CADENCE_FOLLOWUP_BAND`): `propose` (draft only — the owner reviews +
-publishes) or `auto` (write + publish). Deterministic; **it never contacts anyone, sends anything, or
+publishes) or `auto` (write + publish). A CRM that Sales Pipeline has taken over has no drafts: there the
+task is written as an open task, and one you close or remove is never made again. Deterministic; **it never contacts anyone, sends anything, or
 moves a deal — it only creates CRM task records for the owner to action.**
 
 **How to task me:** "run a follow-up pass" — I scan the CRM once and draft any pending follow-ups.
