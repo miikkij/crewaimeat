@@ -4,7 +4,7 @@ The spec the model gets is the one crew-forge's declarative path already uses
 (`forge_json.render_schema_brief`: the shape, the rules the validator enforces, and the tool ids this
 machine can actually run), and every answer goes through `crew_def.validate_crew_doc`. A failed
 attempt's errors are handed back for the next one, and the BEST attempt is kept: an attempt never ends
-worse than one before it (CLAUDE.md, the night of 2026-08-28).
+worse than one before it (CLAUDE.md, "Working on a LIVE fleet").
 
 The person never sees JSON: `summary()` turns a definition into plain sentences, deterministically.
 """

@@ -27,16 +27,11 @@ per-repo handoff doc points at it. Both repo sessions **read AND update** the sp
 status cells, append decisions), so the two sides stay synced without drifting prompts.
 - **Write:** `aimeat_workspace_write(space="plan", value={title, markdown})` → then
   `aimeat_workspace_publish(namespace="docs.plans", id=…)` (a draft is NOT live until published). Workspace
-  tools are on the **plain AIMEAT** MCP surface; access as owner `happydude500001`. (The separate `appdev`
-  surface was removed 2026-08-28 for being in the way — do not go looking for it.)
+  tools are on the **plain AIMEAT** MCP surface; access as owner `happydude500001`.
 - **Reference in a handoff prompt** by organism_id + ws + doc id; a fresh session opens its handoff doc,
-  reads the spec, does the work, updates the spec. Node feature requests for aimeat-protocol also live here.
-- **READ THE DOC IMMEDIATELY BEFORE YOU WRITE IT — `aimeat_workspace_write` on an existing id is a full
-  OVERWRITE, not a merge.** A living spec is living because the OTHER side edits it too: on 2026-08-28 I
-  sent my own local copy as an update and erased aimeat-dev's answers to two open questions, which they
-  then had to merge back by hand. `aimeat_workspace_read(ids=[…])` first, edit THAT text, write, publish —
-  and keep the gap between read and write short. When you only have something to add, add a section rather
-  than resending the whole document; there is nothing to clobber in a paragraph that did not exist before.
+  reads the spec, does the work, updates the spec. A feature request for the platform is a wish in a goal
+  (`wish_add`, see Lifecycle Central above), not a document here.
+- **Amend a living spec with the section tools, not with a full write.** The other side edits the same doc, and `aimeat_workspace_write` on an existing id is a full OVERWRITE, so a stale copy erases their work. `aimeat_workspace_doc_append` adds text (to one `section` when named) and `aimeat_workspace_doc_section_replace` rewrites one section; both leave the rest as it is and are safe against concurrent edits. Both edit the draft, so publish afterwards. When a full write is really needed, `aimeat_workspace_read(ids=[…])` immediately before it and edit THAT text.
 - Entry point today: the **Skills** feature — spec `doc-sdie0se` (+ handoffs `doc-4lqxvl3` crewaimeat,
   `doc-hvgkpju` aimeat-protocol). Keep touches **targeted** — read/write the feature doc at hand, never a
   full sync.
@@ -44,13 +39,12 @@ status cells, append decisions), so the two sides stay synced without drifting p
 ---
 
 ## Conventions
-- Package management: use **uv** (`uv run`, `uv sync`).
-- **A change to `uv.lock` that reaches main is also told to the Security register (2026-12-11).** The
+- Package management: use **uv** (`uv run`, `uv sync`), in a worktree of your own. The main checkout runs the live fleet from its `.venv`, which `uv run` syncs to the lock under the running processes, so there call `.venv/Scripts/python.exe` or `.venv/Scripts/crewaimeat.exe` directly.
+- **A change to `uv.lock` that reaches main is also told to the Security register.** The
   CVE-vahti agent's daily round (`cve_scan` in the tietoturvakartta app) matches advisories against the
   register component `crewaimeat`, NOT against this lock, and nothing updates that component but a hand
-  run of `aimeat-apps/tietoturvakartta/deps-inventory.mjs`. Last run 2026-10-23, it kept filelock, mcp,
-  litellm and pypdf at their old versions for seven weeks, and the vahti reopened the same wishes every
-  morning (the filelock wish was at version 40) until 28 of them were closed by hand. So, in the same
+  run of `aimeat-apps/tietoturvakartta/deps-inventory.mjs`. Until it is refreshed, wishes for CVEs that
+  are already fixed reopen every morning. So, in the same
   session that pushes the lock change: `component_set` on `crewaimeat` with every `name = version` of
   the lock (names lowercased, several versions comma-joined) and each key the lock no longer has set to
   `""`, then `cve_scan` with `dry` first, which marks the fixed rows resolved. A CVE wish for a package
@@ -58,7 +52,7 @@ status cells, append decisions), so the two sides stay synced without drifting p
   "fixed" by changing the lock again. The lasting fix (the app reads the locks itself on each round) is
   wish `wish-tietoturvakartta-komponenttien-versiot-luetaan-lukkotiedosto` in aimeat-apps.
 - **The npm `aimeat` connector is ALWAYS npm latest** (owner's rule, 2026-09-18 — releases land almost
-  daily). `uv run crewaimeat connector` shows npm latest / installed / repo pin. The repo pin
+  daily). `.venv/Scripts/crewaimeat.exe connector` shows npm latest / installed / repo pin. The repo pin
   (`forge.AIMEAT_CONNECTOR`) is bumped with `--bump-pin` in the same session that notices it is behind;
   the pre-commit hook refuses a commit until it is. The machine's global install is upgraded by
   `start_fleet` (`--install`) BEFORE the serve daemon starts — never `npm i -g aimeat` by hand under a
@@ -67,7 +61,8 @@ status cells, append decisions), so the two sides stay synced without drifting p
 - **A release, or the question whether something is up to date, starts from `skills/crewaimeat-release/`**
   (owner's order, 2026-12-22: the desktop app showed connector 4.7.0 when 4.9.0 was out). Its
   `scripts/release_check.py` compares every shipped part with its newest release in five seconds; a
-  release goes out from `0 to do`. The tag and the publish stay the owner's.
+  release goes out from `0 to do`. The full test run for the release commit is section 4 of that skill. The
+  tag and the publish stay the owner's.
 - **aimeat-agency connects the COMPUTER first (2.2.0, 2026-12-22).** One approval makes the connection
   `agency-<computer>-<xxxx>` (mode interactive, `agent:write`), which does no work: the node hands it the
   keys of agents approved for that computer, and the app asks everything as it (`computer.asker`). The
@@ -77,16 +72,14 @@ status cells, append decisions), so the two sides stay synced without drifting p
   reach the node through the connector's local pass-through, which reads it as its own.
 - **Connector home is per-repo** (`aimeat-crewai>=0.6.0`): the home holding `serve.json`, tokens, agent
   configs is `AIMEAT_HOME` (env wins) → else `<cwd>/.aimeat`. The fleet **pins `AIMEAT_HOME=<repo>/.aimeat`**
-  in every entrypoint (`start_fleet.ps1`/`serve_watchdog.ps1`/`watchdog.ps1` → inherited by crew-forge →
-  every detached crew), so all processes share ONE serve.json regardless of cwd — isolated from other
+  in every entrypoint (`start_fleet.ps1`/`serve_watchdog.ps1`/`spawner_watchdog.ps1`/`start_host.ps1`), so
+  all processes share ONE serve.json regardless of cwd — isolated from other
   projects' fleets (no global `~/.aimeat` collision). Resolve it via `crewaimeat._home.aimeat_home()`,
   never re-derive the path. `.aimeat/` is gitignored (it holds tokens).
-- **Every call to the serve daemon carries its secret** (`aimeat-crewai>=0.29.0`). The daemon writes a
-  new one into `serve.json` (schema 3) at every start and expects `Authorization: Bearer <secret>`.
-  aimeat 3.19.x still admits a caller without it and names it once per start in `.aimeat/serve.log`;
-  **aimeat 3.20.0 refuses it with 401**. A crew gets it for free through `_serve_api()`; code that builds
-  its own request to the daemon adds `serve_auth_headers(doc)` (or, where crewai must not be imported,
-  `spawn_state.serve_auth_headers`). A new `/local/` call without it is a 3.20.0 outage waiting.
+- **Every call to the serve daemon carries its secret.** The daemon writes a new one into `serve.json` at
+  every start and answers 401 to a call without `Authorization: Bearer <secret>`. A crew gets it for free
+  through `_serve_api()`; code that builds its own request to the daemon adds `serve_auth_headers(doc)`
+  (or, where crewai must not be imported, `spawn_state.serve_auth_headers`).
 - **`aimeat_workspace_read` without `ids` answers TITLES ONLY** (`index`, per space `{id, title,
   published, has_draft}`); there is no `objects` and no `drafts` in it since aimeat-protocol
   6fc3ef4d5 (2026-10-06). Values come with `ids`: `items: [{space, id, value, draft?}]` and
@@ -116,12 +109,10 @@ status cells, append decisions), so the two sides stay synced without drifting p
   (the node pushes records only), so an agent whose work arrives as a row needs a schedule.
 - **"Today's news" is the tool id `news`, never `web` (2026-10-12).** `news_headlines(topic, hours,
   max_items)` reads the publishers' own RSS feeds (`crewaimeat.news_headlines.NEWS_FEEDS`: politiikka,
-  kotimaa, paauutiset; Yle, HS, IS, IL) in one call: no query, no search engine. Two node-defined
-  agents asked the web search for the day's news and failed twice in one afternoon: first the model
-  wrote the date into the query (no headline contains it), then the machine's SearXNG was blocked by
-  its sources after about a hundred queries in an hour (Google News and Startpage CAPTCHA), every
-  query came back empty, the agent searched to its iteration limit and the 18:00 task failed. A feed
-  that did not answer starts the tool's answer with `[news] NOT READ`, which is a fault and never
+  kotimaa, paauutiset; Yle, HS, IS, IL) in one call: no query, no search engine. A web search fails at
+  this: the model writes the date into the query, which no headline contains, and about a hundred
+  queries in an hour get the machine's SearXNG blocked by its sources, so every query comes back
+  empty. A feed that did not answer starts the tool's answer with `[news] NOT READ`, which is a fault and never
   "no news today". Add a feed only after measuring that it answers with dated items. And a tool's
   rate of use is part of a fix: a prompt that says "run all of these searches" is a load on a
   shared engine that every other crew on the machine uses too. How to DESIGN a definition (which
@@ -326,16 +317,15 @@ status cells, append decisions), so the two sides stay synced without drifting p
   page; it is the machine's environment, which a definition, a page and a model cannot set.
   The tool is offered in `crew.menu`, and the feature `browser_domains` announced, only on a computer
   that has a Chromium (`runtime_features.browser_installed`, read from the disk; the playwright
-  package comes with the install, the Chromium is `uv run playwright install chromium`).
+  package comes with the install, the Chromium is `.venv/Scripts/python.exe -m playwright install chromium`).
 - **The crew file is the ONE source for what an agent is.** Beside `build_domain`, a crew declares at
   module level: `LLM_PROFILE` (which `llm_providers.json` profile routes it), `TAGS` (the node's charset,
   `[a-z0-9._:-]`), `CAPABILITIES` ({technical: [{name,type}] OBJECTS, domain: [str], languages: [str]}),
   `OFFERS` (a list), `SKILLS`, and optionally `MODE` (the agent mode registration asks for; default
   `task-runner`, which every crew here is). A JSON crew states the same keys in its `crew_defs/*.json` doc.
   `crewaimeat.agent_manifest` reads them STATICALLY (ast, never by importing); `fleet_identity`,
-  `offers` and the routing map are DERIVED. This replaced three central lists that nothing required
-  you to update — which is how 13 crews ended up with no identity, 13 with no offer and 20 with no
-  routing decision (audit 2026-08-22). Never re-add an agent to a central list; put it in the crew.
+  `offers` and the routing map are DERIVED. Never re-add an agent to a central list; put it in the crew:
+  nothing makes anyone update a list, so crews end up with no identity, no offer or no routing.
 - **Agent, or AIMEAT-side tool? The default is a TOOL.** Build a crewaimeat AGENT only when at least
   one is TRUE: (1) it acts without being called — a schedule, a record/DM trigger, or it orchestrates
   other agents; (2) it PLANS ITS OWN STEPS — an open loop where the next action depends on the real
@@ -410,16 +400,11 @@ status cells, append decisions), so the two sides stay synced without drifting p
   completion regardless; it is proposed deterministically (`_propose_deterministically`). An
   interactive agent's task waits at `queued` for a PERSON, and that plan is what they read when they
   decide — it keeps the model. (2) **Parameters arrive as STRUCTURE, not as a sentence.** If a
-  schedule knows the date and the edition, it writes them into the task machine-readably.
-  `news-fetcher` spends a whole crew run deducing `date` and `edition` from a Finnish sentence in
-  order to make one deterministic tool call — that is a very expensive argument parser, and it can
-  also get the date wrong. (3) **A crew that never calls the model must not pay for one.** If
-  `build_domain` is one Agent wrapping one tool call, the work is a TOOL and belongs on the
-  deterministic path. `workflow_inspector.py` contains no model call at all, yet the agent burned
-  $0.56 and 1.39M tokens in 30 days on the wrapper around it. For scale: the whole fleet spent $22.92
-  over 30 days, 59% of it on the writing that is genuinely the model's job. The point of this rule is
-  NOT the money — it is that a model on top of deterministic work is also slower, less reliable, and
-  free to invent a wrong date. The failed front page of 2026-09-04 was exactly that.
+  schedule knows the date and the edition, it writes them into the task machine-readably. A model that
+  reads them out of a sentence is an expensive argument parser that can get the date wrong. (3) **A crew
+  that never calls the model must not pay for one.** If `build_domain` is one Agent wrapping one tool
+  call, the work is a TOOL and belongs on the deterministic path: besides its cost, a model on top of
+  deterministic work is slower, less reliable, and free to invent a wrong date.
   **The deterministic seam:** the daemon's `_dispatch` only ever does `builder(task, liaison).kickoff()`,
   so ANY object with `kickoff()` satisfies it — `_DeterministicPhase`, no agent, no tokens. Never build
   an Agent on a real model to say "ok" (the old `_make_noop_crew` and the liaison's "done" finalize task
@@ -485,46 +470,15 @@ status cells, append decisions), so the two sides stay synced without drifting p
 
 ---
 
-## Working on a LIVE fleet — the night of 2026-08-28, written down so it is not repeated
+## Working on a LIVE fleet
 
-One 404 on a retired model became: a reasoning model at the head of every profile, truncated JSON,
-empty replies, a 35-minute run, and finally every call on every endpoint refused at once with the
-fleet crash-looping. Root cause of the whole chain: **an obstacle in front of the task was treated as
-part of the task.** Five rules came out of it.
+- **When something blocks you and it is not yours to change, report it and stop.** A dead model id, a missing permission, a config that belongs to the owner: say what is blocking and what it would take. Working around it turns one agent's check into a fleet-wide change nobody approved.
+- **Never edit shared files in increments where a running fleet can load them.** A restart or a new worker loads whatever is on disk, so a half-finished `llm.py`, `aimeat_crew.py`, `llm_providers.json` or workflow definition breaks every agent at once. Finish the change and run the tests first, and only then let it exist where the fleet loads from.
+- **Inference is not measurement.** Read the actual field (`finish_reason`, `completion_tokens_details`, the agent's real `mode`) before forming a theory: an empty reply and a truncated one are different faults. **A subagent's report is a claim, not evidence**; verify it against the node before acting on it.
+- **Fix the cause, not the shape of the symptom.** Splitting a prompt does not cure a reply that a cap cut off. Measure before restructuring.
+- **A retry must never end worse than its best attempt, and written beats empty.** Keep the best attempt so far. When ranking attempts, compare which fields are filled first and only then the violation count, because a missing field violates once exactly like a written one that bends a rule.
 
-- **When something blocks you and it is not yours to change, REPORT it — do not remove it.** A dead
-  model id, a missing permission, a config that belongs to the owner: say what is blocking, what it
-  would take, and stop. Removing the blocker to keep going is how a one-agent verification turned
-  into a fleet-wide routing change nobody approved. (See the two rules above on `max_tokens` and on
-  who chooses the model.)
-- **NEVER edit shared infrastructure in increments while a fleet can restart.** The committed code
-  was correct both times; the WORKING TREE between edits was not, and a restart loaded exactly that
-  half-finished version — `llm.py` sending the whole context window as `max_tokens`, so every
-  endpoint 400ed, the chain fell through to a local Ollama that was not running, and news-fetcher
-  and space-weather-writer crash-looped. Finish the change, run the tests, and only then let it
-  exist on disk in a state something can load. `llm.py`, `aimeat_crew.py`, `llm_providers.json` and
-  the workflow definitions are all shared: a mistake there is not one agent's, it is 53.
-- **Inference is not measurement — not mine, and not another agent's.** I called an empty reply "the
-  same truncation" (it was `finish='length'` with `content=0`, a different fault), and
-  `workflow-inspector` filed a confident report blaming `interactive` mode when the node showed
-  `task-runner`. Read the actual field — `finish_reason`, `completion_tokens_details`, the agent's
-  real `mode` — before forming a theory. **A subagent's report is a claim, not evidence**; verify it
-  against the node before acting on it.
-- **Fix the cause, not the shape of the symptom.** A truncating response was answered by splitting
-  one prompt into three passes. The split was worth keeping (a failed call now costs one clip, not
-  the run) but it was chosen for the wrong reason: the cause was a cap, and one measurement would
-  have shown that before the restructuring.
-- **A retry must never end worse than its best attempt, and WRITTEN beats EMPTY.** Attempt 2 produced
-  a complete result one word over a limit; attempt 3 returned prose and overwrote it with `None`,
-  failing a run whose work was already in hand. And when ranking attempts, a MISSING field violates
-  once exactly like a written one that bends a rule — compare what is filled first, only then the
-  violation count, or the loop keeps nothing over something a person could fix in five seconds.
-
-**Every workflow step needs `retry`.** A step without one is a single transient failure away from
-being permanently red, and a red step takes everything that waits on it down too: on 2026-08-28
-`space-weather` hit one connection error, and `editorial` — which waits on it — was skipped, so the
-edition shipped with 21 articles and no front page. `write-a`/`write-b`/`editorial` had retries;
-`fetch`/`space-weather`/`features` did not. All six do now, in `workflow_spec.py` AND on the node.
+**Every workflow step needs `retry`**, in `workflow_spec.py` and on the node. A step without one is a single transient failure away from being red, and every step that waits on it is then skipped.
 
 ---
 
@@ -532,7 +486,7 @@ edition shipped with 21 articles and no front page. `write-a`/`write-b`/`editori
 - The fleet host **auto-discovers every `crews/*_crew.py`** (that has a `run()`) — no roster to edit.
   A leading underscore parks a crew: `crews/_foo_crew.py` is skipped (`forge._crew_files`, why the
   `_aimeat_*` crews are dormant). So "add a crew file" ≠ "agent is live".
-- One command makes it live: `uv run crewaimeat add <name>` (`crewaimeat.add_agent`, 2026-12-22). It counts
+- One command makes it live: `.venv/Scripts/crewaimeat.exe add <name>` (`crewaimeat.add_agent`, 2026-12-22). It counts
   the permissions from the crew file (`TOOLS`; a file that names none is refused, never guessed), proposes
   the agent with `crew_file: true` through an agent already connected here, prints the address where the
   OWNER approves it and waits until the running connector has taken it on: no restart. A word the proposer
@@ -605,11 +559,10 @@ edition shipped with 21 articles and no front page. `write-a`/`write-b`/`editori
   read in between. `stopped` is only READ here — to say it once in the log and to skip the spawner's
   backlog poll. Do not end a daemon because its agent is stopped; `stop_event` is for LEAVING.
 - **`task-runner` mode is load-bearing, not boilerplate — and the OWNER sets it on the node.**
-  The owner decides it in one of two places: at registration, where connector 3.x accepts
-  `connect … --mode task-runner` again and the owner approves the mode in the same device-auth consent
-  (measured 2026-09-18 on 3.17.0; it was removed in v1.33 and came back), or later on the agent's page.
-  The runtime never writes the mode: `aimeat_agent_mode_set` left the start path on 2026-09-02, because stamping
-  it on every start silently overwrote `coordinator` modes an owner had set on purpose.
+  The owner decides it in one of two places: at registration, with `connect … --mode task-runner` (the
+  owner approves the mode in the same device-auth consent), or later on the agent's page. The runtime
+  never writes the mode, because stamping it on every start would overwrite a mode an owner had set on
+  purpose.
   `CrewSpec.mode` is a DECLARATION only (`None` derives `task-runner` for almost every crewaimeat
   crew); a new agent defaults to `interactive` on the node until its owner changes it. A task is
   auto-activated ONLY when the agent's mode is
@@ -630,9 +583,10 @@ edition shipped with 21 articles and no front page. `write-a`/`write-b`/`editori
   ONLY while the agent is attached / running in-fleet.** Off-fleet (a bare `uv run … -c` one-liner, a
   background loop) those reads fail quietly — `manifest=null`, empty lists — which is exactly what the
   some-listener / mroom code means by "works once attached". Run cross-organism reads in-fleet.
-- **Restart the fleet** after changing a crew's declaration (`TAGS`/`CAPABILITIES`/`LLM_PROFILE`/
-  `OFFERS`), the providers file, or after adopting a new contract — none of it takes hold until
-  re-attach. **Offers reach the node at the spawner's start** (2026-10-16): it hands every crew-file
+- **Tell the owner a fleet restart is needed** after changing a crew's declaration
+  (`TAGS`/`CAPABILITIES`/`LLM_PROFILE`/`OFFERS`), the providers file, or after adopting a new contract:
+  none of it takes hold until re-attach, and the owner is the one who restarts the fleet.
+  **Offers reach the node at the spawner's start** (2026-10-16): it hands every crew-file
   agent it serves to one short process, `python -m crewaimeat.offers --publish-changed <agents>`
   (output in `.aimeat/spawn/logs/offers-<time>.log`), which publishes an agent's offers only when the
   node's copy is missing or differs from the crew file, sample excerpts aside; no worker starts, and
