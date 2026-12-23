@@ -12,6 +12,8 @@ Layer 2 — the morning report (07:00 Europe/Helsinki):
   (activity delta across the crewaimeat organism + the SOME radar + a day-brightening image via
   SearXNG/vision) and writes it as a `mail-request` record (id = morning-<date>) — which the same
   pass then sends. Dedup = the record's existence (restart-safe, canon rule 5).
+  Two sections come from data products on the node, with no model: changed travel warning levels and
+  new Competitor Watch observations (morning_data.py). The second one is in the mail only.
 
 SMTP env (.env): AIMEAT_SMTP_HOST / _PORT / _USER / _PASS / _FROM + AIMEAT_MAIL_TO (allowlist).
 
@@ -42,6 +44,7 @@ from zoneinfo import ZoneInfo
 from aimeat_crewai.provenance import HumanInvolvement, Level, Method, declare, source
 from crewai.tools import tool
 
+from crewaimeat import morning_data
 from crewaimeat.aimeat_crew import _aimeat_call, today_local
 from crewaimeat.contract_workspaces import contract_pairs
 from crewaimeat.engagements import engaged_pairs
@@ -683,6 +686,25 @@ def _extra_sections(now: datetime.datetime) -> str:
     return "\n".join(parts)
 
 
+def _data_sections(now: datetime.datetime) -> list[morning_data.Section]:
+    """The sections read from data products (morning_data), compared with what the last report showed."""
+    got = _call("aimeat_memory_read", {"key": morning_data.SEEN_KEY})
+    seen = got.get("value") if isinstance(got, dict) else None
+    return morning_data.sections(lambda method, path: _aimeat_request(AGENT, method, path), seen, now)
+
+
+def _remember_data(sections: list[morning_data.Section]) -> None:
+    """Keep what this report showed, so the next one tells only what came after it."""
+    new = {k: v for s in sections for k, v in s.seen.items()}
+    if not new:
+        return
+    got = _call("aimeat_memory_read", {"key": morning_data.SEEN_KEY})
+    old = got.get("value") if isinstance(got, dict) else None
+    value = {**(old if isinstance(old, dict) else {}), **new}
+    if not _call("aimeat_memory_write", {"key": morning_data.SEEN_KEY, "value": value, "visibility": "private"}):
+        print(f"[{AGENT}] {morning_data.SEEN_KEY} not saved: the next report repeats these rows", file=sys.stderr)
+
+
 def morning_report_due(now: datetime.datetime | None = None) -> bool:
     """True inside the 07:00-07:30 Europe/Helsinki window when today's report record is absent."""
     now = now or datetime.datetime.now(_TZ)
@@ -730,19 +752,22 @@ def build_morning_report() -> dict:
         print(f"[{AGENT}] pulse unavailable ({exc!r}) — analysis falls back to events only", file=sys.stderr)
         pulse = None
     extra = _extra_sections(now)
+    data = _data_sections(now)
     # The image is searched and picked by a vision model, so it is fetched only where the mail can carry
     # it: the node's road sends text. A half set-up SMTP is answered by send_mail below.
     try:
         smtp = mail_road() == "smtp"
     except RuntimeError:
         smtp = False
-    body = (
+    top = (
         f"# Huomenta! ☀️ {now.strftime('%A %d.%m.%Y')}\n\n"
         + _activity_section(now)
         + "\n"
         + _insights_section(events, radar, pulse)
         + "\n"
-        + (extra + "\n" if extra else "")
+    )
+    rest = (
+        (extra + "\n" if extra else "")
         + _radar_section(radar)
         + "\n"
         + _grok_section(now.date().isoformat())
@@ -750,6 +775,10 @@ def build_morning_report() -> dict:
         + _competitor_section()
         + ("\n*— postman · crewaimeat · kuva: SearXNG + qwen-vl*" if smtp else "\n*— postman · crewaimeat*")
     )
+    body = top + "".join(s.markdown + "\n" for s in data) + rest
+    # The record goes to another organism's workspace and the mirror below is public, so both leave out
+    # a section whose data only its own organism may read (morning_data.Section.shareable).
+    shared_body = top + "".join(s.markdown + "\n" for s in data if s.shareable) + rest
     subject = f"Aamuraportti · {now.date().isoformat()} {_SUBJECT_TOKEN.format(date=now.date().isoformat())}"
     img = _day_image() if smtp else None
     img_note = "" if smtp else " (sent through the node, without the day image)"
@@ -759,11 +788,13 @@ def build_morning_report() -> dict:
         err = send_mail(subject, body)
         if smtp:
             img_note = " (no day image found)"
+    if not err:
+        _remember_data(data)
     # The record IS the audit trail + the once-per-day dedup — written done/failed after the send.
     rec = {
         "id": rid,
         "subject": subject,
-        "body_md": body[:6000],
+        "body_md": shared_body[:6000],
         "requested_by": "postman/morning",
         "status": "failed" if err else "done",
         **({"error": err[:300]} if err else {}),
@@ -785,7 +816,7 @@ def build_morning_report() -> dict:
         value = {
             "date": now.date().isoformat(),
             "subject": subject,
-            "body_md": body,
+            "body_md": shared_body,
             "radar": radar,
             "pulse": pulse,  # the measured numbers, so a reader can check the prose against them
         }
