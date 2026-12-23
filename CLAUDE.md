@@ -552,6 +552,11 @@ status cells, append decisions), so the two sides stay synced without drifting p
   owners' rows with `carried_here` on EVERY read, also the read that raises `RosterUnreadable`.
   Raised uncut (2026-10-12, one of two owners deactivated), the other owner's agents on a second
   connector joined this roster and were refused a park every 11 s.
+- **The fleet host waits for a roster it could not read (2026-12-23).** The serve daemon answers before its
+  tunnel is up, so the first read of a start can be a 502. Taken for "no spawn agents", it put every spawn
+  agent in a host thread until the next restart, and each wake's worker stood down on the lock.
+  `fleet_host._spawn_roster` asks again for up to `_ROSTER_WAIT_S` (120 s) and says so in one line; only past
+  that do the crews run as threads, with `spawn roster NOT READ` in the host's log.
 - **A STOPPED agent stays where it is (2026-10-11).** The owner stops and starts an agent on the node
   (`POST /v1/agents/{name}/stop|start`); the roster rows carry `stopped`. The node gives a stopped
   agent no new work and no wake, so the runtimes hold nothing back themselves: the spawner keeps its

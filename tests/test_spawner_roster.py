@@ -210,10 +210,10 @@ def test_the_roster_asks_once_per_owner_because_the_listing_is_owner_scoped(monk
         return _Resp([{"name": "burst", "gaii": f"burst#{owner}@{NODE}", "owner": owner, "run_mode": "spawn"}])
 
     monkeypatch.setattr(requests, "get", _get)
-    agents, note = spawner.node_spawn_agents()
+    agents, notes, _ = spawner.read_node_roster()
     assert sorted(seen) == [f"bot#alice@{NODE}", f"bot#bob@{NODE}"], "one call per owner, not one in total"
     assert agents == [f"burst#alice@{NODE}", f"burst#bob@{NODE}"]
-    assert note is None
+    assert notes == []
 
 
 def test_the_roster_is_gaiis_not_names(monkeypatch, tmp_path):
@@ -230,7 +230,7 @@ def test_the_roster_is_gaiis_not_names(monkeypatch, tmp_path):
         "get",
         lambda *a, **k: _Resp([{"name": "concierge", "gaii": f"concierge#alice@{NODE}", "run_mode": "spawn"}]),
     )
-    agents, _ = spawner.node_spawn_agents()
+    agents, _, _ = spawner.read_node_roster()
     assert agents == [f"concierge#alice@{NODE}"], "the identity is the GAII, never the bare name"
 
 
@@ -250,7 +250,7 @@ def test_the_roster_read_asks_the_node_to_filter(monkeypatch, tmp_path):
         return _Resp([{"name": "burst", "gaii": f"burst#alice@{NODE}", "run_mode": "spawn"}])
 
     monkeypatch.setattr(requests, "get", _get)
-    spawner.node_spawn_agents()
+    spawner.read_node_roster()
     assert seen["params"] == {"run_mode": "spawn"}, "the node must do the filtering, not us"
     assert seen["url"].endswith("/v1/agents")
 
@@ -265,9 +265,9 @@ def test_an_ignored_filter_serves_nothing_extra_rather_than_the_whole_fleet(monk
 
     _serve(tmp_path, [{"agent": "bot", "gaii": f"bot#alice@{NODE}", "owner": "alice"}])
     monkeypatch.setattr(requests, "get", lambda *a, **k: _Resp([{"name": "x", "mode": "task-runner"}]))
-    agents, note = spawner.node_spawn_agents()
+    agents, notes, _ = spawner.read_node_roster()
     assert agents == []
-    assert note and "run_mode=spawn" in note
+    assert notes and "run_mode=spawn" in notes[0]
 
 
 def test_an_unreachable_node_leaves_the_local_crews_serving(monkeypatch, tmp_path):
@@ -282,9 +282,9 @@ def test_an_unreachable_node_leaves_the_local_crews_serving(monkeypatch, tmp_pat
         raise OSError("connection refused")
 
     monkeypatch.setattr(requests, "get", _boom)
-    agents, note = spawner.node_spawn_agents()
+    agents, notes, _ = spawner.read_node_roster()
     assert agents == []
-    assert note and "unreadable" in note
+    assert notes and "unreadable" in notes[0]
 
 
 def _daemon_holds(monkeypatch, *identities, refused=()):
@@ -870,10 +870,10 @@ def test_the_fleet_host_skips_exactly_what_the_spawner_serves(monkeypatch, tmp_p
     monkeypatch.setenv("AIMEAT_HOME", str(tmp_path))
     agent_manifest.all_manifests(root, refresh=True)
 
-    monkeypatch.setattr("crewaimeat.spawner.node_spawn_agents", lambda: ([], None))
+    monkeypatch.setattr("crewaimeat.spawner.read_node_roster", lambda: ([], [], set()))
     assert fleet_host._spawn_mode_files() == set(), "nothing on the node -> the host runs it"
 
-    monkeypatch.setattr("crewaimeat.spawner.node_spawn_agents", lambda: ([f"mine#alice@{NODE}"], None))
+    monkeypatch.setattr("crewaimeat.spawner.read_node_roster", lambda: ([f"mine#alice@{NODE}"], [], set()))
     # The crew file is `demo_crew.py`; the AGENT it declares is `mine`. The node names AGENTS, so the
     # match is by agent name and the filename is beside the point.
     assert fleet_host._spawn_mode_files() == {(root / "crews" / "demo_crew.py").resolve()}
@@ -1101,19 +1101,6 @@ def test_a_body_of_the_wrong_shape_says_what_came_back(monkeypatch, tmp_path):
         monkeypatch.setattr(requests, "get", lambda *a, _b=body, **k: _Status(200, _b))
         _, notes, unreadable = spawner.read_node_roster()
         assert unreadable == {"alice"} and word in notes[0], (body, notes)
-
-
-def test_the_fleet_host_still_reads_an_unreadable_node_as_empty(monkeypatch, tmp_path):
-    """fleet_host keeps every crew as a thread when the node cannot be asked — that contract is unchanged."""
-    monkeypatch.setenv("AIMEAT_HOME", str(tmp_path))
-    import requests
-
-    from crewaimeat import spawner
-
-    _serve(tmp_path, [{"agent": "bot", "gaii": f"bot#alice@{NODE}", "owner": "alice"}])
-    monkeypatch.setattr(requests, "get", lambda *a, **k: _Status(500, {"ok": False}))
-    agents, note = spawner.node_spawn_agents()
-    assert agents == [] and note and "unreadable" in note
 
 
 def test_an_unreadable_node_retires_nobody(monkeypatch, tmp_path):

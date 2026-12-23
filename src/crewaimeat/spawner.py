@@ -1756,17 +1756,6 @@ def _join_notes(notes: list[str], agents: list[str]) -> str | None:
     return "; ".join(notes) + " — local crews only" if notes and not agents else ("; ".join(notes) or None)
 
 
-def node_spawn_agents() -> tuple[list[str], str | None]:
-    """Agents the NODE says are spawn-mode, as GAIIs. Returns (agents, note) — a reason, not a crash.
-
-    The fleet host reads this shape: an unreadable node is an empty list plus a note, so every crew
-    stays a thread. The spawner must NOT read it that way — it uses `read_node_roster`, which also
-    says whose read failed.
-    """
-    agents, notes, _unreadable = read_node_roster()
-    return agents, _join_notes(notes, agents)
-
-
 def read_node_roster(run_mode: str = agent_manifest.RUN_SPAWN) -> tuple[list[str], list[str], set[str]]:
     """`(agents, notes, unreadable_owners)` — the roster, and WHO could not be asked. The answer of a
     read that reached the node is a `RosterRead`, which also says where the node places each agent.
@@ -2321,8 +2310,8 @@ def discover_agents(root: Path) -> list[str]:
     not academic — the repo's own demo crew would have been served as if the owner had asked for it.
 
     `fleet_host` reads the SAME source to decide which crews it must not thread, so the two runtimes
-    cannot both claim an agent. When the node cannot be asked, this is empty and every crew stays a
-    fleet thread: work still happens, in the other half, which is the safe direction to fail.
+    cannot both claim an agent. When the node cannot be asked, this raises `RosterUnreadable`; the
+    host asks again for a bounded time at its start, and past that runs every crew as a thread.
     """
     read = read_node_roster()
     node, notes, unreadable = read

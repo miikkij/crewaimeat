@@ -82,6 +82,13 @@ _ROSTER_INTERVAL_S = 30.0
 # thread ended because a spawn worker still held its lock is the exception: that clears by itself in
 # the time one run takes, so it is tried again at the next roster read.
 _READMIT_S = 600.0
+# At start, how long an unreadable spawn roster is asked for again before the host decides without it,
+# and how often. The serve daemon answers before its tunnel is up: with 62 identities it took 13 s to
+# attach them all (serve.log, 2026-09-07), and until then a node read is a 502. The wait is generous
+# because the decision is not taken back while the host runs, and a start that can be answered at
+# once waits for nothing.
+_ROSTER_WAIT_S = 120.0
+_ROSTER_RETRY_S = 3.0
 
 # Status file the host heartbeats so the TUI (fleet_state) can SEE agents that run as threads here
 # rather than as separate processes. Lives next to the lock dir; the TUI treats it as stale (host
@@ -128,6 +135,58 @@ def _load_module(path: Path):
     return mod
 
 
+def _can_still_answer(unreadable: set[str]) -> bool:
+    """Whether asking again can change an unreadable roster. No in two cases, and waiting would only
+    delay the start: "*" (this home has no serve daemon, or one that carries no agents), and an owner
+    whose every agent here holds a credential the node has refused, for whom no call is made at all.
+    """
+    from crewaimeat.spawner import _owner_callers, _serve_doc
+
+    if "*" in unreadable:
+        return False
+    callers = _owner_callers(_serve_doc())
+    return any(callers.get(owner) for owner in unreadable)
+
+
+def _spawn_roster() -> list[str]:
+    """The agents the node lists as run_mode=spawn, asked again while the node cannot be read.
+
+    AN UNREADABLE ROSTER IS NOT AN EMPTY ONE. Taken for one (measured 2026-12-23), a 502 one second
+    after the serve daemon started put every spawn agent in a thread here for the host's whole life.
+    The spawner read the roster 30 s later and parked the same agents, so each wake started a worker
+    that stood down on the lock this process held.
+
+    Past `_ROSTER_WAIT_S` the answer is what the owners that could be read listed; the crews of the
+    rest run as threads. Work then still happens, which is why the host does not wait for ever.
+    """
+    from crewaimeat.spawner import read_node_roster
+
+    began = time.monotonic()
+    waited = False
+    while True:
+        agents, notes, unreadable = read_node_roster()
+        if not unreadable:
+            if waited:
+                print(f"[host] spawn roster read after {time.monotonic() - began:.0f} s", file=sys.stderr)
+            return agents
+        why = "; ".join(notes) or ", ".join(sorted(unreadable))
+        if not _can_still_answer(unreadable) or time.monotonic() - began >= _ROSTER_WAIT_S:
+            print(
+                f"[host] spawn roster NOT READ ({why}); every crew the node did not name as spawn runs here "
+                "as a thread until the host is restarted",
+                file=sys.stderr,
+            )
+            return agents
+        if not waited:
+            waited = True
+            print(
+                f"[host] waiting for the node to say which agents are the spawner's ({why}); asking again "
+                f"every {_ROSTER_RETRY_S:.0f} s, for {_ROSTER_WAIT_S:.0f} s at most",
+                file=sys.stderr,
+            )
+        time.sleep(_ROSTER_RETRY_S)
+
+
 def _spawn_mode_files() -> set[Path]:
     """Crew files the SPAWNER owns, so the host does not thread them too.
 
@@ -142,11 +201,9 @@ def _spawn_mode_files() -> set[Path]:
         # THE NODE DECIDES, and the spawner reads the same answer — otherwise the two runtimes can
         # disagree about who owns an agent. A crew file's RUN_MODE is only a request: a crew that
         # asks for spawn while the node does not list it as spawn is served by NOBODY if we skip it
-        # here, so it stays a thread. When the node cannot be asked the set is empty and every crew
-        # runs here, which is the safe direction — the spawner's roster is empty in exactly that case.
-        from crewaimeat.spawner import node_spawn_agents
-
-        node_spawn = {agent_manifest.agent_local_name(a) for a in node_spawn_agents()[0]}
+        # here, so it stays a thread. A node that cannot be asked is asked again for a while first
+        # (`_spawn_roster`); only then does every crew run here, so that work still happens.
+        node_spawn = {agent_manifest.agent_local_name(a) for a in _spawn_roster()}
         if not node_spawn:
             return set()
         return {
