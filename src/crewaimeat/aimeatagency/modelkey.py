@@ -143,7 +143,7 @@ def apply(source: str | None) -> None:
     }
     if paths.read_json(f, None) != want:
         paths.write_json(f, want)
-    paths.set_env_key(mid if mid.startswith("openrouter/") else f"openrouter/{mid}", "OPENROUTER_MODEL")
+    paths.set_env_var("OPENROUTER_MODEL", mid if mid.startswith("openrouter/") else f"openrouter/{mid}")
 
 
 def choose(source: str | None = None, model: str | None = None) -> None:
@@ -240,6 +240,6 @@ def oauth_finish(code: str, state: str) -> str:
 
 
 def save_key(key: str) -> None:
-    paths.set_env_key(key)
+    paths.save_key(key)
     save_settings(source="computer", key_at=time.time())
     engine.quiet_env()

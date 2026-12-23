@@ -7,6 +7,10 @@ daemons import the modules at start. `git log` has the measurement behind each e
 ## [Unreleased] — 2026-12-19
 
 ### Added
+- **aimeat-agency keeps the OpenRouter key encrypted on disk** (2026-12-23, CodeQL #55). It was plain text in
+  the app's `.env`. Windows now encrypts it for the person's own account (`aimeatagency/keystore.py`), the
+  app's processes get it in their environment, and the installed app moves an older version's key at its
+  first start. When the key cannot be encrypted it is not saved, and the page says so.
 - **A CRM that keeps its records as rows is read and written as rows** (2026-12-23). Sales Pipeline moved
   the owner's CRM into row spaces on 2026-11-26, and six agents went on with the old copy that nobody
   opens. `read_workspace` now lists, opens and searches rows, `write_workspace_record` changes a row
