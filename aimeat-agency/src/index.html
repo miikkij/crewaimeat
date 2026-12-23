@@ -136,16 +136,19 @@
     // --- one-click update: wait briefly for the shell's update check before proceeding ---
     let _decided = false;
     let _updateVersion = null;
+    let _asked = false;   // the person pressed "Update now" in the open app, which then opened this again
     function proceed() {
-      if (_decided) return; _decided = true;
+      if (_decided || _asked) return; _decided = true;
       if (localStorage.getItem("agencyLang")) begin();   // returning user → start; first-run → stay on the gate
     }
     function showUpdate(v) {
+      if (_since) return;   // the app is already starting; it tells of the new version itself
       _decided = true;
       _updateVersion = v;
       const fi = (LANG === "fi");
       document.getElementById("gate").classList.add("hidden");  // langbar stays visible — language is always selectable
-      document.getElementById("update-text").textContent = (fi ? "Uusi versio saatavilla: " : "A new version is available: ") + v;
+      document.getElementById("update-text").textContent = _asked
+        ? (fi ? "Päivitetään sovellus" : "Updating the app") : (fi ? "Uusi versio saatavilla: " : "A new version is available: ") + v;
       document.getElementById("update-note").textContent = fi
         ? "Päivitys latautuu ja asentuu itse, sitten sovellus aukeaa uudelleen."
         : "It downloads and installs itself, then the app reopens.";
@@ -153,8 +156,17 @@
       btn.textContent = fi ? "Päivitä nyt" : "Update now"; btn.disabled = false;
       btn.onclick = async () => {
         btn.disabled = true; btn.textContent = fi ? "Päivitetään…" : "Updating…";
+        document.getElementById("update-cont").classList.add("hidden");
         const inv = invoke();
-        if (inv) { try { await inv("install_update"); } catch (e) { btn.disabled = false; btn.textContent = fi ? "Päivitys epäonnistui — yritä uudelleen" : "Update failed — retry"; } }
+        if (inv) { try {
+          if (!(await inv("install_update"))) { _asked = _decided = false; proceed(); }   // nothing newer after all
+        } catch (e) {
+          btn.disabled = false; btn.textContent = fi ? "Yritä uudelleen" : "Try again";
+          document.getElementById("update-note").textContent = fi
+            ? "Päivitys ei onnistunut. Tarkista nettiyhteys ja yritä uudelleen, tai jatka nykyisellä versiolla."
+            : "The update did not succeed. Check your internet connection and try again, or continue with the version you have.";
+          document.getElementById("update-cont").classList.remove("hidden");
+        } }
       };
       let cont = document.getElementById("update-cont");
       if (!cont) {
@@ -162,7 +174,7 @@
         cont.id = "update-cont"; cont.className = "note"; cont.style.cssText = "cursor:pointer;margin-top:10px;text-decoration:underline";
         cont.onclick = () => {
           document.getElementById("updatebanner").classList.add("hidden");
-          _decided = false; proceed();
+          _asked = _decided = false; proceed();
           if (!localStorage.getItem("agencyLang")) document.getElementById("gate").classList.remove("hidden");
         };
         document.getElementById("updatebanner").appendChild(cont);
@@ -178,6 +190,14 @@
         : (fi ? "Ladataan päivitystä " : "Downloading the update ") + pct + " %";
     };
     window.agencyNoUpdate = () => proceed();
+    (async () => {
+      const inv = invoke();
+      if (!inv || !(await inv("update_wanted").catch(() => false)) || _since) return;
+      _asked = true;
+      document.getElementById("langbar").classList.add("hidden");   // chosen already, and the work starts now
+      showUpdate(null);
+      document.getElementById("update-btn").click();
+    })();
     setTimeout(proceed, 6000);   // fallback if the shell never signals (offline / older shell)
   </script>
 </body>

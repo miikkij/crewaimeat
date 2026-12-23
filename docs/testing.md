@@ -89,7 +89,7 @@ node and are separate from this offline gate.
 
 The desktop workflow builds on relevant pull requests, manual dispatches, and release tags. It runs
 `scripts/smoke_agency_installer.ps1` against the NSIS bundle before publishing: silent installation,
-packaged source and uv discovery, then the installed program itself with `--self-check` (it provisions the
+a second run that must be refused when Windows says a newer version is installed, packaged source and uv discovery, then the installed program itself with `--self-check` (it provisions the
 runtime as a first start does and starts the bundled connector's daemon with a stand-in agent, on the paths
 the shell gives), loopback startup, rejected missing token, health and HTML. Provisioning needs
 package-network access; the smoke uses a temporary home and does not connect an account or start a

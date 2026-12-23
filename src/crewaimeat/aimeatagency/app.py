@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from crewaimeat.agent_manifest import agent_route
 from crewaimeat.aimeatagency import (
+    app_update,
     author,
     computer,
     connect,
@@ -44,7 +45,7 @@ from crewaimeat.aimeatagency import (
 )
 
 TOKEN_ENV = "AIMEAT_AGENCY_TOKEN"
-VERSION = "2.3.0"
+VERSION = "2.3.1"
 _STATIC = Path(__file__).parent / "static"
 
 
@@ -111,6 +112,10 @@ class ScheduleIn(BaseModel):
     timezone: str = "Europe/Helsinki"
 
 
+class UpdateIn(BaseModel):
+    now: bool = False  # True = also when something is being done
+
+
 class EnabledIn(BaseModel):
     enabled: bool
 
@@ -165,11 +170,17 @@ def _autostart() -> None:
     if not link.wanted():  # else the connection itself is starting, and this would only compete with it
         engine.warm_up()
     connector_update.run_in_background()
+    app_update.run_in_background()
 
 
 def _warm() -> None:
     """The checker and the tool catalogue load crewai (about 7 s): done while the person writes."""
     making._warm()
+
+
+def _link() -> dict:
+    """The lines under the page's header: where the connection stands, and a newer version of the app."""
+    return {**link.public(), "update": app_update.newer(VERSION)}
 
 
 def _agent_view(a: dict, served: dict) -> dict:
@@ -251,7 +262,7 @@ def create_app(token: str | None = None) -> FastAPI:
             ],
             "model": modelkey.status(),
             "jobs": jobs.running(),
-            "link": link.public(),
+            "link": _link(),
             "window": os.name == "nt" and os.environ.get("AIMEAT_AGENCY") == "1",
             "agents": [_agent_view(a, served) for a in store.agents()],
             "migration": migrate.status(),
@@ -262,12 +273,12 @@ def create_app(token: str | None = None) -> FastAPI:
 
     @app.get("/api/link", dependencies=auth)
     def link_get() -> dict:
-        """Where the computer's connection stands, for the line under the page's header."""
-        return link.public()
+        return _link()
 
     @app.post("/api/link", dependencies=auth)
     def link_now() -> dict:
-        return link.kick()
+        link.kick()
+        return _link()
 
     @app.get("/api/jobs/{jid}", dependencies=auth)
     def job_get(jid: str) -> dict:
@@ -692,19 +703,33 @@ def create_app(token: str | None = None) -> FastAPI:
         connect.open_browser(body.url)
         return {"ok": True}
 
-    @app.post("/api/shutdown", dependencies=auth)
-    def shutdown() -> dict:
+    def _close(code: int) -> dict:
         link.stop()
         stopped = [a["name"] for a in store.agents() if procs.running(a["name"])]
         procs.stop_spawner()
         procs.stop_serve()
+        procs.stop_children()
 
         def _exit() -> None:
             time.sleep(0.5)
-            os._exit(0)
+            os._exit(code)
 
         threading.Thread(target=_exit, daemon=True).start()
         return {"stopped": stopped}
+
+    @app.post("/api/shutdown", dependencies=auth)
+    def shutdown() -> dict:
+        return _close(0)
+
+    @app.post("/api/update", dependencies=auth)
+    def update(body: UpdateIn) -> dict:
+        """Close everything here; the shell then opens the app again and updates it. Work that is under way
+        would be cut, so the first answer says so and nothing has been closed yet."""
+        if not app_update.newer(VERSION):
+            raise _bad("there is no newer version to update to", 409)
+        if not body.now and (connector_update.busy() or jobs.running()):
+            return {"busy": True}
+        return {"busy": False, **_close(app_update.EXIT_UPDATE)}
 
     return app
 

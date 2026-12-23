@@ -307,5 +307,30 @@ def stop_serve() -> None:
         _kill(pid)
 
 
+def stop_children() -> list[int]:
+    """What this app itself has started and is still going (npm fetching a connector, a trial): left alone it
+    holds files that an update replaces. By name, because a browser window the app opened is its child too."""
+    if os.name != "nt" or os.environ.get("PYTEST_CURRENT_TEST"):
+        return []
+    ps = (
+        f"Get-CimInstance Win32_Process -Filter 'ParentProcessId={os.getpid()}' | "
+        "Where-Object Name -in 'node.exe','python.exe' | ForEach-Object ProcessId"
+    )
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            creationflags=_NO_WINDOW,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    pids = [int(x) for x in out.split()]
+    for pid in pids:
+        _kill_tree(pid)
+    return pids
+
+
 def python_is_this() -> str:  # for the health view: which interpreter runs the agents
     return sys.executable

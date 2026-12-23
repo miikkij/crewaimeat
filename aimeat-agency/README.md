@@ -2,7 +2,7 @@
 
 A downloadable desktop app for people who **describe agents instead of coding them**: describe an agent
 in your own words, approve it in AIMEAT, and watch it run on your computer. No terminal and no JSON.
-Current version **2.3.0**.
+Current version **2.3.1**.
 
 It is a **thin Tauri shell over a local Python cockpit**, `crewaimeat.aimeatagency` (FastAPI). The agent's
 definition lives on the AIMEAT node (`crews.registry.<agent>`); the app does only what needs the
@@ -116,6 +116,12 @@ version, `src-tauri/src/main.rs`:
    points the window at it.
 
 The splash says which step is running and for how long, and an update shows its download in percent.
+
+A new version of the app is offered on the splash and, while the app is open, in a line under its header
+(`app_update.py` asks the updater's own address at the start and every three hours). "Update now" closes the
+agents and leaves with exit code 75; the shell opens itself again with `AIMEAT_AGENCY_UPDATE_NOW` and updates
+from the splash, before anything holds a file. An installation file older than the installed version says so
+and ends (`src-tauri/windows/hooks.nsh`).
 
 ## Version and release
 

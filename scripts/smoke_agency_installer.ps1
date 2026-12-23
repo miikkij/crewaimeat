@@ -21,6 +21,19 @@ try {
     $setup = Start-Process -FilePath $installerPath -ArgumentList @('/S', "/D=$installRoot") -WindowStyle Hidden -PassThru -Wait
     if ($setup.ExitCode -ne 0) { throw "Installer failed: $($setup.ExitCode)" }
     if (-not (Test-Path -LiteralPath (Join-Path $installRoot 'aimeat-agency.exe'))) { throw 'Installed shell missing' }
+    # An older installer leaves a newer installation as it is (the owner's computer, 2026-12-23: a 2.2.0 file
+    # went over 2.2.1 without a word). Windows is told a newer version is here, and the installer is run again.
+    $uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\aimeat-agency'
+    $builtAs = (Get-ItemProperty -LiteralPath $uninstall).DisplayVersion
+    $installedAt = (Get-Item -LiteralPath (Join-Path $installRoot 'uninstall.exe')).LastWriteTimeUtc
+    Set-ItemProperty -LiteralPath $uninstall -Name DisplayVersion -Value '99.0.0'
+    $older = Start-Process -FilePath $installerPath -ArgumentList @('/S', "/D=$installRoot") -WindowStyle Hidden -PassThru -Wait
+    $after = (Get-ItemProperty -LiteralPath $uninstall).DisplayVersion
+    Set-ItemProperty -LiteralPath $uninstall -Name DisplayVersion -Value $builtAs
+    if ($older.ExitCode -eq 0 -or $after -ne '99.0.0' -or (Get-Item -LiteralPath (Join-Path $installRoot 'uninstall.exe')).LastWriteTimeUtc -ne $installedAt) {
+        throw "An older installer replaced a newer installation (exit $($older.ExitCode), version now $after)"
+    }
+    Write-Host "Older installer: refused over a newer version (exit $($older.ExitCode))"
     $runtime = @(Get-ChildItem -LiteralPath $installRoot -Directory -Recurse | Where-Object Name -eq 'runtime-src')
     $uv = @(Get-ChildItem -LiteralPath $installRoot -File -Recurse -Filter 'uv.exe')
     if ($runtime.Count -ne 1 -or $uv.Count -ne 1) { throw 'Expected one packaged runtime and one uv sidecar' }

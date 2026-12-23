@@ -1,6 +1,6 @@
 {
   "productName": "aimeat-agency",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "identifier": "io.aimeat.agency",
   "build": {
     "frontendDist": "../src"
@@ -37,6 +37,10 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "windows": {
+      "allowDowngrades": false,
+      "nsis": { "installerHooks": "./windows/hooks.nsh" }
+    },
     "externalBin": ["binaries/uv"],
     "resources": ["resources/runtime-src/**/*", "resources/node/**/*", "resources/connector/**/*"]
   }

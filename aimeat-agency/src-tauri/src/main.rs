@@ -24,6 +24,11 @@ const TRAY_ID: &str = "aimeat_agency_tray";
 const ID_OPEN: &str = "open_window";
 const ID_QUIT: &str = "shutdown_quit";
 
+// The cockpit leaves with this when the person pressed "Update now" in the open app (app_update.py). The
+// shell then opens itself again with UPDATE_NOW set and updates from the splash, before anything runs.
+const EXIT_UPDATE: i32 = 75;
+const UPDATE_NOW: &str = "AIMEAT_AGENCY_UPDATE_NOW";
+
 // Set once the fleet teardown (/api/shutdown -> terminate_fleet.ps1, home-scoped) has been kicked off,
 // so the tray-quit path and the ExitRequested fallback never double-tear-down (or double-block on exit).
 static TEARDOWN_DONE: AtomicBool = AtomicBool::new(false);
@@ -200,7 +205,8 @@ fn cockpit_command(uv: &str, repo: &Path, token: &str, engine: &(PathBuf, PathBu
         .env("AIMEAT_AGENCY_NODE_DIR", &engine.0)
         .env("AIMEAT_AGENCY_CONNECTOR_DIR", &engine.1)
         // Newer versions of the engine, which the app fetches by itself between its own releases.
-        .env("AIMEAT_AGENCY_ENGINE_ROOT", runtime_dir().with_file_name("engine"));
+        .env("AIMEAT_AGENCY_ENGINE_ROOT", runtime_dir().with_file_name("engine"))
+        .env_remove(UPDATE_NOW);
     c
 }
 
@@ -220,6 +226,12 @@ fn self_check(handle: &AppHandle) -> i32 {
             1
         }
     }
+}
+
+/// Where this app looks for its own new versions: the updater's own address, so that there is only one.
+fn update_feed(handle: &AppHandle) -> Option<String> {
+    let updater = handle.config().plugins.0.get("updater")?;
+    Some(updater.get("endpoints")?.get(0)?.as_str()?.to_string())
 }
 
 fn wait_up(timeout: Duration) -> bool {
@@ -270,7 +282,11 @@ fn start_provisioning(handle: AppHandle) {
         match ready {
             Ok((uv, repo)) => {
                 say(&status(&lang, "starting"));
-                match cockpit_command(&uv, &repo, &token, &engine, &lang).spawn() {
+                let mut cockpit = cockpit_command(&uv, &repo, &token, &engine, &lang);
+                if let Some(feed) = update_feed(&handle) {
+                    cockpit.env("AIMEAT_AGENCY_UPDATES", feed);
+                }
+                match cockpit.spawn() {
                     Ok(mut child) => {
                         *handle.state::<AppState>().pid.lock().unwrap() = Some(child.id());
                         if wait_up(Duration::from_secs(120)) {
@@ -283,7 +299,13 @@ fn start_provisioning(handle: AppHandle) {
                         } else {
                             say(&status(&lang, "err_cockpit"));
                         }
-                        let _ = child.wait(); // cockpit exited (e.g. in-app Shut down) -> quit the app
+                        let left = child.wait(); // cockpit exited (e.g. in-app Shut down) -> quit the app
+                        if matches!(left, Ok(s) if s.code() == Some(EXIT_UPDATE)) {
+                            TEARDOWN_DONE.store(true, Ordering::SeqCst); // the cockpit closed everything itself
+                            if let Ok(exe) = std::env::current_exe() {
+                                let _ = Command::new(exe).env(UPDATE_NOW, "1").spawn();
+                            }
+                        }
                         handle.exit(0);
                     }
                     Err(e) => say(&format!("{}: {e}", status(&lang, "err_start"))),
@@ -308,6 +330,12 @@ fn begin(app: AppHandle, lang: String) {
         *started = true;
     }
     start_provisioning(app.clone());
+}
+
+/// The splash asks this first: true when the app was opened again to update itself.
+#[tauri::command]
+fn update_wanted() -> bool {
+    std::env::var_os(UPDATE_NOW).is_some()
 }
 
 fn shutdown_and_quit(handle: &AppHandle) {
@@ -409,7 +437,7 @@ fn main() {
             started: Mutex::new(false),
         })
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![begin, install_update])
+        .invoke_handler(tauri::generate_handler![begin, install_update, update_wanted])
         .setup(move |app| {
             if std::env::args().any(|a| a == "--self-check") {
                 let h = app.handle().clone();
@@ -425,6 +453,9 @@ fn main() {
                 return Ok(());
             }
             setup_tray(app)?;
+            if update_wanted() {
+                return Ok(()); // the splash asks, and installs without asking the person a second time
+            }
             // Check for a newer signed release at startup (before provisioning, so an install is clean —
             // no fleet locking uv.exe). If one exists, tell the splash to offer "Update now".
             let h = app.handle().clone();

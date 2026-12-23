@@ -75,6 +75,13 @@ daemons import the modules at start. `git log` has the measurement behind each e
   the single OpenRouter model (compared against a local fake endpoint); only the native client
   (`USE_XAI`) now sends crewai's `\nObservation:` stop word. **A computer that uses the browser tool
   needs the Chromium of playwright 1.66: `uv run playwright install chromium` once.**
+- **aimeat-agency 2.3.1** (2026-12-23, the owner's report that a fresh installation asked to be updated at
+  once): an older installation file no longer goes over a newer version. It says which version the computer
+  has and ends; Tauri's own setting only offered to remove the newer one first. And the open app tells of a
+  new version by itself, at its start and every three hours, in a line with "Update now" and "Later". Until
+  now only the first screen asked, so an app left running in the tray never heard of one. The button closes
+  the agents, opens the app again and updates it there, before anything holds a file; when work is under way
+  it asks first, and a failed update says what to do and lets the person go on with the version they have.
 - **aimeat-agency 2.3.0** (2026-12-23, the owner's wishes on 2.2.2): a switch between the light and the dark
   look, and help. The look follows the computer until the person chooses, and the state colours are readable
   in both (the old green, yellow and red were under 4.5:1 on dark). Help opens beside the page, so a form

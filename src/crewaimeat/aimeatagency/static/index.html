@@ -69,7 +69,7 @@ tr.click{cursor:pointer} tr.click:hover{background:var(--soft)}
 .job .sub{color:var(--muted);font-size:14px}
 .strip{max-width:936px;margin:18px auto 0;padding:14px 18px;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:var(--radius);background:var(--panel);display:flex;gap:14px;align-items:flex-start}
 .strip.warn{border-left-color:var(--warn)}
-.strip .ic{flex:0 0 24px;line-height:1.4;text-align:center} .strip .ic svg{width:24px;height:24px;display:block;color:var(--warn)}
+.strip .ic{flex:0 0 24px;line-height:1.4;text-align:center} .strip .ic svg{width:24px;height:24px;display:block;color:var(--warn)} .strip .ic.up svg{color:var(--accent)}
 .strip .tx{flex:1;min-width:0} .strip .tx p{margin:3px 0 0;color:var(--muted)}
 .strip .ac{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .choice{border:1px solid var(--line);border-radius:8px;padding:13px 15px;margin-top:10px}
@@ -108,6 +108,7 @@ tr.click{cursor:pointer} tr.click:hover{background:var(--soft)}
 </header>
 <div id="winNote" class="strip warn hidden" role="note"></div>
 <div id="link" class="strip hidden"></div>
+<div id="upd" class="strip hidden"></div>
 <main id="main"></main>
 <aside id="help" class="hidden" aria-labelledby="helpT"></aside>
 <div id="overlay" class="overlay hidden"><div class="card" id="overlayCard"></div></div>
@@ -125,6 +126,7 @@ const T = {
   o_text:"Nämä ovat tilisi muut agentit. Ne ovat toisella koneella, tai ne eivät ole nyt millään koneella.",
   na_next:"Seuraavaksi malli kirjoittaa agentin. Näet suunnitelman ja voit kokeilla agenttia ennen kuin hyväksyt sen.",
   h_legend:"Vihreä: kunnossa. Keltainen: katso, kun ehdit. Punainen: vaatii korjausta.",
+  u_title:"Uusi versio {v} on saatavilla", u_text:"Sovellus sulkeutuu, päivittyy ja avautuu uudelleen. Siihen menee muutama minuutti, ja agentit odottavat sen ajan.", u_go:"Päivitä nyt", u_later:"Myöhemmin", u_busy:"Työ on juuri nyt kesken, ja päivitys keskeyttää sen. Päivitetäänkö silti?", u_closing:"Suljetaan agentit päivitystä varten. Sovellus avautuu kohta uudelleen ja päivittyy.",
   w_title:"Jätä musta ikkuna auki", w_text:"Sovelluksen mukana aukeaa musta ikkuna, jonka otsikko on AIMEAT Agency. Se pitää sovelluksen käynnissä ja näyttää, mitä sovellus tekee. Voit pienentää sen. Jos suljet sen, myös sovellus sulkeutuu. Kun haluat lopettaa, paina Sammuta: se sulkee molemmat.", w_ok:"Selvä",
   l_opening:"Avataan yhteyttä AIMEATiin", l_wait:"Sinun ei tarvitse tehdä mitään. Tavallisesti tähän menee alle puoli minuuttia.", l_slow:"Kone on nyt kovassa työssä, joten tämä kestää tavallista kauemmin, ehkä muutaman minuutin. Sovellus odottaa, ja jatkaa heti kun yhteys aukeaa.",
   l_retry:"Yhteys AIMEATiin ei vielä auennut", l_retry_text:"Sovellus yrittää itse uudelleen {n} sekunnin päästä. Agenttisi ja niiden työt ovat tallessa AIMEATissa.", l_retry_many:"Jos tämä toistuu, paina Sammuta ja avaa sovellus uudelleen. Jos sekään ei auta, käynnistä kone uudelleen.", l_now:"Yritä nyt",
@@ -197,6 +199,7 @@ const T = {
   o_text:"These are the other agents of your account. They are on another computer, or not on any computer right now.",
   na_next:"Next, the model writes the agent. You see the plan and can try the agent before you approve it.",
   h_legend:"Green: fine. Yellow: have a look when you have time. Red: needs fixing.",
+  u_title:"A new version, {v}, is available", u_text:"The app closes, updates and opens again. It takes a few minutes, and your agents wait for that time.", u_go:"Update now", u_later:"Later", u_busy:"Work is under way right now, and the update stops it. Update anyway?", u_closing:"Closing the agents for the update. The app opens again in a moment and updates itself.",
   w_title:"Leave the black window open", w_text:"A black window titled AIMEAT Agency opens with the app. It keeps the app running and shows what the app is doing. You can minimise it. If you close it, the app closes too. When you want to stop, press Shut down: it closes both.", w_ok:"Got it",
   l_opening:"Opening the connection to AIMEAT", l_wait:"There is nothing you need to do. This usually takes under half a minute.", l_slow:"The computer is very busy right now, so this takes longer than usual, perhaps a few minutes. The app waits, and goes on as soon as the connection opens.",
   l_retry:"The connection to AIMEAT did not open yet", l_retry_text:"The app tries again by itself in {n} seconds. Your agents and their work are safe in AIMEAT.", l_retry_many:"If this keeps happening, press Shut down and open the app again. If that does not help either, restart the computer.", l_now:"Try now",
@@ -286,7 +289,7 @@ const HELP = {
    t_ask:["Tarvitsen apua","Paina virheen kohdalla Näytä tiedot, kopioi teksti ja lähetä se sille, joka auttaa sinua."] }],
   ["Tietoa sovelluksesta", {
    privacy:["Mitä koneeltani lähtee","Agentin kuvaus, tehtävät, tulokset ja tieto kuluista tallentuvat AIMEATiin. Teksti, jota agentti käsittelee, menee mallin tarjoajalle, jotta malli voi vastata. Jos agentti hakee tietoa verkosta, hakusana menee hakupalveluun. Tälle koneelle haettu avain tallennetaan salattuna."],
-   about:["Versio ja lisenssi","AIMEAT Agency __AGENCY_VERSION__. Avointa lähdekoodia, MIT-lisenssi. Uusi versio tarjotaan, kun avaat sovelluksen.","https://github.com/miikkij/crewaimeat/releases","Katso, mitä uutta"] }],
+   about:["Versio ja lisenssi","AIMEAT Agency __AGENCY_VERSION__. Avointa lähdekoodia, MIT-lisenssi. Kun uusi versio on saatavilla, sivun yläreunaan tulee siitä rivi. Paina siinä Päivitä nyt.","https://github.com/miikkij/crewaimeat/releases","Katso, mitä uutta"] }],
  ],
  en:[
   ["What each thing is", {
@@ -312,7 +315,7 @@ const HELP = {
    t_ask:["I need help","Press Show details beside the error, copy the text and send it to the person who helps you."] }],
   ["About the app", {
    privacy:["What leaves my computer","The agent's description, tasks, results and costs are saved in AIMEAT. The text an agent works on goes to the provider of the model, so that the model can answer. If an agent looks something up on the web, the search words go to the search service. A key fetched for this computer is saved encrypted."],
-   about:["Version and licence","AIMEAT Agency __AGENCY_VERSION__. Open source, MIT licence. A new version is offered when you open the app.","https://github.com/miikkij/crewaimeat/releases","See what is new"] }],
+   about:["Version and licence","AIMEAT Agency __AGENCY_VERSION__. Open source, MIT licence. When a new version is available, a line at the top of the page tells you. Press Update now there.","https://github.com/miikkij/crewaimeat/releases","See what is new"] }],
  ]
 };
 // What a person can start from: each of these works with the tools every computer has.
@@ -498,7 +501,7 @@ function paintStatic(){
   document.querySelectorAll("[data-t]").forEach(el => el.textContent = t(el.dataset.t));
   $("#lang").value = LANG;
 }
-$("#lang").onchange = e => { LANG = e.target.value; try{localStorage.setItem("agencyLang", LANG)}catch(_){}; paintStatic(); paintLink(); windowNote(); render(); };
+$("#lang").onchange = e => { LANG = e.target.value; try{localStorage.setItem("agencyLang", LANG)}catch(_){}; paintStatic(); paintLink(); paintUpdate(); windowNote(); render(); };
 
 // ── the connection: one line under the header, on every page, for as long as it is not open ──
 const TRIANGLE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2 1.9 20.5h20.2z"/><path d="M12 9.5v5"/><path d="M12 17.6v.1"/></svg>';
@@ -523,7 +526,7 @@ async function watchLink(){
   while($("#link")){
     const waited = was==="opening" || was==="retry";
     try{ LINK = await api("GET","/api/link"); }catch(e){ /* the app is closing, or the next look asks again */ }
-    paintLink();
+    paintLink(); paintUpdate();
     if(waited && LINK.state==="up" && $("#link")){
       const box = $("#link"); box.className = "strip"; box._s = null;
       box.innerHTML = `<span class="ic" style="color:var(--ok)">✓</span><div class="tx" role="status"><b>${esc(t("l_up"))}</b></div>`;
@@ -534,6 +537,29 @@ async function watchLink(){
     was = LINK.state;
     await new Promise(r => setTimeout(r, opening() ? 1000 : 4000));
   }
+}
+// ── a new version of the app: a line of its own, until it is taken or put off for a day ──
+let LATER = {v:null, until:0};
+function paintUpdate(){
+  const box = $("#upd"), v = LINK.update; if(!box) return;
+  const show = v && !(LATER.v===v && Date.now()<LATER.until);
+  box.classList.toggle("hidden", !show);
+  if(!show || box._s === v+LANG) return;
+  box._s = v+LANG;
+  box.innerHTML = `<span class="ic up"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10.5 5 5 5-5"/><path d="M5 20h14"/></svg></span><div class="tx" role="status"><b>${esc(fill("u_title",{v}))}</b><p>${t("u_text")}</p></div><div class="ac"><button class="btn small" id="uGo">${t("u_go")}</button><button class="btn ghost small" id="uLater">${t("u_later")}</button></div>`;
+  $("#uLater").onclick = () => { LATER = {v, until: Date.now()+24*3600*1000}; paintUpdate(); };
+  $("#uGo").onclick = updateApp;
+}
+async function updateApp(){
+  const box = $("#upd"), back = () => { box._s = null; paintUpdate(); };
+  box.querySelector(".ic").innerHTML = '<span class="spin"></span>'; box.querySelector(".ac").innerHTML = "";  // closing takes seconds
+  box.querySelector("p").textContent = t("u_closing");
+  try{
+    const r = await api("POST","/api/update",{now:false});
+    if(r.busy){ if(!confirm(t("u_busy"))) return back(); await api("POST","/api/update",{now:true}); }
+  }catch(e){ back(); return alert(e.message); }
+  document.body.classList.remove("helping");
+  document.body.innerHTML = `<main><div class="card"><p><span class="spin"></span> ${t("u_closing")}</p></div></main>`;
 }
 function windowNote(){
   const box = $("#winNote"); let seen = null; try{ seen = localStorage.getItem("agencyWindowNote"); }catch(e){}
@@ -547,7 +573,7 @@ document.querySelectorAll("#nav button").forEach(b => b.onclick = () => go(b.dat
 async function load(){ STATE = await api("GET","/api/state"); LINK = STATE.link; paintHelp(); return STATE; }
 
 async function render(){
-  await load(); paintLink(); windowNote();
+  await load(); paintLink(); paintUpdate(); windowNote();
   if(STATE.migration.pending){ return showMigration(); }
   const first = !STATE.instances.some(i => i.connected) && !STATE.agents.some(a => a.connected);
   $("#nav").classList.toggle("hidden", first);
