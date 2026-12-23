@@ -60,12 +60,6 @@ def test_instance_with_agents_cannot_be_removed():
         store.remove_instance("http://localhost:40561")
 
 
-def test_key_lives_in_the_data_dir_env_file():
-    paths.set_env_key("sk-or-test")
-    assert (paths.data_dir() / ".env").read_text(encoding="utf-8").strip() == "OPENROUTER_API_KEY=sk-or-test"
-    assert paths.get_env_key() == "sk-or-test"
-
-
 # ── connector output ─────────────────────────────────────────────────────────
 
 # Verbatim from connector 3.17.0 against a local node (2026-09-18).
@@ -326,7 +320,8 @@ def test_a_stray_dotenv_found_by_a_library_is_taken_back_out(tmp_path, monkeypat
     stray = tmp_path / "checkout" / ".env"
     stray.write_text("NVIDIA_KEY=x\nOPENROUTER_MODEL=some/free:model\nKEEP_ME=launch\n", encoding="utf-8")
     assert engine._stray_dotenv(lib) == stray
-    paths.set_env_key("sk-or-mine")
+    monkeypatch.setenv(paths.ENV_KEY, "sk-or-mine")
+    paths.set_env_var("PLAIN", "x")  # our own .env exists
     assert engine._stray_dotenv(paths.data_dir()) is None  # our own .env is never "stray"
 
     monkeypatch.setattr(engine, "_stray_dotenv", lambda start: stray)

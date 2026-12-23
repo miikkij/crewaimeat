@@ -66,6 +66,10 @@ arrive there, keeps an OpenRouter key if the person uses one, and shows whether 
   taken into use when no agent is working, and taken back if the computer does not come online with it.
 - **Its own environment.** OpenRouter only. A stray `.env` that a library loads is taken back out, so
   a developer checkout's keys never reach the app.
+- **The OpenRouter key is encrypted on disk** (`keystore.py`, Windows DPAPI): only the same Windows user on
+  the same computer can open `.agency2/openrouter.sealed`. A key an older version left in `.env` is moved
+  there at the first start and its line is removed. After going back to 2.2.2 or older the key has to be
+  given again. A dev run never touches the checkout's `.env`.
 - **From 0.8.x.** A one-time notice lists the old brains and prefills "make again" with the person's
   own words; the old `brains.db` is only read. The 0.8.x cockpit (`crewaimeat.agency`) was removed from the
   package on 2026-12-12, and the cockpit package was renamed `crewaimeat.aimeatagency` (was `agency2`).

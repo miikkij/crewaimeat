@@ -314,7 +314,10 @@ def create_app(token: str | None = None) -> FastAPI:
         chk = health.openrouter(key)
         if not chk["ok"]:
             raise _bad(chk["detail"])
-        modelkey.save_key(key)
+        try:
+            modelkey.save_key(key)
+        except Exception as exc:  # noqa: BLE001 — not saved: said, never written as plain text instead
+            raise _bad(problems.say(exc, "key.save", kind="other"), 500) from exc
         return {**chk, "model": modelkey.status(fresh=True)}
 
     @app.post("/api/openrouter", dependencies=auth)
@@ -753,9 +756,19 @@ def _name_window(lang: str) -> bool:
     return True
 
 
+def _seal_old_key() -> None:
+    """The key an older version left readable in `.env`. A failure is written down and the app starts: the
+    key still works from where it is, and the next start tries again."""
+    try:
+        paths.seal_plain_key()
+    except Exception as exc:  # noqa: BLE001 — see above
+        problems.note(exc, "key.seal")
+
+
 def main() -> None:
     import uvicorn
 
+    _seal_old_key()
     engine.quiet_env()  # FIRST: before anything can import crewai (it would load a stray .env)
     engine.apply_to_process()
     _set_old_crews_aside()

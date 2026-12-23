@@ -263,7 +263,9 @@ def _stray_dotenv(start: Path) -> Path | None:
 _HOOK = """# Written by crewaimeat.aimeatagency.engine: every Python process the app starts uses ONLY the app's own
 # environment. A bare load_dotenv() in a library (litellm, crewai) would otherwise read a .env found
 # above the library's folder (see engine.openrouter_only). Light on purpose: no crewai import here —
-# the spawner's whole point is an idle process that has not paid for it.
+# the spawner's whole point is an idle process that has not paid for it. It also hands the process the
+# saved OpenRouter key, which lies sealed on disk: a worker started by a spawner that is older than the
+# key has no other way to it.
 try:
     import os as _os
 
@@ -273,6 +275,10 @@ try:
         _os.environ.pop(_v, None)
     _os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
     _s()
+
+    from crewaimeat.aimeatagency import paths as _p
+
+    _p.load_env_into_process()
 except Exception:  # noqa: BLE001 — never stop a process from starting over its environment hook
     pass
 """
@@ -294,6 +300,7 @@ def child_env() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in FOREIGN_PROVIDER_VARS}
     hook = str(_hook_dir())
     env["PYTHONPATH"] = os.pathsep.join([hook, *[p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]])
+    env["AIMEAT_AGENCY_DATA"] = str(paths.data_dir())  # the hook reads the saved key there, whatever the cwd
     env["LITELLM_MODE"] = env.get("LITELLM_MODE", "PRODUCTION")
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"

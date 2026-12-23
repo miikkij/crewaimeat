@@ -12,6 +12,18 @@
     {
       "test": "tests/test_run_refusals_live.py::test_on_an_older_node_differing_tags_are_still_refused_and_the_run_says_so",
       "reason": "proves the behaviour on a node before aimeat-protocol bcd4027ed; CI checks out main, which is after it"
+    },
+    {
+      "test": "tests/test_aimeatagency_keystore.py::test_windows_seals_and_opens",
+      "reason": "runs on Windows only: it seals a key with DPAPI, which no other system has; the file logic around it runs everywhere"
+    },
+    {
+      "test": "tests/test_aimeatagency_keystore.py::test_a_saved_key_is_nowhere_on_disk_as_text",
+      "reason": "runs on Windows only: it seals a key with DPAPI, which no other system has; the file logic around it runs everywhere"
+    },
+    {
+      "test": "tests/test_aimeatagency_keystore.py::test_a_child_started_without_the_key_gets_it_from_the_hook",
+      "reason": "runs on Windows only: it seals a key with DPAPI, which no other system has; the file logic around it runs everywhere"
     }
   ]
 }
