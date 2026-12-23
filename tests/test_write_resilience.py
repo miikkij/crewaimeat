@@ -9,7 +9,13 @@ import pytest
 from crewaimeat import write_pipeline as wp
 from crewaimeat.aimeat_crew import _is_transient_error
 
-pytestmark = pytest.mark.usefixtures("no_pipeline_memory")
+pytestmark = pytest.mark.usefixtures("no_pipeline_memory", "names_already_cleared")
+
+
+@pytest.fixture
+def names_already_cleared(monkeypatch):
+    """The naming check is a model call of its own; test_naming_rule.py tests it."""
+    monkeypatch.setattr(wp, "clear_names", lambda _agent, text, _llm: text)
 
 
 # ── dispatcher: which failures are worth retrying ─────────────────────────────

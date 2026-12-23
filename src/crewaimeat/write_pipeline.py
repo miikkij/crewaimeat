@@ -17,6 +17,7 @@ from aimeat_crewai.provenance import HumanInvolvement, Level, Method, declare, s
 from crewaimeat.aimeat_crew import _aimeat_call
 from crewaimeat.edition_status import step_status
 from crewaimeat.llm import get_llm, resolved_model, resolved_provider
+from crewaimeat.naming_rule import NAMING_RULE, NamesNotCleared, clear_names
 from crewaimeat.prose_style import FINNISH_NATIVE_STYLE
 
 PERSONAS: dict[str, str] = {
@@ -83,7 +84,7 @@ class WriteIncomplete(RuntimeError):
         self.report = report
         self.failed = list(failed)
         super().__init__(
-            f"write incomplete — {len(self.failed)} categ. failed (transport/LLM): {', '.join(self.failed)}"
+            f"write incomplete — {len(self.failed)} categ. failed (transport/LLM/naming check): {', '.join(self.failed)}"
         )
 
 
@@ -323,6 +324,7 @@ def _write_edition_articles(agent_name: str, date: str, edition: str, categories
             f"otsikolla. {extra} Lopeta omalle rivilleen '— {persona}'."
             + FINNISH_NATIVE_STYLE
             + dating
+            + NAMING_RULE
             + (f"\n\n{prior}" if prior else "")
             + f"\n\nTÄNÄÄN ON {date}.\n\nLÄHTEET (JSON):\n{src}"
         )
@@ -337,8 +339,17 @@ def _write_edition_articles(agent_name: str, date: str, edition: str, categories
             failed.append(cat)
             continue
         # The model that actually served THIS article — read immediately after the generating call,
-        # before anything else can route a completion (the desk loops over categories).
+        # before anything else can route a completion (the desk loops over categories). The naming
+        # check below runs on the same profile, so it does not change the answer.
         used_model, used_provider = resolved_model(llm), resolved_provider()
+        # WHO IT NAMES — checked before the write, because nobody reads the piece before it is public.
+        # A piece that still names a victim, a minor, a private person or a suspect is not published.
+        try:
+            art = clear_names(agent_name, art, llm)
+        except NamesNotCleared as exc:
+            lines.append(f"  {cat:18s} NOT PUBLISHED — {exc}")
+            failed.append(cat)
+            continue
         if not _publish_article(agent_name, date, edition, cat, art, raw=raw, model=used_model, provider=used_provider):
             lines.append(f"  {cat:18s} {len(art)} chars — PUBLISH FAILED (tunnel/transport)")
             failed.append(cat)

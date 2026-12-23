@@ -7,6 +7,12 @@ daemons import the modules at start. `git log` has the measurement behind each e
 ## [Unreleased] — 2026-12-19
 
 ### Added
+- **The Sanomat writers name no victim, minor, private person or suspect** (2026-12-23). The article prompt
+  and the editorial skill (1.1.0) say the rule, and `naming_rule.clear_names` checks every article and the
+  editorial before it is published. A text that names one is rewritten without the name and checked again;
+  a text that still names one, or that the check could not read, is not published, and the step is marked
+  failed. A holder of public office or a public figure is named when the story is about their public role.
+  Pieces already published are not touched.
 - **The news quiz leaves out violent and sexual crimes, and the corrections index names no sender**
   (2026-12-23). An article that tells of such a crime no longer reaches the quiz prompt, the prompt says the
   rule, and a question that still breaks it is dropped. At their next start the two agents clean the quizzes

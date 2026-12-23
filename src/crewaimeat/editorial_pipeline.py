@@ -19,6 +19,7 @@ from crewaimeat.aimeat_crew import _aimeat_call
 from crewaimeat.edition_status import step_status
 from crewaimeat.llm import get_llm, resolved_model, resolved_provider
 from crewaimeat.memory_tools import make_memory_tools
+from crewaimeat.naming_rule import NamesNotCleared, clear_names
 from crewaimeat.prose_style import FINNISH_NATIVE_STYLE
 
 _EXCL = {"koodaus", "prompt-niksi", "matikka", "editorial"}
@@ -72,8 +73,9 @@ def prompt_localize() -> str:
 def build_editorial_and_index(agent_name: str, date: str, edition: str) -> str:
     with step_status(agent_name, date, edition, "editorial") as st:
         report = _build_editorial_and_index(agent_name, date, edition)
-        # NO_ARTICLES is a refusal, not a finished column — the desks have not delivered yet.
-        if report.startswith("NO_ARTICLES"):
+        # NO_ARTICLES is a refusal, not a finished column — the desks have not delivered yet. So is
+        # NOT_PUBLISHED: the column named somebody the paper does not name.
+        if report.startswith(("NO_ARTICLES", "NOT_PUBLISHED")):
             st.fail()
         return report
 
@@ -142,37 +144,49 @@ def _build_editorial_and_index(agent_name: str, date: str, edition: str) -> str:
         ed = llm_fi.call([{"role": "user", "content": prompt_localize() + en.strip()}])
         ed = ed if isinstance(ed, str) else str(ed)
 
+    # WHO IT NAMES — checked before the write. A column that still names a victim, a minor, a private
+    # person or a suspect is not published; the index below is built anyway, or the day's articles
+    # would stay off the front page with it.
+    refused = ""
+    try:
+        ed = clear_names(agent_name, ed, llm_fi)
+    except NamesNotCleared as exc:
+        refused = str(exc)
+
     # PROVENANCE: two models wrote this — one drafted the English column from the day's own articles,
     # a second localised it to native Finnish. SYNTHESIZED (real material recombined at the desk's
     # direction) and the model named is the one whose words actually ship, the Finnish localiser.
     # No `sources`: the inputs are this paper's own internal article keys, not URLs a reader could
     # follow, and a source list nobody can open would dress the column up without informing anyone.
     # Scheduled publish, no reviewer -> human_involvement NONE.
-    _aimeat_call(
-        agent_name,
-        "aimeat_memory_write",
-        {
-            "key": f"news.{date}.{edition}.editorial",
-            "value": ed,
-            "visibility": "public",
-            "ai_provenance": declare(
-                Level.SYNTHESIZED,
-                method=Method.SYNTHESIZED,
-                human_involvement=HumanInvolvement.NONE,
-                model=resolved_model(llm_fi),
-                provider=resolved_provider(),
-            ),
-        },
-    )
+    if not refused:
+        _aimeat_call(
+            agent_name,
+            "aimeat_memory_write",
+            {
+                "key": f"news.{date}.{edition}.editorial",
+                "value": ed,
+                "visibility": "public",
+                "ai_provenance": declare(
+                    Level.SYNTHESIZED,
+                    method=Method.SYNTHESIZED,
+                    human_involvement=HumanInvolvement.NONE,
+                    model=resolved_model(llm_fi),
+                    provider=resolved_provider(),
+                ),
+            },
+        )
     # Remember the PUBLISHED Finnish column (query language = storage language, so tomorrow's FI
     # headlines match against FI columns) — this is what future prior-art recalls rank against.
-    if store:
+    if store and not refused:
         store.remember(ed, source="editorial", metadata={"date": date, "edition": edition, "category": "editorial"})
     auto = {t.name: t for t in make_memory_tools(agent_name)}["index_frontpage_auto"]
     try:
         idx = auto.run(date=date, edition=edition)
     except Exception:  # noqa: BLE001
         idx = auto._run(date=date, edition=edition)
+    if refused:
+        return f"NOT_PUBLISHED: the column was not published, {refused}. {idx}"
     return f"editorial written (EN draft {len(en.strip())} -> FI {len(ed.strip())} chars). {idx}"
 
 

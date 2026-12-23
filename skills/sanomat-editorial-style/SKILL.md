@@ -4,7 +4,7 @@ description: The (L)AIMEAT Sanomat gonzo editorial voice — savage Spider-Jerus
 license: MIT
 compatibility: "Also consumed as reference by the deterministic editorial pipeline (crewaimeat.editorial_pipeline); portable to the AIMEAT skills registry (Phase 2)."
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Sanomat editorial style — the gonzo S.J. column
@@ -51,6 +51,15 @@ So the column is produced in two steps, and each step has its own contract:
 ## Hard rules
 
 - The published column is stored VERBATIM — no polite rewrite pass, ever (a Publisher agent
-  once "cleaned up" the voice; that failure mode is why this rule exists).
+  once "cleaned up" the voice; that failure mode is why this rule exists). The one exception
+  is the naming check below, which changes a name to a description and nothing else.
 - Never invent facts. The rage is real but the specifics come from tonight's actual
   articles; if a detail isn't in the news, it isn't in the column.
+- **Name power, not people who were hurt.** Never name a victim (not even one who has
+  spoken in public), a minor, a private person, or a suspect or convict of an ordinary
+  case. Never name a relative whose name gives the victim away. Write what they are
+  instead: "a 49-year-old woman", "her former husband", "the man". Name a holder of
+  public office or a public figure when the story is about their public role: a barb that
+  "names its target" means them, their institution or their company.
+- The column is checked for names before it is published. A column that names somebody it
+  should not is rewritten without the name, and is not published if the name stays.
