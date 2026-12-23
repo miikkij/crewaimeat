@@ -24,30 +24,30 @@ _REF_CHARS = frozenset("0123456789abcdef")
 
 _WORDS = {
     "fi": {
-        "auth": "palvelin hylkäsi agentin tunnuksen",
-        "scope": "agentilta puuttuu tähän tarvittava oikeus",
-        "not_found": "palvelimelta ei löytynyt haettua tietoa",
-        "refused": "palvelin kieltäytyi",
-        "no_daemon": "yhteyspalvelu ei vastaa",
-        "not_started": "yhteysohjelma ei käynnistynyt tällä koneella. Paina Yritä uudelleen; hyväksyntääsi ei tarvita toista kertaa.",
-        "unreachable": "palvelin ei vastaa",
-        "model": "mallin kutsu epäonnistui",
-        "read": "tietoa ei voitu lukea",
-        "invalid": "määritelmä ei läpäissyt tarkistusta — kokeile kuvata tehtävä toisin",
-        "other": "jokin meni vikaan",
+        "auth": "AIMEAT ei hyväksynyt kirjautumista. Avaa Tämä kone ja paina Kirjaudu uudelleen.",
+        "scope": "AIMEATissa ei ole annettu lupaa tähän. Avaa Tämä kone, paina Kirjaudu uudelleen ja hyväksy pyydetyt oikeudet.",
+        "not_found": "AIMEATista ei löytynyt haettua tietoa.",
+        "refused": "AIMEAT ei hyväksynyt pyyntöä.",
+        "no_daemon": "Yhteys AIMEATiin ei ole juuri nyt auki. Sovellus avaa sen itse.",
+        "not_started": "Yhteysohjelma ei käynnistynyt tällä koneella. Paina Yritä uudelleen; hyväksyntääsi ei tarvita toista kertaa.",
+        "unreachable": "Palvelin ei vastaa. Tarkista nettiyhteys; sovellus kysyy pian uudelleen.",
+        "model": "Malli ei vastannut. Yritä uudelleen, tai vaihda malli Malli-sivulla.",
+        "read": "Tietoa ei voitu lukea.",
+        "invalid": "Suunnitelma ei läpäissyt tarkistusta. Kuvaile tehtävä toisin sanoin ja yritä uudelleen.",
+        "other": "Jokin meni vikaan. Yritä uudelleen.",
     },
     "en": {
-        "auth": "the instance refused the agent's key",
-        "scope": "the agent lacks a permission this needs",
-        "not_found": "the instance did not have what was asked for",
-        "refused": "the instance refused",
-        "no_daemon": "the connection service does not answer",
-        "not_started": "the connection program did not start on this computer. Press Try again; your approval is kept.",
-        "unreachable": "the instance does not answer",
-        "model": "the model call failed",
-        "read": "it could not be read",
-        "invalid": "the definition did not pass the check — try describing the job differently",
-        "other": "something went wrong",
+        "auth": "AIMEAT did not accept the sign-in. Open This computer and press Sign in again.",
+        "scope": "AIMEAT has no permission for this. Open This computer, press Sign in again and approve what is asked.",
+        "not_found": "AIMEAT did not have what was asked for.",
+        "refused": "AIMEAT did not accept the request.",
+        "no_daemon": "The connection to AIMEAT is not open right now. The app opens it by itself.",
+        "not_started": "The connection program did not start on this computer. Press Try again; your approval is kept.",
+        "unreachable": "The server does not answer. Check the internet connection; the app asks again soon.",
+        "model": "The model did not answer. Try again, or choose another model on the Model page.",
+        "read": "It could not be read.",
+        "invalid": "The plan did not pass the check. Describe the job in other words and try again.",
+        "other": "Something went wrong. Try again.",
     },
 }
 
@@ -94,6 +94,8 @@ def kind_of(exc: BaseException) -> str:
             return "scope"
         if exc.status == 404:
             return "not_found"
+        if exc.status in (502, 503, 504):
+            return "unreachable"
         return "refused"
     return "other"
 

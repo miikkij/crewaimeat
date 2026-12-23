@@ -66,7 +66,7 @@ def computer_model() -> str:
 
 def aimeat(url: str, *, fresh: bool = False) -> dict:
     """{ok, model, provider, key_source, reason}: can AIMEAT run the model for this person's agents now."""
-    from crewaimeat.aimeatagency import computer
+    from crewaimeat.aimeatagency import computer, link
 
     hit = _CACHE.get(url)
     if hit and not fresh and time.monotonic() - hit[0] < 60:
@@ -74,6 +74,8 @@ def aimeat(url: str, *, fresh: bool = False) -> dict:
     h = computer.holder(url)
     if not h:
         return {"ok": False, "reason": "not_connected"}
+    if link.opening():
+        return {"ok": False, "reason": "not_read"}
     try:
         text = ((node.rest(h, "GET", "/v1/ai/capabilities") or {}).get("capabilities") or {}).get("text") or {}
     except (node.Refused, node.NoDaemon) as exc:

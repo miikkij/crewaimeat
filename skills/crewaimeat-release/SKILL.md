@@ -78,6 +78,11 @@ A release starts from `0 to do`. Run it again at the end: new versions come out 
    `aimeat-agency.exe`, not in a cockpit started by hand:** 2.2.0 was proven with hand-given paths and could not
    connect one computer (2026-12-22). `scripts/drive_agency_app.py` says how to build a test copy and clicks
    through its window beside the person's own open app.
+   Then **close it and open it again**, three times: as it is, with the connection program slowed by more than
+   a minute, and with its first two starts failing (put a sleep, then an exit 1, in front of the test copy's
+   `aimeat.js` when its arguments hold `serve`). And stop that program while the app is open. Each time the
+   page says what happens and the connection opens by itself: 2.2.1 passed the first connection and left the
+   owner with "the connection service does not answer" at the second start, on a busy computer (2026-12-23).
 4. After the push: CI, CodeQL and Scorecard green on that commit.
 5. The installer itself is built and installed by `release-agency.yml` on Windows. It runs on the tag, before
    anything is published. A run by hand (`workflow_dispatch`) is a CI build: it needs the owner's word.

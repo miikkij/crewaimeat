@@ -158,20 +158,22 @@ fn engine_dirs(handle: &AppHandle) -> (PathBuf, PathBuf) {
 
 /// Have the connector's files read once while the app still sets itself up. The first start after an
 /// installation is the slow one (32 s against 3.5 s, measured on a person's computer 2026-12-22), and
-/// without this they wait for it when they have just pressed Connect. Its result is not needed.
-fn warm_engine(engine: &(PathBuf, PathBuf)) {
+/// without this they wait for it when they have just pressed Connect. Its result is not needed. It ends when
+/// the app is set up: from there on the app starts the same program itself, and two at once only slow a
+/// busy computer down (2026-12-23).
+fn warm_engine(engine: &(PathBuf, PathBuf)) -> Option<std::process::Child> {
     let js = engine.1.join("node_modules").join("aimeat").join("dist").join("bin").join("aimeat.js");
     let mut c = Command::new(engine.0.join("node.exe"));
     c.arg(js).args(["connect", "--help"]);
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // CREATE_NO_WINDOW
-    let _ = c.spawn();
+    c.spawn().ok()
 }
 
 /// The cockpit's process with everything it is told about this installation. The self-check runs through
 /// here too: a check that sets these values itself cannot find a wrong one.
-fn cockpit_command(uv: &str, repo: &Path, token: &str, engine: &(PathBuf, PathBuf)) -> Command {
+fn cockpit_command(uv: &str, repo: &Path, token: &str, engine: &(PathBuf, PathBuf), lang: &str) -> Command {
     // The cockpit (and later the fleet) run in their own visible windows ON PURPOSE — the splash tells the
     // user they'll open and what they are. "Shut down" closes them all safely.
     //
@@ -193,6 +195,7 @@ fn cockpit_command(uv: &str, repo: &Path, token: &str, engine: &(PathBuf, PathBu
         .env("AIMEAT_AGENCY", "1") // lets runtime code branch appliance-vs-dev explicitly
         .env("AIMEAT_AGENCY_TOKEN", token)
         .env("AIMEAT_AGENCY_PORT", port().to_string())
+        .env("AIMEAT_AGENCY_LANG", lang) // the black window says in it what it is
         .env("AIMEAT_AGENCY_DATA", repo)
         .env("AIMEAT_AGENCY_NODE_DIR", &engine.0)
         .env("AIMEAT_AGENCY_CONNECTOR_DIR", &engine.1)
@@ -207,7 +210,7 @@ fn cockpit_command(uv: &str, repo: &Path, token: &str, engine: &(PathBuf, PathBu
 fn self_check(handle: &AppHandle) -> i32 {
     let token = handle.state::<AppState>().token.clone();
     let done = provision(handle, "en", &|m| println!("{m}")).and_then(|(uv, repo)| {
-        let mut c = cockpit_command(&uv, &repo, &token, &engine_dirs(handle));
+        let mut c = cockpit_command(&uv, &repo, &token, &engine_dirs(handle), "en");
         c.arg("--self-check").status().map_err(|e| e.to_string())
     });
     match done {
@@ -258,11 +261,16 @@ fn start_provisioning(handle: AppHandle) {
     std::thread::spawn(move || {
         let say = |m: &str| splash_say(&handle, m);
         let engine = engine_dirs(&handle);
-        warm_engine(&engine);
-        match provision(&handle, &lang, &say) {
+        let warm = warm_engine(&engine);
+        let ready = provision(&handle, &lang, &say);
+        if let Some(mut w) = warm {
+            let _ = w.kill();
+            let _ = w.wait();
+        }
+        match ready {
             Ok((uv, repo)) => {
                 say(&status(&lang, "starting"));
-                match cockpit_command(&uv, &repo, &token, &engine).spawn() {
+                match cockpit_command(&uv, &repo, &token, &engine, &lang).spawn() {
                     Ok(mut child) => {
                         *handle.state::<AppState>().pid.lock().unwrap() = Some(child.id());
                         if wait_up(Duration::from_secs(120)) {

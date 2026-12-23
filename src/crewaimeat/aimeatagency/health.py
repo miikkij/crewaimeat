@@ -17,6 +17,7 @@ from crewaimeat.aimeatagency import (
     connect,
     connector_update,
     engine,
+    link,
     modelkey,
     node,
     paths,
@@ -40,6 +41,9 @@ _M = {
         "engine_missing": "puuttuu: node={node} liitin={conn}",
         "model": "Malli",
         "model_ai": "AIMEAT ajaa mallin {m}",
+        "model_wait": "AIMEAT ajaa mallin; sen nimi näkyy, kun yhteys on auki",
+        "opening": "yhteyttä avataan",
+        "waits": "odottaa yhteyttä",
         "model_none": "agenteilla ei ole vielä mallia, jolla ajatella",
         "pc_off": "tämä kone ei ole vielä yhdistetty",
         "pc_ok": "tämä kone on yhdistetty nimellä {n}",
@@ -51,13 +55,13 @@ _M = {
         "no_key": "avainta ei ole tallennettu",
         "or_refused": "OpenRouter hylkäsi avaimen (peruttu tai kirjoitusvirhe)",
         "or_http": "OpenRouter vastasi HTTP {s}",
-        "serve_down": "ei käynnissä — agentit eivät tavoita palvelimiaan",
+        "serve_down": "yhteys ei ole auki, joten agentit eivät saa töitä",
         "inst_down": "ei vastaa: {d}",
         "inst_direct": "tavoitettavissa, mutta ilman suoraa yhteyttä: agentit huomaavat uuden työn noin 30 sekunnin "
         "viiveellä (palvelimella AIMEAT_CONNECT_TUNNEL_ENABLED on pois päältä)",
         "waiting": "odottaa hyväksyntää — koodi {c}",
         "not_connected": "ei vielä liitetty palvelimeensa",
-        "not_served": "yhteyspalvelu ei kanna tätä agenttia",
+        "not_served": "agentti ei ole tämän koneen yhteydessä mukana",
         "mode": "tila on '{m}': jokainen tehtävä odottaa, kunnes painat palvelimella Aloita",
         "stopped": "ei käynnissä tällä koneella",
         "no_def": "ei käynnissä: agentilla ei ole vielä määritelmää — kuvaile se agentin sivulla",
@@ -73,6 +77,9 @@ _M = {
         "engine_missing": "missing: node={node} connector={conn}",
         "model": "Model",
         "model_ai": "AIMEAT runs the model {m}",
+        "model_wait": "AIMEAT runs the model; its name shows once the connection is open",
+        "opening": "the connection is being opened",
+        "waits": "waiting for the connection",
         "model_none": "the agents have no model to think with yet",
         "pc_off": "this computer is not connected yet",
         "pc_ok": "this computer is connected as {n}",
@@ -84,13 +91,13 @@ _M = {
         "no_key": "no key saved",
         "or_refused": "OpenRouter refused the key (revoked or mistyped)",
         "or_http": "OpenRouter answered HTTP {s}",
-        "serve_down": "not running — agents cannot reach their instances",
+        "serve_down": "the connection is not open, so the agents get no work",
         "inst_down": "does not answer: {d}",
         "inst_direct": "reachable, but without the live connection: agents notice new work within ~30 s instead of "
         "at once (the instance has AIMEAT_CONNECT_TUNNEL_ENABLED off)",
         "waiting": "waiting for approval — code {c}",
         "not_connected": "not connected to its instance yet",
-        "not_served": "the connection service does not carry this agent",
+        "not_served": "the agent is not part of this computer's connection",
         "mode": "mode is '{m}': each task waits until you press Start on the instance",
         "stopped": "not running on this machine",
         "no_def": "not running: the agent has no definition yet — describe it on its page",
@@ -147,7 +154,8 @@ def _model_row(m: dict, lang: str, model_fn, openrouter_fn) -> dict:
     if st["source"] is None:
         return _row("model", "error", m["model"], m["model_none"], "model")
     if st["source"] == "aimeat":
-        return _row("model", "ok", m["model"], m["model_ai"].format(m=st["model"] or "?"))
+        said = m["model_ai"].format(m=st["model"]) if st["model"] else m["model_wait"]
+        return _row("model", "ok", m["model"], said)
     o = (openrouter_fn or (lambda: openrouter(lang=lang)))()
     if not o["ok"]:
         return _row("model", "error", m["or"], o["detail"], "model")
@@ -169,6 +177,8 @@ def _computer_row(inst: dict, m: dict, lang: str, health_fn, row_fn) -> dict:
     name = computer.holder(url)
     if not name:
         return _row(rid, "error", title, m["pc_off"], f"computer:{url}")
+    if link.opening():
+        return _row(rid, "warn", title, m["opening"])
     try:
         r = row_fn(url)
     except node.NoDaemon:
@@ -226,6 +236,8 @@ def check(
     m = _M.get(lang, _M["en"])
     rows = [_computer_row(i, m, lang, health_fn, computer_fn) for i in store.instances()]
     rows += [_model_row(m, lang, model_fn, openrouter_fn), _engine_row(m)]
+    if link.opening():  # nothing can be asked yet, and none of it is a fault
+        return rows + [_row(f"agent:{a['name']}", "warn", a["name"], m["waits"]) for a in store.agents()]
     listed: dict[str, dict] = {}
     for i in store.instances():
         if not computer.holder(i["url"]):

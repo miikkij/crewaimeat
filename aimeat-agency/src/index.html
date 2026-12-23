@@ -19,6 +19,10 @@
   .spin { margin:22px auto 0; width:24px; height:24px; border:3px solid rgba(255,255,255,.12);
     border-top-color:#a78bfa; border-radius:50%; animation:s .8s linear infinite; }
   .muted { color:#9aa0b4; margin-top:14px; font-size:13px; }
+  .warn { display:flex; gap:14px; text-align:left; margin-top:22px; padding:14px 16px; border:1px solid #4a3b1c; border-left:4px solid #f0b429;
+    border-radius:10px; background:#1d1a14; font-size:13.5px; line-height:1.5; color:#d9d6cc; }
+  .warn svg { flex:0 0 26px; width:26px; height:26px; color:#f0b429; }
+  .warn b { display:block; color:#fff; font-size:14.5px; margin-bottom:2px; }
   .hidden { display:none; }
   @keyframes s { to { transform:rotate(360deg); } }
 </style>
@@ -51,11 +55,16 @@
       <button id="begin" class="btn"></button>
     </div>
 
-    <!-- After Begin: silent progress (no console windows pop up). -->
+    <!-- After Begin. The black window opens during this, at EVERY start, so it is told here every time: the
+         gate above is seen once, and somebody who updates never sees it (the owner, 2026-12-23). -->
     <div id="progress" class="hidden">
       <div class="spin"></div>
       <div class="muted" id="status">…</div>
       <div class="muted" id="elapsed" role="timer"></div>
+      <div class="warn" role="note">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2 1.9 20.5h20.2z"/><path d="M12 9.5v5"/><path d="M12 17.6v.1"/></svg>
+        <div><b id="win-title"></b><span id="win-text"></span></div>
+      </div>
     </div>
   </div>
 
@@ -71,6 +80,9 @@
                 fi:"Sen jälkeen sovellus avautuu. Yhdistät tämän koneen AIMEATiin kerran, ja agenttisi tulevat sille itse." },
       note:   { en:"Nothing happens until you click Begin. To close everything safely (the windows too), use the “Shut down” button in the app — don't close the windows yourself.",
                 fi:"Mitään ei tapahdu ennen kuin painat Aloita. Kun haluat sulkea kaiken turvallisesti (myös komentoikkunat), käytä sovelluksen “Sammuta”-painiketta — älä sulje ikkunoita itse." },
+      winT:   { en:"Leave the black window open", fi:"Jätä musta ikkuna auki" },
+      winX:   { en:"It opens in a moment and keeps this app running. You can minimise it.",
+                fi:"Se aukeaa kohta ja pitää tämän sovelluksen käynnissä. Voit pienentää sen." },
       begin:  { en:"Begin", fi:"Aloita" },
       starting:{ en:"Starting…", fi:"Avataan…" },
     };
@@ -84,6 +96,8 @@
       document.getElementById("plan").innerHTML = "<li>"+t("s1")+"</li><li>"+t("s2")+"</li><li>"+t("s3")+"</li>";
       document.getElementById("plan-note").textContent = t("note");
       document.getElementById("begin").textContent = t("begin");
+      document.getElementById("win-title").textContent = t("winT");
+      document.getElementById("win-text").textContent = t("winX");
     }
     function showProgress(msg) {
       // Work has started — lock the language + hide the offer/gate.

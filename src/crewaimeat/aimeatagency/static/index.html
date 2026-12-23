@@ -62,10 +62,16 @@ tr.click{cursor:pointer} tr.click:hover{background:var(--soft)}
 .job .todo{color:var(--muted)} .job .done .mark{color:var(--ok)} .job .failed .mark{color:var(--err)}
 .job .sec{color:var(--muted);font-variant-numeric:tabular-nums;font-size:13px;margin-left:8px}
 .job .sub{color:var(--muted);font-size:14px}
+.strip{max-width:936px;margin:18px auto 0;padding:14px 18px;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:var(--radius);background:var(--panel);display:flex;gap:14px;align-items:flex-start}
+.strip.warn{border-left-color:var(--warn)}
+.strip .ic{flex:0 0 24px;line-height:1.4;text-align:center} .strip .ic svg{width:24px;height:24px;display:block;color:var(--warn)}
+.strip .tx{flex:1;min-width:0} .strip .tx p{margin:3px 0 0;color:var(--muted)}
+.strip .ac{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .choice{border:1px solid var(--line);border-radius:8px;padding:13px 15px;margin-top:10px}
 .choice.on{border-color:var(--accent);background:var(--soft)}
 .namehint{font-size:13px;color:var(--muted);margin-top:4px;min-height:1.5em}
-@media (max-width:640px){ header{flex-wrap:wrap} nav{margin-left:0} main{padding:14px} }
+@media (max-width:1024px){ .strip{margin-left:22px;margin-right:22px} }
+@media (max-width:640px){ .strip{margin-left:14px;margin-right:14px;flex-wrap:wrap} header{flex-wrap:wrap} nav{margin-left:0} main{padding:14px} }
 </style>
 </head>
 <body>
@@ -81,6 +87,8 @@ tr.click{cursor:pointer} tr.click:hover{background:var(--soft)}
   <select class="lang" id="lang"><option value="fi">Suomi</option><option value="en">English</option></select>
   <button class="btn ghost small" id="quit" data-t="quit"></button>
 </header>
+<div id="winNote" class="strip warn hidden" role="note"></div>
+<div id="link" class="strip hidden"></div>
 <main id="main"></main>
 <div id="overlay" class="overlay hidden"><div class="card" id="overlayCard"></div></div>
 
@@ -88,8 +96,15 @@ tr.click{cursor:pointer} tr.click:hover{background:var(--soft)}
 const TOKEN = "__AGENCY_TOKEN__";
 const T = {
  fi:{
-  quit:"Sammuta", quit_ask:"Sammutetaanko sovellus? Agentit eivät tee työtä tällä koneella ennen kuin avaat sen uudelleen.", quit_done:"Sovellus on sammutettu. Voit sulkea ikkunan.",
+  quit_busy:"Suljetaan yhteys ja agentit. Ikkuna sulkeutuu itse, tavallisesti alle puolessa minuutissa.", quit:"Sammuta", quit_ask:"Sammutetaanko sovellus? Agentit eivät tee työtä tällä koneella ennen kuin avaat sen uudelleen.", quit_done:"Sovellus on sammutettu. Ikkuna sulkeutuu itse. Jos se jää auki, voit sulkea sen.",
   nav_model:"Malli", nav_computer:"Tämä kone",
+  w_title:"Jätä musta ikkuna auki", w_text:"Sovelluksen mukana aukeaa musta ikkuna, jonka otsikko on AIMEAT Agency. Se pitää sovelluksen käynnissä ja näyttää, mitä sovellus tekee. Voit pienentää sen. Jos suljet sen, myös sovellus sulkeutuu. Kun haluat lopettaa, paina Sammuta: se sulkee molemmat.", w_ok:"Selvä",
+  l_opening:"Avataan yhteyttä AIMEATiin", l_wait:"Sinun ei tarvitse tehdä mitään. Tavallisesti tähän menee alle puoli minuuttia.", l_slow:"Kone on nyt kovassa työssä, joten tämä kestää tavallista kauemmin, ehkä muutaman minuutin. Sovellus odottaa, ja jatkaa heti kun yhteys aukeaa.",
+  l_retry:"Yhteys AIMEATiin ei vielä auennut", l_retry_text:"Sovellus yrittää itse uudelleen {n} sekunnin päästä. Agenttisi ja niiden työt ovat tallessa AIMEATissa.", l_retry_many:"Jos tämä toistuu, paina Sammuta ja avaa sovellus uudelleen. Jos sekään ei auta, käynnistä kone uudelleen.", l_now:"Yritä nyt",
+  l_signin:"AIMEAT pyytää kirjautumaan uudelleen", l_signin_text:"Tämän koneen kirjautuminen on päättynyt tai se on peruttu. Hyväksyt koneen selaimessa, ja agentit jatkavat töitään.",
+  l_up:"Yhteys on auki", l_agents:"Agenttisi näkyvät tässä, kun yhteys on auki.", l_pill:"odottaa yhteyttä", l_new:"Uuden agentin voi tehdä, kun yhteys on auki", m_ai_opening:"Selviää, kun yhteys AIMEATiin on auki.",
+  h_slow:"Kone on nyt kovassa työssä, joten tämä kestää tavallista kauemmin. Sovellus odottaa.",
+  det_help:"Tämä on tekninen syy. Voit kopioida sen ja lähettää sille, joka auttaa sinua.", copy:"Kopioi", copied:"Kopioitu",
   h_c_address:"Kysytään palvelimelta, vastaako se.",
   h_c_page:"Sivu avautuu selaimeesi itsestään. Ensimmäisellä kerralla tähän voi mennä minuutti, koska Windows tarkistaa juuri asennetut tiedostot.",
   h_c_service:"Hyväksyntä on tallessa. Nyt käynnistyy ohjelma, joka pitää tämän koneen yhteydessä AIMEATiin. Tavallisesti 5–20 s.",
@@ -140,14 +155,21 @@ const T = {
   reconnect:"Liitä uudelleen", runs:"Viimeisimmät ajot", noruns:"Ei vielä ajoja.", log:"Loki", def:"Mitä agentti tekee",
   define_title:"Kuvaile, mitä agentti tekee", define_help:"Tällä agentilla ei ole vielä määritelmää, joten se ei voi tehdä töitä. Kuvaile tehtävä omin sanoin.", edit:"Muuta agenttia", edit_make:"Tee muutos", edit_desc:"Kerro, mitä haluat muuttaa", publish:"Ota käyttöön",
   open_node:"Avaa AIMEATissa",
-  health_title:"Kunto", refresh:"Päivitä", fix:"Korjaa", open_agent:"Avaa agentti", fix_serve:"Käynnistä yhteyspalvelu uudelleen",
+  health_title:"Kunto", refresh:"Päivitä", fix:"Korjaa", open_agent:"Avaa agentti", fix_serve:"Avaa yhteys uudelleen",
   inst_remove:"Poista",
   st_done:"valmis", output:"Näytä tulos", st_failed:"epäonnistui", st_active:"käynnissä", st_queued:"jonossa", model:"Malli",
 
  },
  en:{
-  quit:"Shut down", quit_ask:"Shut the app down? The agents do no work on this computer until you open it again.", quit_done:"The app is shut down. You can close the window.",
+  quit_busy:"Closing the connection and the agents. The window closes by itself, usually in under half a minute.", quit:"Shut down", quit_ask:"Shut the app down? The agents do no work on this computer until you open it again.", quit_done:"The app is shut down. The window closes by itself. If it stays open, you can close it.",
   nav_model:"Model", nav_computer:"This computer",
+  w_title:"Leave the black window open", w_text:"A black window titled AIMEAT Agency opens with the app. It keeps the app running and shows what the app is doing. You can minimise it. If you close it, the app closes too. When you want to stop, press Shut down: it closes both.", w_ok:"Got it",
+  l_opening:"Opening the connection to AIMEAT", l_wait:"There is nothing you need to do. This usually takes under half a minute.", l_slow:"The computer is very busy right now, so this takes longer than usual, perhaps a few minutes. The app waits, and goes on as soon as the connection opens.",
+  l_retry:"The connection to AIMEAT did not open yet", l_retry_text:"The app tries again by itself in {n} seconds. Your agents and their work are safe in AIMEAT.", l_retry_many:"If this keeps happening, press Shut down and open the app again. If that does not help either, restart the computer.", l_now:"Try now",
+  l_signin:"AIMEAT asks you to sign in again", l_signin_text:"This computer's sign-in has ended or was withdrawn. You approve the computer in the browser, and the agents go on with their work.",
+  l_up:"The connection is open", l_agents:"Your agents show here once the connection is open.", l_pill:"waiting for the connection", l_new:"You can make a new agent once the connection is open", m_ai_opening:"This is known once the connection to AIMEAT is open.",
+  h_slow:"The computer is very busy right now, so this takes longer than usual. The app waits.",
+  det_help:"This is the technical reason. You can copy it and send it to the person who helps you.", copy:"Copy", copied:"Copied",
   h_c_address:"Asking the server whether it answers.",
   h_c_page:"The page opens in your browser by itself. The first time this can take a minute, because Windows checks the newly installed files.",
   h_c_service:"Your approval is saved. Now the program that keeps this computer connected to AIMEAT starts. Usually 5–20 s.",
@@ -198,7 +220,7 @@ const T = {
   reconnect:"Reconnect", runs:"Latest runs", noruns:"No runs yet.", log:"Log", def:"What the agent does",
   define_title:"Describe what the agent does", define_help:"This agent has no definition yet, so it cannot work. Describe its job in your own words.", edit:"Change the agent", edit_make:"Make the change", edit_desc:"Say what you want changed", publish:"Put into use",
   open_node:"Open in AIMEAT",
-  health_title:"Health", refresh:"Refresh", fix:"Fix", open_agent:"Open the agent", fix_serve:"Restart the connection service",
+  health_title:"Health", refresh:"Refresh", fix:"Fix", open_agent:"Open the agent", fix_serve:"Open the connection again",
   inst_remove:"Remove",
   st_done:"done", output:"Show the result", st_failed:"failed", st_active:"running", st_queued:"queued", model:"Model",
 
@@ -216,7 +238,8 @@ document.addEventListener("click", async ev => {
   const a = ev.target.closest && ev.target.closest("a.ref"); if(!a) return;
   ev.preventDefault();
   try{ const d = await api("GET","/api/problems/"+a.dataset.ref);
-    $("#overlayCard").innerHTML = `<h2>${t("details")}</h2><p class="muted">${escRaw(d.at)} · ${escRaw(d.where)}</p><div class="log">${escRaw(d.type)}: ${escRaw(d.text)}</div><div class="row" style="margin-top:12px"><button class="btn" id="dClose">${t("close")}</button></div>`;
+    $("#overlayCard").innerHTML = `<h2>${t("details")}</h2><p class="muted">${t("det_help")}</p><div class="log" id="dText">${escRaw(d.at)} · ${escRaw(d.where)}\n${escRaw(d.type)}: ${escRaw(d.text)}</div><div class="row" style="margin-top:12px"><button class="btn" id="dClose">${t("close")}</button><button class="btn ghost" id="dCopy">${t("copy")}</button></div>`;
+    $("#dCopy").onclick = () => navigator.clipboard.writeText($("#dText").textContent).then(() => { $("#dCopy").textContent = t("copied"); }).catch(e => alert(e.message));
     $("#overlay").classList.remove("hidden"); $("#dClose").onclick = () => $("#overlay").classList.add("hidden");
   }catch(e){ alert(e.message); }
 });
@@ -258,6 +281,7 @@ function stepDetail(job, st){
   const d = st.detail || {}; const out = [];
   const help = st.state==="active" && STEP_HELP[job.kind] && STEP_HELP[job.kind]+st.key;
   if(help && t(help)!==help) out.push(esc(t(help)));
+  if(st.state==="active" && st.seconds>45 && ["page","service","online","ready","try"].includes(st.key)) out.push(esc(t("h_slow")));
   if(job.kind==="computer" && st.key==="online" && d.name) out.push(esc(fill("d_computer",{name:d.name})));
   if(job.kind==="computer" && st.key==="model" && st.state==="done") out.push(esc(fill(d.source ? "d_src_"+d.source : "d_src_none",{m:d.model})));
   if(job.kind==="computer" && st.key==="agents" && st.state==="done") out.push(esc(fill("d_agents",{n:d.count})));
@@ -314,7 +338,7 @@ const live = kind => (STATE.jobs||[]).find(j => j.kind === kind);
 
 function openUrl(url){ api("POST","/api/open",{url}).catch(e=>alert(e.message)); }
 
-$("#quit").onclick = async () => { if(!confirm(t("quit_ask"))) return; try{ await api("POST","/api/shutdown"); }catch(e){}; document.body.innerHTML = `<main><div class="card"><p>${t("quit_done")}</p></div></main>`; };
+$("#quit").onclick = async () => { if(!confirm(t("quit_ask"))) return; document.body.innerHTML = `<main><div class="card"><p><span class="spin"></span> ${t("quit_busy")}</p></div></main>`; try{ await api("POST","/api/shutdown"); }catch(e){}; document.body.innerHTML = `<main><div class="card"><p>${t("quit_done")}</p></div></main>`; };
 let STATE = null, VIEW = "agents", DRAFT = null;
 
 function paintStatic(){
@@ -322,14 +346,56 @@ function paintStatic(){
   document.querySelectorAll("[data-t]").forEach(el => el.textContent = t(el.dataset.t));
   $("#lang").value = LANG;
 }
-$("#lang").onchange = e => { LANG = e.target.value; try{localStorage.setItem("agencyLang", LANG)}catch(_){}; paintStatic(); render(); };
+$("#lang").onchange = e => { LANG = e.target.value; try{localStorage.setItem("agencyLang", LANG)}catch(_){}; paintStatic(); paintLink(); windowNote(); render(); };
+
+// ── the connection: one line under the header, on every page, for as long as it is not open ──
+const TRIANGLE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2 1.9 20.5h20.2z"/><path d="M12 9.5v5"/><path d="M12 17.6v.1"/></svg>';
+let LINK = {state:"off"};
+const opening = () => LINK.state==="opening" || LINK.state==="retry";
+function paintLink(){
+  const box = $("#link"), l = LINK, s = l.state; if(!box) return;
+  if(!["opening","retry","signin"].includes(s)){ if(!box._bye) box.classList.add("hidden"); box._s = null; return; }
+  if(box._s !== s+LANG){  // the frame once, then only the words that change: a spinner redrawn every second jerks
+    box._s = s+LANG; clearTimeout(box._bye); box._bye = null;
+    box.className = "strip" + (s==="opening" ? "" : " warn");
+    box.innerHTML = `<span class="ic">${s==="opening" ? '<span class="spin"></span>' : TRIANGLE}</span><div class="tx" role="status"><b>${esc(t("l_"+s))}</b> <span class="muted lsec" aria-hidden="true"></span><p class="ltext"></p></div><div class="ac"></div>`;
+    if(s==="retry"){ box.querySelector(".ac").innerHTML = `<button class="btn small">${t("l_now")}</button>`; box.querySelector(".ac .btn").onclick = async () => { LINK = await api("POST","/api/link"); paintLink(); }; }
+    if(s==="signin"){ box.querySelector(".ac").innerHTML = `<button class="btn small">${t("c_renew")}</button>`; box.querySelector(".ac .btn").onclick = () => { const i = STATE.instances.find(x=>x.connected); go("computer").then(() => i && connectNow({url:i.url, owner:"", fresh:true}, "#cJob")); }; }
+  }
+  setHtml(box.querySelector(".lsec"), s==="opening" ? `${l.seconds} ${t("sec")}` : "");
+  setHtml(box.querySelector(".ltext"), s==="opening" ? esc(t(l.seconds>40 ? "l_slow" : "l_wait"))
+    : s==="retry" ? esc(fill("l_retry_text",{n:l.next_in||0}) + (l.attempt>2 ? " "+t("l_retry_many") : "") + (l.ref ? ` [ref:${l.ref}]` : "")) : esc(t("l_signin_text")));
+}
+async function watchLink(){
+  let was = null;  // what this watch saw last: a view that reads the state in between must not hide a change
+  while($("#link")){
+    const waited = was==="opening" || was==="retry";
+    try{ LINK = await api("GET","/api/link"); }catch(e){ /* the app is closing, or the next look asks again */ }
+    paintLink();
+    if(waited && LINK.state==="up" && $("#link")){
+      const box = $("#link"); box.className = "strip"; box._s = null;
+      box.innerHTML = `<span class="ic" style="color:var(--ok)">✓</span><div class="tx" role="status"><b>${esc(t("l_up"))}</b></div>`;
+      box._bye = setTimeout(() => { box._bye = null; paintLink(); }, 4000);
+    }
+    // What was drawn while waiting is drawn again; a form somebody is filling in is left alone.
+    if(was && was!==LINK.state && (waited || opening()) && ($("#lists") || $("#mCheck") || $("#hRows"))) render().catch(()=>{});
+    was = LINK.state;
+    await new Promise(r => setTimeout(r, opening() ? 1000 : 4000));
+  }
+}
+function windowNote(){
+  const box = $("#winNote"); let seen = null; try{ seen = localStorage.getItem("agencyWindowNote"); }catch(e){}
+  box.classList.toggle("hidden", !(STATE && STATE.window) || !!seen);
+  box.innerHTML = `<span class="ic">${TRIANGLE}</span><div class="tx"><b>${t("w_title")}</b><p>${t("w_text")}</p></div><div class="ac"><button class="btn small">${t("w_ok")}</button></div>`;
+  box.querySelector("button").onclick = () => { try{ localStorage.setItem("agencyWindowNote","1"); }catch(e){}; box.classList.add("hidden"); };
+}
 function go(v){ VIEW = v; document.querySelectorAll("#nav button").forEach(x=>x.classList.toggle("on", x.dataset.view===v)); return render(); }
 document.querySelectorAll("#nav button").forEach(b => b.onclick = () => go(b.dataset.view));
 
-async function load(){ STATE = await api("GET","/api/state"); return STATE; }
+async function load(){ STATE = await api("GET","/api/state"); LINK = STATE.link; return STATE; }
 
 async function render(){
-  await load();
+  await load(); paintLink(); windowNote();
   if(STATE.migration.pending){ return showMigration(); }
   const first = !STATE.instances.some(i => i.connected) && !STATE.agents.some(a => a.connected);
   $("#nav").classList.toggle("hidden", first);
@@ -402,10 +468,10 @@ function renderComputer(){
 async function renderModel(){
   const m = STATE.model, ai = m.aimeat, inst = STATE.instances.find(i=>i.connected);
   const inUse = k => m.source===k ? `<span class="pill ok">${t("m_inuse")}</span>` : "";
-  $("#main").innerHTML = `<div class="card"><h2>${t("m_title")}</h2>${m.source?"":`<p>${t("m_none")}</p>`}
+  $("#main").innerHTML = `<div class="card"><h2>${t("m_title")}</h2>${m.source || ai.reason==="not_read" || opening()?"":`<p>${t("m_none")}</p>`}
     <div class="choice ${m.source==="aimeat"?"on":""}"><div class="row"><b>${t("m_ai")}</b>${inUse("aimeat")}</div>
-      <p class="muted" style="margin:6px 0 10px">${esc(ai.ok ? fill("m_ai_on",{m:ai.model}) : t(ai.reason==="not_read"?"m_ai_unread":"m_ai_off"))}</p>
-      <div class="row">${ai.ok && m.source!=="aimeat"?`<button class="btn small" id="mUseAi">${t("m_use")}</button>`:""}${inst?`<button class="btn ${ai.ok?"ghost ":""}small" id="mOpen">${t("m_ai_open")}</button>`:""}<button class="btn ghost small" id="mCheck">${t("m_ai_check")}</button></div></div>
+      <p class="muted" style="margin:6px 0 10px">${esc(ai.ok ? fill("m_ai_on",{m:ai.model}) : t(opening()?"m_ai_opening":ai.reason==="not_read"?"m_ai_unread":"m_ai_off"))}</p>
+      <div class="row">${ai.ok && m.source!=="aimeat"?`<button class="btn small" id="mUseAi">${t("m_use")}</button>`:""}${inst?`<button class="btn ${ai.ok?"ghost ":""}small" id="mOpen">${t("m_ai_open")}</button>`:""}<button class="btn ghost small" id="mCheck" ${opening()?"disabled":""}>${t("m_ai_check")}</button></div></div>
     <div class="choice ${m.source==="computer"?"on":""}"><div class="row"><b>${t("m_or")}</b>${inUse("computer")}</div>
       <p class="muted" style="margin:6px 0 10px">${m.computer.has_key?t("m_or_have"):t("m_or_help")}</p>
       <div class="row">${m.computer.has_key && m.source!=="computer"?`<button class="btn small" id="mUsePc">${t("m_use")}</button>`:""}<button class="btn ${m.computer.has_key?"ghost ":""}small" id="mGet">${m.computer.has_key?t("m_or_new"):t("m_or_btn")}</button><span class="muted" id="mWait"></span></div>
@@ -441,13 +507,14 @@ async function renderModel(){
 // ── agents ──
 async function renderAgents(){
   if(DRAFT) return newAgent();  // a "make again" from the 0.8.x notice waits here until setup is done
-  $("#main").innerHTML = `<div class="row" style="margin-bottom:14px"><span class="spacer"></span><button class="btn" id="newA">${t("new_agent")}</button></div>
+  $("#main").innerHTML = `<div class="row" style="margin-bottom:14px"><span class="spacer"></span><span class="muted" id="newWhy">${opening()?t("l_new"):""}</span><button class="btn" id="newA" ${opening()?"disabled":""}>${t("new_agent")}</button></div>
     <div id="making"></div><div id="lists"><p class="muted"><span class="spin"></span></p></div>`;
   $("#newA").onclick = () => newAgent();
   const m = live("make"); if(m){ $("#making").innerHTML = `<div class="card"><h2>${esc(m.subject)}</h2><div id="mkBox"></div></div>`; showMake(m, "#mkBox"); }
+  const mine = $("#lists");  // this drawing of the view: one that was drawn over it asks for itself
   await drawAgents();
   // Agents approved anywhere for this computer appear by themselves.
-  while($("#lists") && VIEW==="agents"){ await new Promise(r=>setTimeout(r,6000)); if($("#lists") && VIEW==="agents") await drawAgents(); }
+  while(mine.isConnected && VIEW==="agents"){ await new Promise(r=>setTimeout(r,6000)); if(mine.isConnected && VIEW==="agents") await drawAgents(); }
 }
 let LISTED = "";
 async function drawAgents(){
@@ -455,17 +522,19 @@ async function drawAgents(){
   const box = $("#lists"); if(!box) return;
   const row = (block,a) => {
     let where;
-    if(a.here) where = a.pending ? `<span class="pill warn">${t("waiting")}</span>` : `<span class="pill ${a.running_here?"ok":""}">${a.running_here?t("running"):t("stopped")}</span>`;
+    if(a.here && opening() && !a.pending) where = `<span class="pill warn">${t("l_pill")}</span>`;
+    else if(a.here) where = a.pending ? `<span class="pill warn">${t("waiting")}</span>` : `<span class="pill ${a.running_here?"ok":""}">${a.running_here?t("running"):t("stopped")}</span>`;
     else if(a.elsewhere) where = `<span class="pill">${t("elsewhere")}</span>`;
     else where = `<span class="pill">${t("notrunning")}</span> <button class="btn ghost small" data-runhere="${escRaw(a.name)}" data-inst="${escRaw(block.instance.url)}">${t("run_here")}</button>`;
-    return `<tr class="${a.here?"click":""}" data-name="${a.here?escRaw(a.name):""}"><td><b>${esc(a.title||a.name)}</b>${a.cost?`<div class="muted" style="font-size:13px">${esc(costText(a.cost))} / ${block.cost_days} ${t("days")}</div>`:""}</td><td style="text-align:right">${where}</td></tr>`;
+    const can = a.here && !opening();  // its page asks AIMEAT for everything on it
+    return `<tr class="${can?"click":""}" data-name="${can?escRaw(a.name):""}"><td><b>${esc(a.title||a.name)}</b>${a.cost?`<div class="muted" style="font-size:13px">${esc(costText(a.cost))} / ${block.cost_days} ${t("days")}</div>`:""}</td><td style="text-align:right">${where}</td></tr>`;
   };
   const h = data.instances.map(block => {
     const here = block.agents.filter(a=>a.here), rest = block.agents.filter(a=>!a.here);
     return `<div class="card"><h2>${data.instances.length>1?esc(block.instance.label)+" · ":""}${t("c_view")}</h2>
       ${block.instance.connected?"":`<div class="row"><span class="pill warn">${t("c_off")}</span><button class="btn small" data-goc="1">${t("c_btn")}</button></div>`}
       ${block.note?`<p class="err">${esc(block.note)}</p>`:""}
-      ${here.length?`<table>${here.map(a=>row(block,a)).join("")}</table>`:`<p class="muted">${t("no_agents")}</p>`}
+      ${here.length?`<table>${here.map(a=>row(block,a)).join("")}</table>`:`<p class="muted">${t(opening()?"l_agents":"no_agents")}</p>`}
       ${rest.length?`<details><summary class="muted" style="cursor:pointer;margin-top:10px">${t("others")} (${rest.length})</summary><table>${rest.map(a=>row(block,a)).join("")}</table></details>`:""}</div>`;
   }).join("");
   if(h === LISTED && box.querySelector(".card")) return;
@@ -670,7 +739,7 @@ async function runFix(f){
     if(f.startsWith("computer:")) return go("computer").then(()=>connectNow({url:f.slice(9), owner:"", fresh:true}, "#cJob"));
     if(f==="connector"){ await follow(await api("POST","/api/connector/update?lang="+LANG), "#hJob"); return setTimeout(renderHealth, 1500); }
     if(f.startsWith("agent:")){ return agentDetail(f.slice(6)); }
-    if(f==="serve"){ await api("POST","/api/serve"); }
+    if(f==="serve"){ LINK = await api("POST","/api/serve"); }
     else if(f.startsWith("start:")){ await api("POST",`/api/agents/${f.slice(6)}/start`); }
     else if(f.startsWith("reconnect:")){ const n=f.slice(10); await api("POST",`/api/agents/${n}/reconnect`); return showCode(n); }
     else if(f.startsWith("open:")){ return openUrl(f.slice(5)); }
@@ -679,6 +748,7 @@ async function runFix(f){
 }
 
 paintStatic();
+watchLink();  // on its own: a view that keeps itself up to date never finishes drawing
 render().catch(e => { $("#main").innerHTML = `<p class="err">${esc(e.message)}</p>`; });
 </script>
 </body>

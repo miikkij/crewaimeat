@@ -20,6 +20,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -51,6 +52,11 @@ def log_path(name: str) -> Path:
 
 def _cmdline(pid: int) -> str | None:
     """The live process's command line, or None when it is gone."""
+    from crewaimeat.serve_guard import _command_line
+
+    said = _command_line(pid)  # read from the process itself; a PowerShell takes seconds on a busy computer
+    if said is not None:
+        return said
     if os.name == "nt":
         ps = f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"
         try:
@@ -216,6 +222,15 @@ def tail(name: str, max_bytes: int = 24_000) -> str:
     return "\n".join(reversed(out))
 
 
+# The connection program is waited for this long while it is alive. It says its first word in 4 s on a free
+# computer; on one whose processor was full it needed more than a minute (measured 2026-12-23: the same
+# program's help text took 31 s, and over 170 s at the worst moment).
+SERVE_START_S = 300
+
+_SERVE_LOCK = threading.Lock()  # one start at a time: the watcher (link.py) and the person's own job
+_GUARD: subprocess.Popen | None = None
+
+
 class NotStarted(RuntimeError):
     """The connection program was started and did not come up; the text holds its own last words."""
 
@@ -238,27 +253,38 @@ def _serve_guard(action: str) -> dict:
             "from crewaimeat.aimeatagency import engine",
             "engine.quiet_env(); engine.apply_to_process()",
             "from crewaimeat import serve_guard",
-            f"doc = serve_guard.{action}()",
+            f"doc = serve_guard.{action}(start_timeout={SERVE_START_S})",
             "print('AGENCY2-SERVE ' + json.dumps({k: doc.get(k) for k in ('port', 'pid')}))",
         ]
     )
-    r = subprocess.run(
-        [engine.python_exe(), "-c", code],
-        cwd=str(paths.data_dir()),
-        env=engine.child_env(),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=180,
-        creationflags=_NO_WINDOW,
-    )
-    for line in (r.stdout or "").splitlines():
+    global _GUARD
+    with _SERVE_LOCK:
+        p = _GUARD = subprocess.Popen(
+            [engine.python_exe(), "-c", code],
+            cwd=str(paths.data_dir()),
+            env=engine.child_env(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=_NO_WINDOW,
+        )
+        try:
+            out, err = p.communicate(timeout=SERVE_START_S + 120)
+        except subprocess.TimeoutExpired:
+            _kill_tree(p.pid)
+            out, err = p.communicate()
+            err = f"no answer in {SERVE_START_S + 120} s. {err}"
+        finally:
+            _GUARD = None
+    for line in (out or "").splitlines():
         if line.startswith("AGENCY2-SERVE "):
             import json
 
             return json.loads(line[len("AGENCY2-SERVE ") :])
-    raise NotStarted(f"serve_guard.{action} failed (exit {r.returncode}): {(r.stderr or r.stdout)[-800:]}")
+    raise NotStarted(f"serve_guard.{action} failed (exit {p.returncode}): {(err or out)[-800:]}")
 
 
 def ensure_serve() -> dict:
@@ -274,6 +300,9 @@ def restart_serve() -> dict:
 def stop_serve() -> None:
     from crewaimeat.serve_guard import _kill, this_home_serve_pids
 
+    starting = _GUARD
+    if starting is not None:  # else it would start the program after the app has closed
+        _kill_tree(starting.pid)
     for pid in this_home_serve_pids():
         _kill(pid)
 

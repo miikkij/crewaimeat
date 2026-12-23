@@ -508,7 +508,12 @@ def _guard_pytest() -> None:
         raise RuntimeError("refusing to touch the serve daemon under pytest — mock serve_guard in the test")
 
 
-def ensure_single_serve(timeout: float = 60.0) -> dict:
+def _patience(start_timeout: float | None) -> dict:
+    """How long a daemon that was started may take to answer. Unset: the package's own minute."""
+    return {} if start_timeout is None else {"start_timeout": start_timeout}
+
+
+def ensure_single_serve(timeout: float = 60.0, *, start_timeout: float | None = None) -> dict:
     """Ensure EXACTLY ONE serve daemon is running and return its discovery doc.
 
     Serializes the check->spawn with a cross-process lock, then reaps any daemon that is not the one
@@ -524,7 +529,8 @@ def ensure_single_serve(timeout: float = 60.0) -> dict:
         _set_aside_foreign_record()  # a record naming a reused pid would block the start for ever
         # serve_command() resolves the connector CLI even when a JUST-installed one isn't on this
         # process's PATH yet (the appliance's engine step installs it mid-session).
-        doc = ensure_serve(aimeat_command=serve_command(), auto_start=True)  # discovers, or spawns one
+        # discovers, or spawns one
+        doc = ensure_serve(aimeat_command=serve_command(), auto_start=True, **_patience(start_timeout))
         _record_daemon(doc.get("pid"))  # remember our canonical daemon so the reap can ID our strays by pid
         reaped = _reap_duplicates(doc.get("pid"))
         # A reaped loser may have left serve.json naming a now-dead pid — re-point it at the kept live
@@ -535,7 +541,7 @@ def ensure_single_serve(timeout: float = 60.0) -> dict:
         return doc
 
 
-def restart_serve(timeout: float = 60.0) -> dict:
+def restart_serve(timeout: float = 60.0, *, start_timeout: float | None = None) -> dict:
     """Replace THIS home's serve daemon with a single fresh one — atomically vs the watchdog/guard.
 
     The connector loads its agent set ONLY at startup (no hot-reload route), so attaching a brand-new
@@ -553,7 +559,8 @@ def restart_serve(timeout: float = 60.0) -> dict:
         for pid in this_home_serve_pids():
             _kill(pid)
         _set_aside_foreign_record()
-        doc = ensure_serve(aimeat_command=serve_command(), auto_start=True)  # dead pid -> fresh spawn, waits live
+        # dead pid -> fresh spawn, waits live
+        doc = ensure_serve(aimeat_command=serve_command(), auto_start=True, **_patience(start_timeout))
         _record_daemon(doc.get("pid"))
         _reap_duplicates(doc.get("pid"))
         _assert_serve_json_owner(doc)

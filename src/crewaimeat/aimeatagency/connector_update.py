@@ -24,7 +24,7 @@ import threading
 import time
 from pathlib import Path
 
-from crewaimeat.aimeatagency import computer, engine, jobs, node, paths, procs, store
+from crewaimeat.aimeatagency import computer, engine, jobs, link, node, paths, procs, store
 from crewaimeat.connector_version import npm_latest, older
 
 STEPS = ["look", "download", "try", "wait", "switch"]
@@ -90,7 +90,7 @@ def _update(job: jobs.Job, lang: str) -> dict:
             [engine.node_exe(), str(engine.js_in(target)), "--version"],
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=600,  # in the background; on a busy computer its first word took minutes
             env=engine.child_env(),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -181,7 +181,7 @@ def loop() -> None:
     look()  # one small question to npm, so the Health page knows the newest version from the start
     time.sleep(FIRST_AFTER_S)
     while True:
-        while jobs.running() or not any(computer.holder(i["url"]) for i in store.instances()):
+        while jobs.running() or link.opening() or not any(computer.holder(i["url"]) for i in store.instances()):
             time.sleep(15)
         start()
         time.sleep(EVERY_S)

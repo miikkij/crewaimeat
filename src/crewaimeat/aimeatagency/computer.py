@@ -35,7 +35,7 @@ from crewaimeat.aimeatagency import connect, jobs, node, problems, procs, store
 
 STEPS = ["address", "page", "approve", "service", "online", "model", "agents"]
 APPROVE_WAIT_S = 30 * 60
-ONLINE_WAIT_S = 90
+ONLINE_WAIT_S = 180
 
 # The tools a definition written in this app can use (forge_catalog's menu without the exchange, whose
 # word lets an agent spend). An agent is proposed with what its tools need, and the node refuses a

@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import os
 import secrets
+import sys
 import threading
 import time
 from pathlib import Path
@@ -27,6 +28,7 @@ from crewaimeat.aimeatagency import (
     engine,
     health,
     jobs,
+    link,
     making,
     migrate,
     modelkey,
@@ -42,7 +44,7 @@ from crewaimeat.aimeatagency import (
 )
 
 TOKEN_ENV = "AIMEAT_AGENCY_TOKEN"
-VERSION = "2.2.1"
+VERSION = "2.2.2"
 _STATIC = Path(__file__).parent / "static"
 
 
@@ -155,18 +157,13 @@ def _after_approval(name: str, st: dict | None) -> None:
 
 
 def _autostart() -> None:
-    """Bring this computer's connection and its agents up. Waits for nothing: whether there is a model to
-    think with is each run's own question, and an agent on AIMEAT's model needs no key on this computer."""
-    try:
-        modelkey.apply("computer" if paths.get_env_key() and modelkey.settings().get("source") != "aimeat" else None)
-        if any(computer.holder(i["url"]) for i in store.instances()) or any(a.get("connected") for a in store.agents()):
-            procs.ensure_serve()
-            procs.ensure_spawner()
-            for i in store.instances():
-                modelkey.status(i["url"], fresh=True)
-    except Exception as exc:  # noqa: BLE001 — shown in the health view (serve / not running rows)
-        print(f"[aimeatagency] autostart: {type(exc).__name__}: {exc}", flush=True)
-    engine.warm_up()
+    """Bring this computer's connection and its agents up, and keep them up (link.py). Waits for nothing:
+    whether there is a model to think with is each run's own question, and an agent on AIMEAT's model needs
+    no key on this computer."""
+    modelkey.apply("computer" if paths.get_env_key() and modelkey.settings().get("source") != "aimeat" else None)
+    link.start()
+    if not link.wanted():  # else the connection itself is starting, and this would only compete with it
+        engine.warm_up()
     connector_update.run_in_background()
 
 
@@ -254,12 +251,23 @@ def create_app(token: str | None = None) -> FastAPI:
             ],
             "model": modelkey.status(),
             "jobs": jobs.running(),
+            "link": link.public(),
+            "window": os.name == "nt" and os.environ.get("AIMEAT_AGENCY") == "1",
             "agents": [_agent_view(a, served) for a in store.agents()],
             "migration": migrate.status(),
             "required_scopes": list(connect.REQUIRED_SCOPES),
         }
 
     # ── what is going on ──
+
+    @app.get("/api/link", dependencies=auth)
+    def link_get() -> dict:
+        """Where the computer's connection stands, for the line under the page's header."""
+        return link.public()
+
+    @app.post("/api/link", dependencies=auth)
+    def link_now() -> dict:
+        return link.kick()
 
     @app.get("/api/jobs/{jid}", dependencies=auth)
     def job_get(jid: str) -> dict:
@@ -361,7 +369,7 @@ def create_app(token: str | None = None) -> FastAPI:
         for inst in store.instances():
             url, got, note, spend, cost_note = inst["url"], [], None, {}, None
             h = computer.holder(url)
-            if h:
+            if h and not link.opening():  # while it opens, the page says so and nothing here is a fault
                 try:
                     got = roster.sync(url)
                 except (node.Refused, node.NoDaemon) as exc:
@@ -654,9 +662,9 @@ def create_app(token: str | None = None) -> FastAPI:
 
     @app.post("/api/serve", dependencies=auth)
     def serve() -> dict:
-        doc = procs.restart_serve()
-        procs.restart_spawner()
-        return {"port": doc.get("port")}
+        """The Health page's button: end the connection program, and the watcher opens it again."""
+        procs.stop_serve()
+        return link.kick()
 
     @app.get("/api/problems/{ref}", dependencies=auth)
     def problem(ref: str) -> dict:
@@ -683,6 +691,7 @@ def create_app(token: str | None = None) -> FastAPI:
 
     @app.post("/api/shutdown", dependencies=auth)
     def shutdown() -> dict:
+        link.stop()
         stopped = [a["name"] for a in store.agents() if procs.running(a["name"])]
         procs.stop_spawner()
         procs.stop_serve()
@@ -709,6 +718,41 @@ def _set_old_crews_aside() -> None:
         old.rename(aside)
 
 
+_WINDOW = {
+    "fi": (
+        "AIMEAT Agency: jätä tämä ikkuna auki",
+        """
+  /!\\  JÄTÄ TÄMÄ IKKUNA AUKI
+
+  Tämä ikkuna kuuluu AIMEAT Agencyyn. Se pitää sovelluksen käynnissä ja kertoo, mitä sovellus tekee.
+  Voit pienentää sen. Kun haluat lopettaa, paina sovelluksessa Sammuta: se sulkee tämänkin.
+""",
+    ),
+    "en": (
+        "AIMEAT Agency: leave this window open",
+        """
+  /!\\  LEAVE THIS WINDOW OPEN
+
+  This window is part of AIMEAT Agency. It keeps the app running and tells what the app is doing.
+  You can minimise it. When you want to stop, press Shut down in the app: it closes this one too.
+""",
+    ),
+}
+
+
+def _name_window(lang: str) -> bool:
+    """Say in the black window itself what it is, where the person looks before closing it: the title was a
+    path to python.exe and the text one address. Only for the installed app and only on a real console."""
+    if os.name != "nt" or os.environ.get("AIMEAT_AGENCY") != "1" or not (sys.stdout and sys.stdout.isatty()):
+        return False
+    import ctypes
+
+    title, text = _WINDOW.get(lang, _WINDOW["en"])
+    ctypes.windll.kernel32.SetConsoleTitleW(title)
+    print(f"{text}\n  {VERSION}\n", flush=True)
+    return True
+
+
 def main() -> None:
     import uvicorn
 
@@ -719,7 +763,8 @@ def main() -> None:
     token = os.environ.get(TOKEN_ENV) or secrets.token_urlsafe(32)
     host = "127.0.0.1"
     port = int(os.environ.get("AIMEAT_AGENCY_PORT", "8753"))
-    print(f"[aimeat-agency 2.0] http://{host}:{port}" + ("" if shell else f"/?boot={token}"), flush=True)
+    if not _name_window(os.environ.get("AIMEAT_AGENCY_LANG", "fi")):
+        print(f"[aimeat-agency {VERSION}] http://{host}:{port}" + ("" if shell else f"/?boot={token}"), flush=True)
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         threading.Thread(target=_autostart, name="autostart", daemon=True).start()
     uvicorn.run(create_app(token), host=host, port=port, log_level="warning")

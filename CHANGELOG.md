@@ -55,6 +55,18 @@ daemons import the modules at start. `git log` has the measurement behind each e
   the single OpenRouter model (compared against a local fake endpoint); only the native client
   (`USE_XAI`) now sends crewai's `\nObservation:` stop word. **A computer that uses the browser tool
   needs the Chromium of playwright 1.66: `uv run playwright install chromium` once.**
+- **aimeat-agency 2.2.2** (2026-12-23, the owner's first start of 2.2.1): the app says where the connection
+  stands and keeps at it. On a computer busy with other work the connection program needed over a minute,
+  the app gave it one and gave up for good, the reason went to the black window, and the page showed "the
+  connection service does not answer" and "there are no agents" from its first second. One thread now owns
+  the connection (`aimeatagency/link.py`): a program that is alive is waited for up to five minutes, one that
+  did not start is tried again by itself after 10 s, 30 s and so on, and one that breaks later is opened
+  again. A line under the header says so on every page, with the seconds, what to expect on a busy computer,
+  "Try now" and the reason; a sign-in that AIMEAT no longer accepts gets its own words and button. While it
+  opens, nothing is asked, called a fault or claimed empty. Error texts are whole sentences with a next step,
+  and the technical reason can be copied. The black window is explained with a warning triangle at every
+  start and once in the app, and its own title and text say to leave it open. The app no longer reads the
+  connector's files twice beside the real start, and closing it during a start ends that start too.
 - **aimeat-agency 2.2.1** (2026-12-22, the owner's first run of 2.2.0): the installed app connects. The
   desktop shell named its own folders in a form (`\\?\C:\...`) that `cmd.exe` cannot open, so "Starting the
   connection" failed on every computer after the approval was already given; the tests had given the app

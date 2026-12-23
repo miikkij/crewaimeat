@@ -2,7 +2,7 @@
 
 A downloadable desktop app for people who **describe agents instead of coding them**: describe an agent
 in your own words, approve it in AIMEAT, and watch it run on your computer. No terminal and no JSON.
-Current version **2.2.1**.
+Current version **2.2.2**.
 
 It is a **thin Tauri shell over a local Python cockpit**, `crewaimeat.aimeatagency` (FastAPI). The agent's
 definition lives on the AIMEAT node (`crews.registry.<agent>`); the app does only what needs the
@@ -33,6 +33,11 @@ arrive there, keeps an OpenRouter key if the person uses one, and shows whether 
   (`agency-<computer>-<four characters>`, `computer.py`), and AIMEAT lists the computer at once. That
   connection does no work: it is what AIMEAT hands the keys of approved agents to, and what the app reads
   and proposes with. Its key lasts 90 days; Health offers a new sign-in two weeks before the end.
+- **The connection keeps itself open.** One thread owns it from the app's start to its end (`link.py`): it
+  waits for a slow start, tries a failed one again by itself, opens a broken one again, and the line under
+  the header says where it stands. Until it is open the app asks AIMEAT nothing and calls nothing a fault.
+- **The black window stays open.** It is the app's own process (`python -m crewaimeat.aimeatagency`), visible
+  on purpose. It says so in its title and text, and so do the start page (every time) and the app (once).
 - **Agents arrive.** An agent approved for this computer comes to it without a restart, wherever it was
   made: here, in AIMEAT's own pages, or by the person's AI. The list on the page is AIMEAT's list.
 - **The model.** After the sign-in the app asks AIMEAT whether the person has a key there. If not, they add

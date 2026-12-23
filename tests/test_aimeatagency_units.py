@@ -639,7 +639,10 @@ def test_a_failure_is_a_sentence_and_a_reference_never_the_exception_text():
 
     exc = node.Refused(401, "UNAUTHORIZED", "secret-looking internals")
     said = problems.say(exc, "test", "fi")
-    assert said.startswith("palvelin hylkäsi agentin tunnuksen [ref:") and "internals" not in said
+    assert (
+        said.startswith("AIMEAT ei hyväksynyt kirjautumista. Avaa Tämä kone ja paina Kirjaudu uudelleen. [ref:")
+        and "internals" not in said
+    )
     ref = said.split("[ref:")[1].rstrip("]")
     row = problems.detail(ref)
     assert row["type"] == "Refused" and "internals" in row["text"] and row["where"] == "test"
@@ -662,7 +665,7 @@ def test_validator_lines_reach_the_person_as_a_sentence_and_a_reference():
     bad = json.dumps({**_VALID, "tasks": []})
     res = author.author("uutiset", "x", lang="fi", call=lambda p: bad)
     err = res["errors"][0]
-    assert not res["ok"] and err.startswith("määritelmä ei läpäissyt tarkistusta") and "[ref:" in err
+    assert not res["ok"] and err.startswith("Suunnitelma ei läpäissyt tarkistusta") and "[ref:" in err
     assert problems.detail(err.split("[ref:")[1].rstrip("]"))["type"] == "ValidationError"
 
 
