@@ -142,6 +142,7 @@ SEVEN = datetime.datetime(2026, 10, 13, 7, 4, tzinfo=mc._TZ)
 
 
 def _due(monkeypatch, ws) -> bool:
+    monkeypatch.setattr(mc, "last_local_run", lambda name, rid: None)
     monkeypatch.setattr(mc, "_call", ws)
     return mc.morning_report_due(SEVEN)
 
@@ -169,10 +170,10 @@ def test_a_read_that_fails_costs_a_second_mail_at_worst_never_the_first(monkeypa
     assert _due(monkeypatch, ws) is True
 
 
-def test_outside_the_morning_window_nothing_is_read(monkeypatch):
+def test_before_seven_nothing_is_read(monkeypatch):
     ws = _ws(mail_request={})
     monkeypatch.setattr(mc, "_call", ws)
-    assert mc.morning_report_due(SEVEN.replace(hour=9)) is False and ws.calls == []
+    assert mc.morning_report_due(SEVEN.replace(hour=6)) is False and ws.calls == []
 
 
 # ── a contract scan sees its requests again ──────────────────────────────────

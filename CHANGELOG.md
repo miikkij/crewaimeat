@@ -7,6 +7,10 @@ daemons import the modules at start. `git log` has the measurement behind each e
 ## [Unreleased] — 2026-12-19
 
 ### Added
+- **A late morning report still goes out the same day** (2026-12-24). postman sent it only from 07:00 to
+  07:30, so when the fleet was started later the day had no report and its 07:00 task was closed as done.
+  It is now sent once at postman's first run of the day after 07:00, and the task's answer says what became
+  of the report. A late report is not sent when today's record cannot be read.
 - **The Sanomat writers name no victim, minor, private person or suspect** (2026-12-23). The article prompt
   and the editorial skill (1.1.0) say the rule, and `naming_rule.clear_names` checks every article and the
   editorial before it is published. A text that names one is rewritten without the name and checked again;

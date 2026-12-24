@@ -138,6 +138,7 @@ def _report(monkeypatch, err):
     monkeypatch.setattr("crewaimeat.pulse.publish", lambda *a, **k: None)
     monkeypatch.setattr("crewaimeat.review_queue.publish", lambda *a, **k: None)
     monkeypatch.setattr("crewaimeat.share_public.sync", lambda *a, **k: None)
+    monkeypatch.setattr(mc, "mark_local_run", lambda name, rid: None)  # never the machine's own mark
     mc.build_morning_report()
     return mails, records, {w["key"]: w for w in writes}
 

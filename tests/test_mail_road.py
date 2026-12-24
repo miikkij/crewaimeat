@@ -127,6 +127,7 @@ def test_the_morning_report_fetches_no_image_for_the_node_s_road(env, notified, 
     monkeypatch.setattr("crewaimeat.review_queue.publish", lambda *a, **k: None)
     monkeypatch.setattr("crewaimeat.share_public.sync", lambda *a, **k: None)
     monkeypatch.setattr("crewaimeat.aimeat_crew._aimeat_call", lambda *a, **k: None)  # the public mirror write
+    monkeypatch.setattr(mc, "mark_local_run", lambda name, rid: None)  # never the machine's own mark
     mc.build_morning_report()
     assert looked == []
     assert notified[0] and "kuva:" not in notified[0][0]["body"]

@@ -8,7 +8,8 @@ Layer 1 — the mail contract (any agent gets email-out by writing ONE record):
   allowlist (.env): any `to` not on the list is refused, so the structural spam risk is zero.
 
 Layer 2 — the morning report (07:00 Europe/Helsinki):
-  The idle hook checks the clock; inside the 07:00-07:30 window it composes yesterday's digest
+  The idle hook checks the clock; from 07:00, and later the same day when nothing ran at 07:00
+  (morning_report_state), it composes yesterday's digest
   (activity delta across the crewaimeat organism + the SOME radar + a day-brightening image via
   SearXNG/vision) and writes it as a `mail-request` record (id = morning-<date>) — which the same
   pass then sends. Dedup = the record's existence (restart-safe, canon rule 5).
@@ -58,7 +59,8 @@ _HOME_ORG = "b784641b-a4dd-4d69-adb6-9954dc813e1e"  # crewaimeat — the morning
 _HOME_WS = "ws-mq5vvdgsjwp"  # Internal (mail-request records live here)
 _RADAR_WS = "ws-mq641mohh0e"  # Social Radar (SOME section source)
 _TZ = ZoneInfo("Europe/Helsinki")
-_MORNING_HOUR = 7  # 07:00-07:30 local window
+_MORNING_HOUR = 7  # the report is due from 07:00 local time, the same day
+_REPORT_MARK = "postman_morning_report"  # this machine's own record of the days it mailed (local_marks)
 
 # Runaway guard (canon rule 5): ids handled THIS run; the requested->done lifecycle is the
 # restart-surviving dedup, and the morning report dedups on its own record's existence.
@@ -705,18 +707,38 @@ def _remember_data(sections: list[morning_data.Section]) -> None:
         print(f"[{AGENT}] {morning_data.SEEN_KEY} not saved: the next report repeats these rows", file=sys.stderr)
 
 
-def morning_report_due(now: datetime.datetime | None = None) -> bool:
-    """True inside the 07:00-07:30 Europe/Helsinki window when today's report record is absent."""
+def morning_report_state(now: datetime.datetime | None = None) -> str:
+    """Whether today's report goes out in this pass: `early` (before 07:00) · `due` · `sent` (today's is
+    out already) · `unread` (late, and today's record could not be looked for, so nothing is sent).
+
+    A LATE REPORT STILL GOES OUT THE SAME DAY (owner's decision 2026-12-24). The report was due only
+    from 07:00 to 07:30, so on 2026-12-24, when the fleet was started at 13:24, the waiting 07:00 task
+    ran, sent nothing and was closed as done. After 07:30 the report is due until midnight.
+
+    A failed read weighs differently in the two. In the first half hour it means due: it costs a second
+    mail at worst, never the first (this check read a field the answer no longer had, and from
+    2026-10-10 the report went out twice in every run). Later in the day every wake asks again, so there
+    a failed read would mail the owner over and over: a late report needs an answer that lacks today's
+    record. This machine's own mark, written when the mail has left, ends both."""
     now = now or datetime.datetime.now(_TZ)
-    if not (now.hour == _MORNING_HOUR and now.minute < 30):
-        return False
+    if now.hour < _MORNING_HOUR:
+        return "early"
     rid = f"morning-{now.date().isoformat()}"
+    if last_local_run(_REPORT_MARK, rid) is not None:
+        return "sent"
     # Only whether today's record is there is asked, so its id in the index is enough and no record is
-    # opened. Anything but finding it means due: a read that fails must cost a second mail at worst,
-    # never the first (this check read a field the answer no longer had, and from 2026-10-10 the
-    # report went out twice in every run).
-    d = read_workspace_objects(_call, _HOME_ORG, _HOME_WS, spaces=()) or {}
-    return rid not in published_ids(d, IN_SPACE)
+    # opened.
+    d = read_workspace_objects(_call, _HOME_ORG, _HOME_WS, spaces=())
+    if rid in published_ids(d, IN_SPACE):
+        return "sent"
+    on_time = now.hour == _MORNING_HOUR and now.minute < 30
+    read = isinstance(d, dict) and (isinstance(d.get("index"), dict) or isinstance(d.get("objects"), dict))
+    return "due" if on_time or read else "unread"
+
+
+def morning_report_due(now: datetime.datetime | None = None) -> bool:
+    """True from 07:00 Europe/Helsinki to the end of the day while today's report has not gone out."""
+    return morning_report_state(now) == "due"
 
 
 def build_morning_report() -> dict:
@@ -789,6 +811,7 @@ def build_morning_report() -> dict:
         if smtp:
             img_note = " (no day image found)"
     if not err:
+        mark_local_run(_REPORT_MARK, rid)
         _remember_data(data)
     # The record IS the audit trail + the once-per-day dedup — written done/failed after the send.
     rec = {
@@ -850,15 +873,26 @@ def build_morning_report() -> dict:
     return {"sent": 0 if err else 1, "failed": 1 if err else 0}
 
 
+_REPORT_SAID = {
+    "early": "the report is not due before 07:00",
+    "sent": "today's report has already gone out",
+    "unread": "today's report was NOT sent: whether it has gone out could not be read",
+}
+
+
 def idle_pass() -> dict:
-    """One idle-hook pass: the 07:00 window check (clock + record-existence dedup, no LLM), the
+    """One idle-hook pass: the morning report check (clock + record-existence dedup, no LLM), the
     inbox sweep (Grok replies -> radar), and the pending mail-request sweep. Vision/distill run
-    only when a morning report is actually due."""
+    only when a morning report is actually due. `report` says what became of today's report, so the
+    07:00 task tells it too."""
     res = {"sent": 0, "failed": 0}
-    if morning_report_due():
+    state = morning_report_state()
+    report = _REPORT_SAID.get(state, "")
+    if state == "due":
         m = build_morning_report()
+        report = "today's report was sent now" if m["sent"] else "today's report could not be sent"
         res = {k: res[k] + m[k] for k in res}
-        # Subscribers get theirs in the same window, and a failure there never touches ours: our
+        # Subscribers get theirs in the same pass, and a failure there never touches ours: our
         # report is already written and sent by this line. build_all reports per subscriber.
         from crewaimeat.subscriber_briefing import build_all
 
@@ -869,7 +903,7 @@ def idle_pass() -> dict:
     if inbox.get("processed"):
         print(f"[{AGENT}] inbox pass: {inbox}")
     p = process_mail()
-    return {k: res[k] + p[k] for k in res}
+    return {**{k: res[k] + p[k] for k in res}, "report": report}
 
 
 def make_mail_tools(agent_name: str) -> list:
