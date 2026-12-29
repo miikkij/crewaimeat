@@ -42,10 +42,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -65,6 +68,11 @@ MAX_WORKERS = int(os.environ.get("SPAWN_MAX_WORKERS", "8"))
 # 0 = none), and `Spawner.run_timeout_for` is the one place the limit of a run is decided.
 RUN_TIMEOUT_S = int(os.environ.get("SPAWN_RUN_TIMEOUT_S", "3600"))
 KILL_GRACE_S = 10.0
+# How long running workers may finish their work when the spawner is asked to stop (SIGTERM, Ctrl+C).
+# What still runs after it is ended. The process that stops the spawner has to wait longer than this:
+# add 2 * KILL_GRACE_S, the longest time that ending a worker takes.
+STOP_GRACE_S = float(os.environ.get("SPAWN_STOP_GRACE_S") or KILL_GRACE_S)
+DRAIN_INTERVAL_S = 0.5  # how often the running workers are looked at while the spawner stops
 STATUS_INTERVAL_S = 2.0
 # How often the roster is re-read. The agent set CHANGES UNDER US: the node's basic-agents button
 # enrols new agents into a running daemon without a restart, so a spawner that read its roster once
@@ -239,11 +247,16 @@ class Spawner:
     debounce_s: float = DEBOUNCE_S
     run_timeout_s: int = RUN_TIMEOUT_S
     roster_interval_s: float = ROSTER_INTERVAL_S
+    stop_grace_s: float = STOP_GRACE_S
 
     def __post_init__(self) -> None:
         self.state: dict[str, AgentState] = {a: AgentState(a) for a in self.agents}
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        # Asked to stop: no worker is started from here on. A plain bool and not the event above,
+        # because the SIGTERM handler sets it, and Event.set takes a lock the interrupted code may hold.
+        self.stopping = False
+        self._may_interrupt = False  # the main loop only waits now: a stop may end the wait at once
         # Task ids this spawner has already woken for (per agent). The backlog poll is for work
         # nobody announced, not for work that will not move: a second wake for the same task
         # only repeats whatever kept it open, at the price of another worker start.
@@ -750,7 +763,13 @@ class Spawner:
                 st.invokes += 1
         payload = {"ok": False, "result": {"code": "HANDLER_ERROR", "message": "worker produced no answer"}}
         try:
-            payload = self._run_invoke_worker(agent, frame) or payload
+            if self.stopping:
+                payload["result"] = {
+                    "code": "HANDLER_ERROR",
+                    "message": "the agents on this computer are stopping. Try again when they have started.",
+                }
+            else:
+                payload = self._run_invoke_worker(agent, frame) or payload
         except Exception as exc:  # noqa: BLE001
             payload = {"ok": False, "result": {"code": "HANDLER_ERROR", "message": f"{type(exc).__name__}: {exc}"}}
         port = self._port or self._serve_port()
@@ -827,6 +846,11 @@ class Spawner:
                 return
             now = time.monotonic()
             st.wakes += 1
+            if self.stopping:
+                # Nothing is acknowledged, so nothing is lost: the task stays on the node, a record or a
+                # message in the connector's queue, and the next spawner's first look finds the work.
+                _say(f"[spawner] {agent}: wake while stopping -> no worker, the work waits for the next start")
+                return
             if agent in STOPPED_ON_NODE:
                 # The node wakes no stopped agent (aimeat-protocol 9f7c3a565), so this is a wake sent
                 # before the stop, or the backlog poll's: either way the owner's stop outranks it.
@@ -1018,7 +1042,7 @@ class Spawner:
                 finished.append((st, int(code)))
 
         for st in overdue:  # slow, outside the lock
-            self._kill(st)
+            self._kill(st, f"exceeded {self.run_timeout_for(st.agent) or 0:.0f}s")
 
         with self._lock:
             for st, code in finished:
@@ -1029,11 +1053,9 @@ class Spawner:
                     self._settle(st, -1 if code is None else int(code), killed=True)
             self._drain_queue()
 
-    def _kill(self, st: AgentState) -> None:
-        """Terminate an overdue worker. Runs OUTSIDE the lock — it blocks for up to 20 s."""
-        _say(
-            f"[spawner] {st.agent}: run {st.run_id} exceeded {self.run_timeout_for(st.agent) or 0:.0f}s — terminating",
-        )
+    def _kill(self, st: AgentState, why: str) -> None:
+        """Terminate a worker. Runs OUTSIDE the lock — it blocks for up to 20 s."""
+        _say(f"[spawner] {st.agent}: run {st.run_id} {why} — terminating")
         try:
             st.proc.terminate()
             try:
@@ -1088,6 +1110,12 @@ class Spawner:
             )
             st.dirty = False
             return
+        if self.stopping:
+            # A re-run would be ended with the spawner. The work is where the wake left it (on_wake).
+            if st.dirty or killed:
+                _say(f"[spawner] {agent}: the spawner is stopping -> not run again now, the work waits")
+            st.dirty = False
+            return
         if agent in STOPPED_ON_NODE:
             # STOPPED WHILE IT RAN. A wake held as `dirty`, or the re-run a killed run would get, is
             # work the owner has now said no to. Organisation node 2026-12-12: stopped at 08:50 UTC,
@@ -1125,7 +1153,7 @@ class Spawner:
     def _drain_queue(self) -> None:
         """Give free slots to whoever has waited longest, and the lent slot to an agent a running worker
         waits for (_lend_to). Caller holds the lock."""
-        while self._queue:
+        while self._queue and not self.stopping:
             lent = None
             if self._live_workers() >= self.max_workers:
                 lent = self._lend_to()
@@ -1157,6 +1185,7 @@ class Spawner:
             return {
                 "manager_pid": os.getpid(),
                 "updated": _now(),
+                "stopping": self.stopping,  # True while the running workers finish and nothing new starts
                 "max_workers": self.max_workers,
                 "live_workers": self._live_workers(),
                 "lent_slot": next((a for a, s in self.state.items() if s.busy and s.lent), None),
@@ -1571,10 +1600,65 @@ class Spawner:
 
     # ----------------------------------------------------------------- run --- #
     def serve_forever(self) -> int:
+        """Serve until SIGTERM or Ctrl+C, then stop in order: no new worker, the running ones get
+        `stop_grace_s` seconds to finish, what is left is ended. Returns 0."""
+        give_back = self._stop_on_sigterm()
+        try:
+            self._serve()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            _say(
+                f"[spawner] stopping: no new worker is started, {self._live_workers()} running worker(s) "
+                f"have {self.stop_grace_s:.0f}s to finish"
+            )
+            self.stopping = True
+            self._stop.set()
+            self._shutdown()
+            give_back()
+        return 0
+
+    def _stop_on_sigterm(self) -> Callable[[], None]:
+        """Make SIGTERM stop the spawner the way Ctrl+C does. Returns the call that puts the previous
+        handler back.
+
+        SIGTERM is how a container and a service manager stop a program, and its default ends the
+        process on the spot, with its workers left behind. A handler can be set in the main thread only;
+        elsewhere the owner of the main thread decides about signals.
+
+        The handler runs between two instructions of the main thread, which may hold `_lock` or be in the
+        middle of starting a worker. So it sets a flag, and it raises only while the loop does nothing but
+        wait (`_waiting`)."""
+        if not hasattr(signal, "SIGTERM") or threading.current_thread() is not threading.main_thread():
+            return lambda: None
+
+        def on_sigterm(_signum, _frame) -> None:
+            self.stopping = True
+            if self._may_interrupt:
+                self._may_interrupt = False
+                raise KeyboardInterrupt
+
+        previous = signal.signal(signal.SIGTERM, on_sigterm)
+        # None: the handler was not set from Python and cannot be given back from here.
+        return lambda: signal.signal(signal.SIGTERM, previous if previous is not None else signal.SIG_DFL)
+
+    @contextmanager
+    def _waiting(self) -> Iterator[None]:
+        """A part of the main loop that a stop may end at once: a pause, or a read from the network."""
+        self._may_interrupt = True
+        try:
+            if self.stopping:  # the signal came just before this
+                raise KeyboardInterrupt
+            yield
+        finally:
+            self._may_interrupt = False
+
+    def _serve(self) -> None:
         self.sweep_orphans()
         for agent in list(self.state):
             self.state.pop(agent)
-        self.refresh_roster()
+        with self._waiting():
+            self.refresh_roster()
         for agent in self.agents:  # an explicit --agents list is served even if discovery missed it
             self._ensure_agent(agent)
         live = sorted(a for a, st in self.state.items() if not st.retired)
@@ -1596,30 +1680,25 @@ class Spawner:
         next_roster = time.monotonic() + self.roster_interval_s
         last_roster = time.monotonic()
         next_attach_look = 0.0  # the first look takes stock of what the daemon carries now
-        try:
-            while not self._stop.is_set():
-                self.reap()
-                if self.roster_fn is None and time.monotonic() >= next_attach_look:
-                    next_attach_look = time.monotonic() + ATTACH_WATCH_S
-                    if self.daemon_attached_someone():
-                        self._attached.set()
-                    self.start_unsubscribed()
-                if self.roster_due(next_roster, last_roster):
-                    self._roster_asked.clear()
-                    self._attached.clear()
+        while not self._stop.is_set() and not self.stopping:
+            self.reap()
+            if self.roster_fn is None and time.monotonic() >= next_attach_look:
+                next_attach_look = time.monotonic() + ATTACH_WATCH_S
+                if self.daemon_attached_someone():
+                    self._attached.set()
+                self.start_unsubscribed()
+            if self.roster_due(next_roster, last_roster):
+                self._roster_asked.clear()
+                self._attached.clear()
+                with self._waiting():
                     self.refresh_roster()
-                    last_roster = time.monotonic()
-                    next_roster = last_roster + self.roster_interval_s
-                if self._departed:
-                    self.forget_departed()
-                spawn_state.write_json(spawn_state.status_file(), self.snapshot())
+                last_roster = time.monotonic()
+                next_roster = last_roster + self.roster_interval_s
+            if self._departed:
+                self.forget_departed()
+            spawn_state.write_json(spawn_state.status_file(), self.snapshot())
+            with self._waiting():
                 time.sleep(STATUS_INTERVAL_S)
-        except KeyboardInterrupt:
-            _say("[spawner] stopping (Ctrl+C) — waiting for running workers")
-        finally:
-            self._stop.set()
-            self._shutdown()
-        return 0
 
     def start_retention(self) -> threading.Thread:
         """Remove run logs and audit records older than their retention, now and once a day, in a
@@ -1639,16 +1718,25 @@ class Spawner:
             return [(st.agent, st.run_id) for st in self.state.values() if st.busy and st.run_id]
 
     def _shutdown(self) -> None:
-        deadline = time.monotonic() + KILL_GRACE_S
-        while time.monotonic() < deadline:
+        deadline = time.monotonic() + self.stop_grace_s
+        while True:
             self.reap()
             with self._lock:
                 if self._live_workers() == 0:
                     break
-            time.sleep(0.5)
+            if time.monotonic() >= deadline:
+                break
+            # A drain may be long, and a reader calls an old heartbeat a dead spawner.
+            spawn_state.write_json(spawn_state.status_file(), self.snapshot())
+            time.sleep(DRAIN_INTERVAL_S)
         stuck = [st for st in self.state.values() if st.busy]
+        for st in stuck:  # all of them first, so that their exits overlap instead of adding up
+            try:
+                st.proc.terminate()
+            except Exception as exc:  # noqa: BLE001 — _kill below tries again and says why
+                _say(f"[spawner] {st.agent}: terminate failed ({exc!r})")
         for st in stuck:  # blocking, so outside the lock (see reap)
-            self._kill(st)
+            self._kill(st, f"still works {self.stop_grace_s:.0f}s after the stop")
         with self._lock:
             for st in stuck:
                 if st.busy:

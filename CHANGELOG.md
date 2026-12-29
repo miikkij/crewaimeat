@@ -7,6 +7,11 @@ daemons import the modules at start. `git log` has the measurement behind each e
 ## [Unreleased] — 2026-12-19
 
 ### Added
+- **SIGTERM stops the spawner in order** (2026-12-29). A container is stopped with SIGTERM, and that ended the
+  spawner on the spot with its workers left behind; only Ctrl+C stopped it in order. Now both do the same: no
+  new worker, the running ones get `SPAWN_STOP_GRACE_S` seconds to finish (10, as before), what is left is
+  ended, exit 0. The status file says `stopping: true` meanwhile. A wake that comes after the stop, or was
+  held during a run, starts nothing: the work stays on the node and the next start takes it.
 - **The serve watchdog uses 22 MB, not 208** (2026-12-29, measured on Windows). It held crewai in memory all
   day to look at one process every 20 seconds. It now asks the daemon itself, and the package runs in a child
   that ends, only when there is a daemon to start or a duplicate to stop.
