@@ -108,9 +108,8 @@ jobs:
           & "$ag/node/npm.cmd" install --prefix "$ag/connector" "aimeat@$connector" --no-fund --no-audit
           if ($LASTEXITCODE -ne 0) { throw "connector install failed" }
           & "$ag/node/node.exe" "$ag/connector/node_modules/aimeat/dist/bin/aimeat.js" --version
-          # WHAT AN INSTALLER CAN HOLD. A Windows path stops at 260 characters: the MSI's linker (WiX 3
-          # light.exe) cannot open a longer one (LGHT0103), and the NSIS install leaves the file out, so
-          # the connector fails on the person's computer with ERR_MODULE_NOT_FOUND. The connector ships
+          # WHAT AN INSTALLER CAN HOLD. A Windows path stops at 260 characters: the NSIS install
+          # leaves a longer one out, so the connector fails on the person's computer with ERR_MODULE_NOT_FOUND. The connector ships
           # npm-shrinkwrap.json since aimeat 4.2.0, which keeps its whole tree under
           # node_modules\aimeat\node_modules\ (4.4.0, measured 2026-12-04: 41 859 files, the deepest 193
           # characters from the connector folder, every installer build red).
@@ -134,7 +133,7 @@ jobs:
         run: pnpm install --frozen-lockfile
         working-directory: aimeat-agency
 
-      - name: Build installers (NSIS + MSI) — signed for the updater
+      - name: Build the installer (NSIS) — signed for the updater
         if: startsWith(github.ref, 'refs/tags/')
         run: pnpm tauri build
         working-directory: aimeat-agency
@@ -142,7 +141,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
-      - name: Build unsigned installers for validation
+      - name: Build an unsigned installer for validation
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         shell: pwsh
         run: |
@@ -170,7 +169,6 @@ jobs:
           mkdir -p dist
           NSIS=aimeat-agency/src-tauri/target/release/bundle/nsis
           cp "$NSIS"/*-setup.exe dist/
-          cp aimeat-agency/src-tauri/target/release/bundle/msi/*.msi dist/
           # Build the updater manifest the app polls: version + the minisign signature + the download URL.
           if [ -n "$GITHUB_REF_NAME" ] && [[ "$GITHUB_REF_NAME" == agency-v* ]]; then
             VER="${GITHUB_REF_NAME#agency-v}"

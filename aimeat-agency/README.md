@@ -187,7 +187,7 @@ and prints it in the address.
 cd aimeat-agency
 pnpm install
 pnpm tauri dev       # spawns the cockpit + opens the window
-pnpm tauri build     # NSIS/MSI installer under src-tauri/target/release/bundle/
+pnpm tauri build     # NSIS installer under src-tauri/target/release/bundle/
 ```
 
 The shell builds with the MSVC toolchain; CI builds it on Windows.
@@ -220,8 +220,7 @@ box ticked it also deletes `%LOCALAPPDATA%\aimeat-agency\runtime` and `\engine`
 (`src-tauri/windows/remove-data.ps1`, the only place that names them); a link inside them is removed and what it
 points to is left. An update never deletes data. Python and uv's store (`%APPDATA%\uv`, `%LOCALAPPDATA%\uv`) can
 be in use by other programs, so they stay. The uninstaller does not remove the computer from AIMEAT; it opens
-the page where the person does. The `.msi` has no such box and leaves the start-up entry, so people are pointed
-to `-setup.exe`.
+the page where the person does. There is no `.msi`: it has no such box and leaves the start-up entry.
 
 ## Version and release
 
