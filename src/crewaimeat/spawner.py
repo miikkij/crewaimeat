@@ -53,7 +53,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from crewaimeat import agent_manifest, spawn_retention, spawn_state
+from crewaimeat import agent_manifest, run_end, runtime_features, spawn_retention, spawn_state
 
 # How long one park lasts before we re-park. Short enough that a dropped connection self-heals within
 # half a minute, long enough that a quiet fleet makes ~2 requests a minute per agent over loopback.
@@ -73,6 +73,9 @@ KILL_GRACE_S = 10.0
 # add 2 * KILL_GRACE_S, the longest time that ending a worker takes.
 STOP_GRACE_S = float(os.environ.get("SPAWN_STOP_GRACE_S") or KILL_GRACE_S)
 DRAIN_INTERVAL_S = 0.5  # how often the running workers are looked at while the spawner stops
+# On: a task whose run ended for the time limit (after its one re-run), for memory or for a full disk is
+# failed on the node with the code and what to do (run_end). Off: it stays open for a person.
+FAIL_ENDED_ENV = "SPAWN_FAIL_ENDED_TASKS"
 STATUS_INTERVAL_S = 2.0
 # How often the roster is re-read. The agent set CHANGES UNDER US: the node's basic-agents button
 # enrols new agents into a running daemon without a restart, so a spawner that read its roster once
@@ -178,7 +181,19 @@ def _say(msg: str) -> None:
     it happened four minutes or four hours ago. Asked for repeatedly and worth more than any of the
     detail in the lines themselves.
     """
-    print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}", file=sys.stderr, flush=True)
+    try:
+        print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}", file=sys.stderr, flush=True)
+    except OSError:
+        pass  # the log is on a full disk; the manager goes on
+
+
+def _keep(what: str, write: Callable[[], object]) -> None:
+    """Write one of the manager's own files. A full disk costs the file and never the manager: without it
+    nobody would end the workers or answer a wake."""
+    try:
+        write()
+    except OSError as exc:
+        _say(f"[spawner] {what} could not be written ({exc})")
 
 
 def _now() -> str:
@@ -218,6 +233,7 @@ class AgentState:
     wakes_skipped: int = 0  # wakes that started no worker: for no kind it listens to, or tasks-only and no open task
     retired: bool = False  # dropped from the roster; its loops exit after the park in flight
     lent: bool = False  # its worker runs in the lent slot, one over max_workers (see Spawner._lend_to)
+    oom_kills: int | None = None  # the system's count of memory kills when its run started (run_end.oom_kills)
 
     @property
     def busy(self) -> bool:
@@ -243,6 +259,7 @@ class Spawner:
     offers_fn: object | None = None  # (root, [agent]) -> None; default starts the offers publish pass
     open_tasks_fn: object | None = None  # (agent, statuses) -> [id] | None (not read); default asks the daemon
     queued_tasks_fn: object | None = None  # (agent) -> [task row] | None (not read); default asks the daemon
+    call_fn: object | None = None  # (agent, tool, args) -> dict | None; default calls the node tool by the daemon
     max_workers: int = MAX_WORKERS
     debounce_s: float = DEBOUNCE_S
     run_timeout_s: int = RUN_TIMEOUT_S
@@ -927,6 +944,7 @@ class Spawner:
         """Start one worker. Caller holds the lock."""
         run_id = f"{st.agent}-{int(time.time() * 1000):x}"
         st.lent = lent  # before the spawn: the worker's environment says it
+        oom_kills = run_end.oom_kills()  # what the count was before this run (_end_code)
         try:
             proc = self._spawn(st.agent, run_id)
         except Exception as exc:  # noqa: BLE001 — surface it; do not silently stop serving the agent
@@ -936,21 +954,17 @@ class Spawner:
         st.proc, st.run_id, st.started_at, st.trigger = proc, run_id, time.monotonic(), trigger
         st.dirty = False
         st.runs += 1
-        spawn_state.write_json(
-            spawn_state.pid_file(st.agent),
-            {"pid": proc.pid, "run_id": run_id, "started": _now(), "manager_pid": os.getpid()},
-        )
-        spawn_state.merge_audit(
-            st.agent,
-            run_id,
-            {
-                "trigger": trigger,
-                "started": _now(),
-                "pid": proc.pid,
-                "log": str(spawn_state.log_file(st.agent, run_id)),
-                **({"lent_slot": True} if lent else {}),
-            },
-        )
+        st.oom_kills = oom_kills
+        pid_note = {"pid": proc.pid, "run_id": run_id, "started": _now(), "manager_pid": os.getpid()}
+        _keep(f"{st.agent}: the pid file", lambda: spawn_state.write_json(spawn_state.pid_file(st.agent), pid_note))
+        started = {
+            "trigger": trigger,
+            "started": _now(),
+            "pid": proc.pid,
+            "log": str(spawn_state.log_file(st.agent, run_id)),
+            **({"lent_slot": True} if lent else {}),
+        }
+        _keep(f"{st.agent}: the audit record", lambda: spawn_state.merge_audit(st.agent, run_id, started))
         _say(f"[spawner] {st.agent}: run {run_id} started (pid {proc.pid}, trigger={trigger})")
 
     def run_timeout_for(self, agent: str) -> float | None:
@@ -1044,14 +1058,82 @@ class Spawner:
         for st in overdue:  # slow, outside the lock
             self._kill(st, f"exceeded {self.run_timeout_for(st.agent) or 0:.0f}s")
 
+        # WHY IT ENDED, before the settling, which may start the next run of the same agent: a task has to
+        # be failed while only the ended run can hold it.
+        ends = {st.agent: end for st, code in finished if (end := self._end_code(st, code))}
+        for agent, end in ends.items():
+            self._fail_ended(self.state[agent], end)
+        for st in overdue:
+            if st.killed_last:  # the first timeout gets its one re-run (_settle), so its task stays open
+                self._fail_ended(st, run_end.RUN_TIME_LIMIT)
+
         with self._lock:
             for st, code in finished:
-                self._settle(st, code, killed=False)
+                self._settle(st, code, killed=False, end=ends.get(st.agent))
             for st in overdue:
                 if st.busy:
                     code = st.proc.poll()
-                    self._settle(st, -1 if code is None else int(code), killed=True)
+                    self._settle(st, -1 if code is None else int(code), killed=True, end=run_end.RUN_TIME_LIMIT)
             self._drain_queue()
+
+    def _end_code(self, st: AgentState, code: int) -> str | None:
+        """The code for a worker that ended without us, when the computer is the reason (run_end)."""
+        if code == run_end.EXIT_DISK_FULL:
+            return run_end.RUN_DISK_FULL
+        if code in run_end.SIGKILL_EXITS and run_end.ended_for_memory(code, st.oom_kills, run_end.oom_kills()):
+            return run_end.RUN_OUT_OF_MEMORY
+        # A worker that cannot write its own log cannot say why it ends: it exits 1, or 120 when the last
+        # flush of its output fails.
+        if code in (1, 120) and run_end.disk_is_full(spawn_state.aimeat_home()):
+            return run_end.RUN_DISK_FULL
+        return None
+
+    def _fail_ended(self, st: AgentState, end: str) -> None:
+        """Fail the tasks an ended run had started, with the code and what to do. Outside the lock.
+
+        OFF UNLESS SPAWN_FAIL_ENDED_TASKS IS ON. Without it the task stays active on the node for a person
+        to look at, as it always has. A person who rents the computer does not look into it, so there the
+        task has to say what happened. It goes through `lifecycle.fail_open_tasks`, the path of a runtime
+        that cannot start. The worker notes the tasks it starts in the audit record; a run that noted none
+        was started for every task the node holds open, and none of them ran."""
+        if self.stopping or st.agent in STOPPED_ON_NODE or not runtime_features.env_on(FAIL_ENDED_ENV):
+            return
+        run = spawn_state.read_json(spawn_state.audit_file(st.agent, st.run_id or "")) or {}
+        noted = run.get("tasks")
+        from crewaimeat.lifecycle import fail_open_tasks
+
+        try:
+            fail_open_tasks(
+                self.call_fn or self._call_tool,
+                st.agent,
+                run_end.reason(end, self.run_timeout_for(st.agent)),
+                message=run_end.message(end, self.run_timeout_for(st.agent)),
+                only=set(noted) if isinstance(noted, list) and noted else None,
+            )
+        except Exception as exc:  # noqa: BLE001 — the audit record has the code, and the loop must go on
+            _say(f"[spawner] {st.agent}: could not fail the task of run {st.run_id} ({exc!r}); it stays open")
+
+    def _call_tool(self, agent: str, tool: str, args: dict) -> dict | None:
+        """One node tool as `agent`, through the daemon. None when it was not answered or refused."""
+        if "pytest" in sys.modules and not getattr(self, "_allow_http_in_tests", False):
+            return None  # no live daemon from a test: inject call_fn
+        port = self._serve_port()
+        if port is None:
+            return None
+        import requests
+
+        try:
+            r = requests.post(
+                f"http://127.0.0.1:{port}/local/call/{tool}", json=args, headers=self._daemon_headers(agent), timeout=20
+            )
+            body = r.json() or {}
+        except Exception as exc:  # noqa: BLE001
+            _say(f"[spawner] {agent}: {tool} was not answered ({exc!r})")
+            return None
+        if r.status_code != 200 or body.get("ok") is False:
+            _say(f"[spawner] {agent}: {tool} refused HTTP {r.status_code} {r.text[:160]}")
+            return None
+        return body.get("data") or {}
 
     def _kill(self, st: AgentState, why: str) -> None:
         """Terminate a worker. Runs OUTSIDE the lock — it blocks for up to 20 s."""
@@ -1067,8 +1149,9 @@ class Spawner:
             _say(f"[spawner] {st.agent}: kill failed ({exc!r})")
         # The caller settles it under the lock — this function must not touch shared state itself.
 
-    def _settle(self, st: AgentState, code: int, *, killed: bool) -> None:
-        """Record the ending and release the slot. Caller holds the lock."""
+    def _settle(self, st: AgentState, code: int, *, killed: bool, end: str | None = None) -> None:
+        """Record the ending and release the slot. Caller holds the lock. `end` is the run_end code when
+        the computer, and not the agent, is the reason."""
         seconds = round(time.monotonic() - st.started_at, 1)
         run_id, agent = st.run_id, st.agent
         handle = getattr(st.proc, "_crewaimeat_log", None)
@@ -1085,10 +1168,11 @@ class Spawner:
             except OSError:
                 pass
         if run_id:
-            spawn_state.merge_audit(
-                agent, run_id, {"ended": _now(), "exit_code": code, "seconds": seconds, "killed": killed}
-            )
-        note = " KILLED" if killed else ""
+            fields = {"ended": _now(), "exit_code": code, "seconds": seconds, "killed": killed}
+            if end:
+                fields |= {"end_code": end, "end_reason": run_end.reason(end, self.run_timeout_for(agent))}
+            _keep(f"{agent}: the audit record", lambda: spawn_state.merge_audit(agent, run_id, fields))
+        note = (" KILLED" if killed else "") + (f" {end}" if end else "")
         _say(f"[spawner] {agent}: run {run_id} ended exit={code} in {seconds}s{note}")
         if code == 2:
             # The daemon's auth-failure exit. Re-running would hot-loop against a dead token.
@@ -1210,6 +1294,10 @@ class Spawner:
                     if not s.retired
                 },
             }
+
+    def write_status(self) -> None:
+        """The heartbeat that health and the TUI read."""
+        _keep("the status file", lambda: spawn_state.write_json(spawn_state.status_file(), self.snapshot()))
 
     def sweep_orphans(self) -> list[str]:
         """Kill workers left behind by a dead manager, and clear their pidfiles.
@@ -1698,7 +1786,7 @@ class Spawner:
                 next_roster = last_roster + self.roster_interval_s
             if self._departed:
                 self.forget_departed()
-            spawn_state.write_json(spawn_state.status_file(), self.snapshot())
+            self.write_status()
             with self._waiting():
                 time.sleep(STATUS_INTERVAL_S)
 
@@ -1729,7 +1817,7 @@ class Spawner:
             if time.monotonic() >= deadline:
                 break
             # A drain may be long, and a reader calls an old heartbeat a dead spawner.
-            spawn_state.write_json(spawn_state.status_file(), self.snapshot())
+            self.write_status()
             time.sleep(DRAIN_INTERVAL_S)
         stuck = [st for st in self.state.values() if st.busy]
         for st in stuck:  # all of them first, so that their exits overlap instead of adding up
@@ -1780,7 +1868,7 @@ def policy_lines(root: Path) -> list[str]:
     """What the owner of this computer switched off, one line per setting; empty when nothing is.
 
     A name in CREW_TOOLS_DENY that is no tool is said: a spelling mistake leaves the tool open."""
-    from crewaimeat import agent_scopes, runtime_features
+    from crewaimeat import agent_scopes
 
     lines = []
     denied = sorted(runtime_features.denied_tools())

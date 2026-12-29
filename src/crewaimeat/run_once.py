@@ -28,6 +28,7 @@ EXIT CODES (the spawner reads these):
      Not a crash and not a success: running it again meets the same refusal until the owner gives the
      permission, so the spawner does not re-run it on its own. Measured 2026-09-29 on a sold seat, where
      such a run exited 0 and the customer's task stayed queued with nothing saying why.
+  4  the run met a full disk. The task was failed with RUN_DISK_FULL (crewaimeat.run_end).
   1  anything else: the crew raised, the crew file has no run(), the agent is unknown.
 
 A RUNTIME THAT CANNOT START FAILS THE TASK IT WAS STARTED FOR. The worker exists because a task is
@@ -46,6 +47,8 @@ import os
 import sys
 import time
 from pathlib import Path
+
+from crewaimeat import run_end
 
 # CrewAI's own telemetry stays off in a worker, as fleet_host turns it off for its threads (it phones
 # home). Set here, before anything imports crewai, so every entry point of this module has it, the
@@ -108,7 +111,7 @@ def _run_node_backed(agent: str, *, quiet: bool = False) -> int:
     except SystemExit as exc:  # the lock guard and the auth guard both leave this way
         return int(exc.code or 0)
     except Exception as exc:  # noqa: BLE001 — the spawner needs the real cause, not a stack in a log
-        print(f"[run-once] {agent}: FAILED {type(exc).__name__}: {exc}", file=sys.stderr)
+        _log(f"[run-once] {agent}: FAILED {type(exc).__name__}: {exc}")
         _cannot_start(agent, exc)
         return 1
     return 0
@@ -121,6 +124,8 @@ def _cannot_start_reason(why: BaseException | str) -> str:
 
     if isinstance(why, str):
         return why
+    if run_end.note_disk_full(why):
+        return run_end.message(run_end.RUN_DISK_FULL)
     if isinstance(why, MemoryReadRefused):
         return str(why)  # names the key, the node's answer, the scope, and where the owner gives it
     if isinstance(why, CrewDocError):
@@ -141,7 +146,7 @@ def _cannot_start(agent: str, why: BaseException | str) -> list[str]:
     from crewaimeat.memory_tools import MemoryReadRefused
 
     reason = _cannot_start_reason(why)
-    print(f"[run-once] {agent}: CANNOT START — {reason}", file=sys.stderr)
+    _log(f"[run-once] {agent}: CANNOT START — {reason}")
     try:
         return fail_open_tasks(_aimeat_call, agent, reason, refused=isinstance(why, MemoryReadRefused))
     except Exception as exc:  # noqa: BLE001 — the task stays as it is; say so beside the exit code
@@ -214,8 +219,22 @@ def _record_rss(agent: str, run_id: str, started: float) -> bool:
     return True
 
 
+def _log(line: str) -> None:
+    """One line to the worker's log. A log on a full disk must not end the worker before it has failed its
+    task and chosen its exit code."""
+    try:
+        print(line, file=sys.stderr)
+    except OSError as exc:
+        run_end.note_disk_full(exc)
+
+
 def _finish(agent: str, started: float, code: int) -> int:
-    """Record what only the worker knows (its own peak memory) and say how it went."""
+    """Record what only the worker knows (its own peak memory) and say how it went.
+
+    A run that met a full disk exits EXIT_DISK_FULL, also where the daemon failed the task and the cycle
+    then ended well (0). A rejected token (2) and a refused permission (3) keep their own code."""
+    if code in (0, 1) and run_end.disk_full_seen():
+        code = run_end.EXIT_DISK_FULL
     seconds = round(time.monotonic() - started, 1)
     peak = None
     try:
@@ -228,11 +247,8 @@ def _finish(agent: str, started: float, code: int) -> int:
                 agent, run_id, {"peak_rss_mb": peak, "worker_seconds": seconds, "worker_exit": code}
             )
     except Exception as exc:  # noqa: BLE001 — bookkeeping must never change a run's outcome
-        print(f"[run-once] {agent}: audit write skipped ({exc!r})", file=sys.stderr)
-    print(
-        f"[run-once] {agent}: exit={code} seconds={seconds}" + (f" peak_rss={peak} MB" if peak is not None else ""),
-        file=sys.stderr,
-    )
+        _log(f"[run-once] {agent}: audit write skipped ({exc!r})")
+    _log(f"[run-once] {agent}: exit={code} seconds={seconds}" + (f" peak_rss={peak} MB" if peak is not None else ""))
     return code
 
 
@@ -345,7 +361,8 @@ def run_once(agent: str, *, root: Path | None = None, quiet: bool = False) -> in
     except SystemExit as exc:  # the lock guard and the auth guard both leave this way
         code = int(exc.code or 0)
     except Exception as exc:  # noqa: BLE001 — the spawner needs the real cause, not a stack in a log
-        print(f"[run-once] {agent}: FAILED {type(exc).__name__}: {exc}", file=sys.stderr)
+        _log(f"[run-once] {agent}: FAILED {type(exc).__name__}: {exc}")
+        run_end.note_disk_full(exc)
         code = 1
     return _finish(agent, started, _refused_exit(agent, code))
 

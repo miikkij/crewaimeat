@@ -85,6 +85,8 @@ _aimeat_read_token = _credentials.read_token if _credentials.HAS_READER else Non
 from crewaimeat.directives import fetch_directives, format_directives  # noqa: E402
 from crewaimeat.llm import get_llm  # noqa: E402
 from crewaimeat.progress import install_progress  # noqa: E402
+from crewaimeat.run_end import disk_full_said  # noqa: E402
+from crewaimeat.spawn_state import note_task_started  # noqa: E402
 from crewaimeat.verify_report import report_message, split_provenance, split_stock_opener, split_verify  # noqa: E402
 
 # run_crew() exits with this code when the agent's token is no longer accepted by the
@@ -1891,6 +1893,7 @@ class _ClosingCrew:
         self._publish = publish  # the deliverable's plain publish, for what a stopped run wrote
         self._tool_limits = tool_limits  # crewaimeat.tool_limits.Limits of a definition that has them
 
+    @disk_full_said
     def kickoff(self, *args, **kwargs):
         from crewaimeat.run_stats import snapshot, usage_of
 
@@ -3254,6 +3257,7 @@ def run_crew(spec: CrewSpec) -> None:
     # requests, measured 2026-12-20) happens at `liaison.get()`. A run answered in code, the smoke
     # test, the capability test and a task-runner's plan never call it.
     @lazy_liaison
+    @disk_full_said
     def _build(task: dict, liaison: LiaisonHandle) -> Crew:
         # THE RUN STARTS HERE, before anything below touches the node: the smoke test and the
         # deterministic on_task path complete the task INSIDE this builder, before any kickoff, and a
@@ -3267,6 +3271,7 @@ def run_crew(spec: CrewSpec) -> None:
         tid = task.get("id")
         raw_prompt = task.get("description") or task.get("title") or ""
         run_source = task.get("_source") or "task"
+        note_task_started(tid)
 
         # Onboarding SMOKE TEST TASK: the node creates an ordinary task during Hello Integration whose
         # sole purpose is to prove the agent can round-trip a task. It carries no special kind, but both

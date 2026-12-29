@@ -50,7 +50,7 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
 from crewaimeat.decline import end_declined, take_declined
@@ -204,7 +204,15 @@ def cannot_start_message(reason: str) -> str:
     return f"The agent's runtime could not start, so this task did not run: {reason}. Once that is fixed, the task can run again."
 
 
-def fail_open_tasks(call: Callable, agent_name: str, reason: str, *, refused: bool = False) -> list[str]:
+def fail_open_tasks(
+    call: Callable,
+    agent_name: str,
+    reason: str,
+    *,
+    refused: bool = False,
+    message: str | None = None,
+    only: Collection[str] | None = None,
+) -> list[str]:
     """Fail every task the node holds OPEN for this agent, naming `reason`. Returns the ids it failed.
 
     A RUNTIME THAT CANNOT START MUST NOT LEAVE ITS TASK ACTIVE. Measured 2026-10-02 on a hosted place:
@@ -216,8 +224,12 @@ def fail_open_tasks(call: Callable, agent_name: str, reason: str, *, refused: bo
     `refused=True` records each task under lifecycle's refused set, so run_once exits 3 and the spawner
     does not re-run a start the owner has to unblock. An agent refused task:write cannot fail its own
     task either; then the record and the exit code are what is left, and the log says so.
+
+    `message` replaces the text of the task, and `only` names the tasks to fail: the spawner passes both
+    for a run that ended for the time limit, the memory or the disk (Spawner._fail_ended).
     """
-    message = cannot_start_message(reason)
+    what = "runtime cannot start" if message is None else "run ended by the computer"
+    message = message or cannot_start_message(reason)
     data = call(agent_name, "aimeat_task_list", {})
     tasks = data.get("tasks") if isinstance(data, dict) else data
     if not isinstance(tasks, list):
@@ -235,7 +247,7 @@ def fail_open_tasks(call: Callable, agent_name: str, reason: str, *, refused: bo
         if not isinstance(t, dict) or str(t.get("status") or "") not in _OPEN_STATUSES:
             continue
         tid = str(t.get("id") or "")
-        if not tid:
+        if not tid or (only is not None and tid not in only):
             continue
         if refused:
             note_refused(tid, reason)
@@ -243,18 +255,18 @@ def fail_open_tasks(call: Callable, agent_name: str, reason: str, *, refused: bo
         fr = call(agent_name, "aimeat_task_fail", {"task_id": tid, "message": message})
         if fr is None:
             print(
-                f"[{agent_name}] runtime cannot start -> task_fail {tid} was NOT accepted "
+                f"[{agent_name}] {what} -> task_fail {tid} was NOT accepted "
                 "(an agent without task:write cannot fail its own task); the task stays active until "
                 f"the owner acts: {reason}",
                 file=sys.stderr,
             )
             continue
         failed.append(tid)
-        print(f"[{agent_name}] runtime cannot start -> task_fail {tid}: {reason}", file=sys.stderr)
+        print(f"[{agent_name}] {what} -> task_fail {tid}: {reason}", file=sys.stderr)
     if refused and not noted:
         note_refused("(start-up)", reason)
     if not failed and not any(isinstance(t, dict) and str(t.get("status") or "") in _OPEN_STATUSES for t in tasks):
-        print(f"[{agent_name}] runtime cannot start, and the node holds no open task for it: {reason}", file=sys.stderr)
+        print(f"[{agent_name}] {what}, and the node holds no open task for it: {reason}", file=sys.stderr)
     return failed
 
 

@@ -23,6 +23,12 @@ daemons import the modules at start. `git log` has the measurement behind each e
   runs only crews that are defined on the node: the spawner, its workers and the fleet host start no crew file
   of the disk, and the task of an agent that has only such a file fails with that reason. Both are empty by
   default, and then nothing changes.
+- **A run that the computer ended says why** (2026-12-29). The run's audit record has `end_code`
+  (`RUN_TIME_LIMIT`, `RUN_OUT_OF_MEMORY`, `RUN_DISK_FULL`) and `end_reason`, one sentence that says what to do.
+  A full disk now also stands on the task the worker fails, in place of "No space left on device", and the
+  worker exits 4. The spawner never closed the task of a run it ended, and still does not by default; with
+  `SPAWN_FAIL_ENDED_TASKS=true` it fails the tasks that run had started, after the last re-run. A full disk no
+  longer ends the spawner itself. Memory is recognised on Linux only (SIGKILL and the cgroup's `oom_kill`).
 - **The serve watchdog uses 22 MB, not 208** (2026-12-29, measured on Windows). It held crewai in memory all
   day to look at one process every 20 seconds. It now asks the daemon itself, and the package runs in a child
   that ends, only when there is a daemon to start or a duplicate to stop.

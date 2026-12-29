@@ -255,10 +255,33 @@ def merge_audit(agent: str, run_id: str, fields: dict) -> Path:
     a log rather than correctness.
     """
     path = audit_file(agent, run_id)
-    doc = read_json(path) or {"agent": agent, "run_id": run_id}
-    doc.update(fields)
-    write_json(path, doc)
+    with _audit_lock:  # a worker writes from its memory heartbeat and from each task it starts
+        doc = read_json(path) or {"agent": agent, "run_id": run_id}
+        doc.update(fields)
+        write_json(path, doc)
     return path
+
+
+_audit_lock = threading.Lock()
+_started_tasks: list[str] = []  # what this worker has started, in order
+_started_lock = threading.Lock()
+
+
+def note_task_started(task_id: object) -> None:
+    """Called by a worker when it takes a task up: the audit record's `tasks`. When the worker is ended
+    from outside, this list is how the spawner knows which tasks were in its hands. Does nothing outside
+    a spawned worker, and never raises: a missing note must not cost the run."""
+    agent, run_id = os.environ.get(SPAWN_AGENT_ENV), os.environ.get("AIMEAT_SPAWN_RUN_ID")
+    if not agent or not run_id or not task_id:
+        return
+    with _started_lock:
+        if str(task_id) in _started_tasks:
+            return
+        _started_tasks.append(str(task_id))
+        try:
+            merge_audit(agent, run_id, {"tasks": list(_started_tasks)})
+        except OSError as exc:
+            print(f"[{agent}] could not note that task {task_id} started: {exc}", file=sys.stderr)
 
 
 def peak_rss_mb() -> float | None:

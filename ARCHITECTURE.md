@@ -255,7 +255,8 @@ in spawn mode, and the two models were kept apart only by a lock. `install-autos
   spawn,resident` (set only by `start_fleet`) promises the node that a host runs here, and the host
   then stays up empty. Each thread has its own `CrewSpec.stop_event` for when the agent leaves.
 - **Run limits.** The spawner ends a worker after `SPAWN_RUN_TIMEOUT_S` (an hour), re-runs it once,
-  then leaves the task for a person; a crew's own `RUN_TIMEOUT_S` overrides it (`0` = none).
+  then leaves the task for a person (or fails it with the code of `run_end.py`, when
+  `SPAWN_FAIL_ENDED_TASKS` is on); a crew's own `RUN_TIMEOUT_S` overrides it (`0` = none).
 
 ---
 

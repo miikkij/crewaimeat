@@ -135,8 +135,13 @@ def tool_denied(tool_id: object) -> bool:
     return name == "workspace_write" and "workspace" in denied
 
 
-def definitions_only() -> bool:
-    """Does this computer refuse every crew file on its disk (CREW_DEFINITIONS_ONLY)?"""
+def env_on(name: str) -> bool:
+    """Is the setting `name` switched on? Empty, 0, false, no and off are off."""
     import os
 
-    return os.environ.get(DEFINITIONS_ONLY_ENV, "").strip().lower() not in ("", "0", "false", "no", "off")
+    return os.environ.get(name, "").strip().lower() not in ("", "0", "false", "no", "off")
+
+
+def definitions_only() -> bool:
+    """Does this computer refuse every crew file on its disk (CREW_DEFINITIONS_ONLY)?"""
+    return env_on(DEFINITIONS_ONLY_ENV)
