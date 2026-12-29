@@ -289,7 +289,7 @@ def test_http_and_inside_addresses_need_the_owner(monkeypatch):
     monkeypatch.delenv("FILE_FETCH_ALLOW_HOSTS", raising=False)
     with pytest.raises(ff.FetchError, match="plain http"):
         ff.fetch("feeder", "http://example.org/x.gz", FI_SETS)
-    monkeypatch.setattr(ff.socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("169.254.169.254", 443))])
+    monkeypatch.setattr(ff.public_net.socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("169.254.169.254", 443))])
     with pytest.raises(ff.FetchError, match="169.254.169.254, an address inside"):
         ff.fetch("feeder", "https://metadata.example/x", FI_SETS)
 

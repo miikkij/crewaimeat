@@ -243,7 +243,7 @@ def _scripted(monkeypatch, tmp_path, lengths: list[float], said: str = "Connecti
             raise answer
         return answer
 
-    def once(cmd, log, seconds, should_stop, on_data=None):
+    def once(cmd, log, seconds, should_stop, on_data=None, proxy=None):
         asked.append(seconds)
         got = lengths[len(asked) - 1]
         if got and on_data:

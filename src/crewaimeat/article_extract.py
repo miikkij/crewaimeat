@@ -13,8 +13,10 @@ from urllib.parse import urlparse
 
 from crewai.tools import tool
 
+from crewaimeat import public_net
+
 _MIN_CHARS = 300  # below this, the trafilatura pass is too thin — try the Playwright fallback
-_EXTRACT_TIMEOUT = 45  # seconds — also caps a hung trafilatura.fetch_url (trafilatura #128)
+_EXTRACT_TIMEOUT = 45  # seconds — also caps a page that answers and then sends its body one drop at a time
 
 
 def _isolated_extract(args: list[str], stdin_text: str | None = None, timeout: int = _EXTRACT_TIMEOUT) -> str:
@@ -111,13 +113,19 @@ def _trafilatura_text(url: str) -> str:
 
 def _playwright_text(url: str) -> str:
     """Fallback for JS-heavy pages: render with Playwright (its own browser subprocess), then run
-    the trafilatura.extract of the rendered HTML in the isolated worker (the lxml crash point)."""
+    the trafilatura.extract of the rendered HTML in the isolated worker (the lxml crash point).
+
+    The page is a stranger's, and its scripts run on this computer, inside somebody's home network. So
+    everything the browser asks for (the page, a redirect, a picture, a script's own request) goes through
+    `public_net.GuardedProxy`, which connects to public addresses only."""
     try:
         from playwright.sync_api import sync_playwright
 
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            page = browser.new_page()
+        public_net.check_url(url)
+        with public_net.GuardedProxy() as proxy, sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, **public_net.chromium_launch(proxy))
+            page = browser.new_context(service_workers="block").new_page()
+            page.add_init_script(public_net.NO_WEBRTC)
             try:
                 page.goto(url, wait_until="networkidle", timeout=20000)
             except Exception:  # noqa: BLE001
@@ -151,6 +159,13 @@ def fetch_article_text(urls_json: str, max_articles: int = 5) -> str:
         return "No usable article URLs provided (need http(s) URLs from the search results)."
     blocks = []
     for u in picked:
+        try:
+            public_net.check_url(u)
+        except public_net.NameNotFound:
+            pass  # the fetch below says what an address that is not there gives
+        except public_net.AddressRefused as exc:
+            blocks.append(f"=== {u} ===\n(not opened: {exc} Skip this source.)")
+            continue
         txt = _trafilatura_text(u)
         if len(txt) < _MIN_CHARS:
             alt = _playwright_text(u)

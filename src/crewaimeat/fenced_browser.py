@@ -51,7 +51,6 @@ the browser is able to do.
 
 from __future__ import annotations
 
-import ipaddress
 import os
 import re
 import socket
@@ -65,6 +64,8 @@ from urllib.parse import urlparse
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field
 
+from crewaimeat import public_net
+
 MAX_HOSTS = 20  # the shape agreed with the node's new-agent page, which writes the list
 SHOT_DAYS = 7  # how long a screenshot is kept on the agent's computer
 SHOT_DIR = "logs/.browser/fenced"
@@ -75,8 +76,6 @@ TEST_HOSTS_ENV = "CREWAIMEAT_BROWSER_TEST_HOSTS"
 
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _HOST_RE = re.compile(rf"^(?=.{{1,253}}$){_LABEL}(?:\.{_LABEL})+$")
-# Names that mean "this computer" or "this network" wherever they are resolved.
-_LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home.arpa", ".intranet", ".corp")
 _PAYMENT_RE = re.compile(r"card.?(?:number|no|num)|cardnumber|ccnum|cc.?number|cvc|cvv|csc|security.?code", re.I)
 
 
@@ -93,7 +92,7 @@ def hostname_problem(name: Any) -> str | None:
         return "has a wildcard; name each hostname itself"
     if ":" in name:
         return "has a port or is an IPv6 address; write only the hostname"
-    if name == "localhost" or name.endswith(_LOCAL_SUFFIXES):
+    if name == "localhost" or name.endswith(public_net.LOCAL_SUFFIXES):
         return "is a name of this computer or its own network, which an agent's browser does not open"
     if not _HOST_RE.match(name):
         return "is not a hostname (lower-case letters, digits and hyphens, in parts joined by dots)"
@@ -118,7 +117,7 @@ def public_address(host: str) -> tuple[str | None, str | None]:
     if not addresses:
         return None, f"{host} does not resolve"
     for address in addresses:
-        if not ipaddress.ip_address(address).is_global:
+        if not public_net.is_public(address):
             return None, f"{host} answers {address}, an address inside this computer or a private network"
     first = next((a for a in addresses if ":" not in a), addresses[0])
     return (f"[{first}]" if ":" in first else first), None

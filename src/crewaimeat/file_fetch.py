@@ -12,7 +12,8 @@ decides WHAT to fetch and WHERE it goes, and this tool does the bytes:
 1. DOWNLOAD an https URL, streamed to a temporary file, under a raw byte ceiling and a time ceiling the
    call states. http, and any host that resolves inside this machine or its network, only when the
    owner allows that host (FILE_FETCH_ALLOW_HOSTS) -- an agent can be talked into fetching an address,
-   and a loopback or metadata address is not one a prompt gets to choose. Every redirect hop is checked.
+   and a loopback or metadata address is not one a prompt gets to choose. Every redirect hop is checked,
+   and the connection goes to the address that was checked (crewaimeat.public_net).
 2. UNPACK by content, not by name: gzip (1f 8b), zip (PK\\x03\\x04: a named member or the first), or
    none. What comes out is counted against an inflated ceiling, which is what stops a gzip bomb.
 3. PICK while streaming, so memory stays flat whatever the file's size: xml elements by tag with an
@@ -33,12 +34,9 @@ import csv
 import gzip
 import html
 import io
-import ipaddress
 import itertools
 import json
-import os
 import re
-import socket
 import sys
 import tempfile
 import time
@@ -47,6 +45,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
+
+from crewaimeat import public_net
 
 #: The owner's stated default raw ceiling (brief doc-mv1j1f24qasf). Every ceiling is the call's to raise.
 DEFAULT_MAX_MB = 64.0
@@ -57,7 +57,6 @@ _ROWS_PER_APPEND = 500
 _PREVIEW = 3
 #: A `ref:` is a scratch copy for the next call or a retry, not a store; older ones are removed.
 _REF_KEEP_S = 7 * 24 * 3600
-_ALLOW_ENV = "FILE_FETCH_ALLOW_HOSTS"
 _FORMATS = ("xml", "lines", "json", "csv")
 _TESTS = ("equals", "prefix", "contains", "regex")
 _MB = 1024 * 1024
@@ -74,33 +73,20 @@ class CeilingError(FetchError):
 # --------------------------------------------------------------------------- download
 
 
-def _allowed_hosts() -> set[str]:
-    return {h.strip().lower() for h in re.split(r"[,\s]+", os.getenv(_ALLOW_ENV) or "") if h.strip()}
-
-
 def _check_url(url: str) -> None:
+    """https only, plus http from a host the owner allows. Whether the address is a public one is
+    `public_net`'s question, asked of every hop by the session `_download` uses."""
     p = urlparse(url)
     host = (p.hostname or "").lower()
-    if p.scheme not in ("https", "http") or not host:
-        raise FetchError(f"{url!r} is not an http(s) URL.")
-    allowed = host in _allowed_hosts()
-    if p.scheme == "http" and not allowed:
+    if p.scheme == "http" and host and host not in public_net.allowed_hosts():
         raise FetchError(
-            f"{url} is plain http. file_fetch reads https; http only from a host the owner allows ({_ALLOW_ENV})."
+            f"{url} is plain http. file_fetch reads https; http only from a host the owner allows "
+            f"({public_net.ALLOW_ENV})."
         )
-    if allowed:
-        return
     try:
-        infos = socket.getaddrinfo(host, p.port or 443, type=socket.SOCK_STREAM)
-    except OSError as exc:
-        raise FetchError(f"{host} could not be resolved: {exc}") from exc
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if not ip.is_global:
-            raise FetchError(
-                f"{host} resolves to {ip}, an address inside this machine or its network. Only the owner can "
-                f"allow such a host ({_ALLOW_ENV})."
-            )
+        public_net.check_url(url)
+    except public_net.AddressRefused as exc:
+        raise FetchError(str(exc)) from exc
 
 
 def _mb(n: float) -> str:
@@ -112,19 +98,22 @@ def _download(url: str, dest, max_bytes: int, deadline: float, timeout_s: float)
     import requests
 
     hops = 0
-    with requests.Session() as s:
+    with public_net.session() as s:
         while True:
             _check_url(url)
             left = deadline - time.monotonic()
             if left <= 0:
                 raise CeilingError(f"Stopped at the time ceiling of {timeout_s:g} s (timeout_s) before {url} answered.")
-            r = s.get(
-                url,
-                stream=True,
-                allow_redirects=False,
-                timeout=(min(30.0, left), min(60.0, left)),
-                headers={"User-Agent": "crewaimeat-file_fetch", "Accept-Encoding": "identity"},
-            )
+            try:
+                r = s.get(
+                    url,
+                    stream=True,
+                    allow_redirects=False,
+                    timeout=(min(30.0, left), min(60.0, left)),
+                    headers={"User-Agent": "crewaimeat-file_fetch", "Accept-Encoding": "identity"},
+                )
+            except public_net.AddressRefused as exc:  # the name answered something else than a moment ago
+                raise FetchError(str(exc)) from exc
             with r:
                 if r.is_redirect:
                     hops += 1

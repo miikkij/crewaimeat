@@ -25,13 +25,11 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import ipaddress
 import json
 import os
 import re
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import time
@@ -40,7 +38,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
+
+from crewaimeat import public_net
 
 
 @dataclass(frozen=True)
@@ -337,33 +337,19 @@ def _rate(text: Any) -> float:
 # --------------------------------------------------------------------------- the stream
 
 
-def _allowed_hosts() -> set[str]:
-    return {h.strip().lower() for h in re.split(r"[,\s]+", os.getenv(_ALLOW_ENV) or "") if h.strip()}
+def _not_opened(exc: public_net.AddressRefused) -> RecordError:
+    """An address that is not to be opened stays that way; a name that was not found may be there later."""
+    return RecordError("STREAM_UNREACHABLE", str(exc), retry=isinstance(exc, public_net.NameNotFound))
 
 
 def check_stream_url(url: str) -> None:
     """Refuse an address that is not a public http(s) one. A stream address arrives in a task, and a
     task does not get to point this machine at itself or its own network; the owner allows such a
     host by name (STREAM_RECORD_ALLOW_HOSTS). Plain http is taken: most public streams are http."""
-    p = urlparse(url or "")
-    host = (p.hostname or "").lower()
-    if p.scheme not in ("http", "https") or not host:
-        raise RecordError("STREAM_UNREACHABLE", f"{url!r} is not an http(s) address.", retry=False)
-    if host in _allowed_hosts():
-        return
     try:
-        infos = socket.getaddrinfo(host, p.port or (443 if p.scheme == "https" else 80), type=socket.SOCK_STREAM)
-    except OSError as exc:
-        raise RecordError("STREAM_UNREACHABLE", f"the stream's host {host} could not be found ({exc}).") from exc
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if not ip.is_global:
-            raise RecordError(
-                "STREAM_UNREACHABLE",
-                f"{host} is an address inside this computer or its network ({ip}); only its owner can "
-                f"allow such a host ({_ALLOW_ENV}).",
-                retry=False,
-            )
+        public_net.check_url(url, _ALLOW_ENV)
+    except public_net.AddressRefused as exc:
+        raise _not_opened(exc) from exc
 
 
 def _get_playlist(url: str, headers: dict) -> str:
@@ -372,9 +358,14 @@ def _get_playlist(url: str, headers: dict) -> str:
     import urllib3
 
     try:
-        with requests.get(url, headers=headers, timeout=(15, 30), stream=True) as r:
+        with (
+            public_net.session(_ALLOW_ENV) as s,
+            s.get(url, headers=headers, timeout=(15, 30), stream=True) as r,
+        ):
             status = r.status_code
             body = r.raw.read(_PLAYLIST_BYTES, decode_content=True) if status == 200 else b""
+    except public_net.AddressRefused as exc:  # the playlist, or a redirect, names an address in here
+        raise _not_opened(exc) from exc
     except (requests.RequestException, urllib3.exceptions.HTTPError, OSError) as exc:
         # The body is read from the raw response, so a connection cut in the middle of it arrives as
         # urllib3's error or the socket's own, not as one of requests'.
@@ -499,17 +490,24 @@ def _capture_once(
     seconds: float,
     should_stop: Callable[[], bool] | None,
     on_data: Callable[[], None] | None = None,
+    proxy: str | None = None,
 ) -> None:
     """Run one attachment. A command with `-t` (a stream with an end) ends when ffmpeg has its
     `seconds`, or when the wall clock is `_STALL_GRACE_S` past them (a stream that stalls delivers no
     time to count). A live capture has no `-t` and ends when the wall clock reaches `seconds`, which is
     when the person said the recording ends. Either ends at once when the caller says stop.
     `on_data` is called once, when the first of the stream has been written: that is the moment the
-    stream is open and the recording has begun, which no earlier event can honestly say."""
+    stream is open and the recording has begun, which no earlier event can honestly say.
+    `proxy` is what ffmpeg makes its connections through: the segments, the keys and the redirects are
+    addresses a playlist names, and ffmpeg has no rule of its own about which of them it opens."""
+    env = None
+    if proxy:
+        env = {k: v for k, v in os.environ.items() if k.lower() not in ("http_proxy", "no_proxy")}
+        env["http_proxy"] = proxy  # ffmpeg reads this one for https as well
     give_up = time.monotonic() + seconds + (_STALL_GRACE_S if "-t" in cmd else 0.0)
     out, told = Path(cmd[-1]), on_data is None
     with open(log, "wb") as err:
-        proc = _run_quiet(cmd, stderr=err)
+        proc = _run_quiet(cmd, stderr=err, env=env)
         try:
             while proc.poll() is None:
                 if not told and _has_data(out):
@@ -615,7 +613,8 @@ def capture(
         else:
             part, log = workdir / f"part-{attempt:03d}.ts", workdir / f"part-{attempt:03d}.log"
             cmd = _capture_cmd(ffmpeg, url, ask, part, seen, user_agent, referrer)
-            _capture_once(cmd, log, ask, should_stop, on_data)
+            with public_net.GuardedProxy(_ALLOW_ENV) as proxy:
+                _capture_once(cmd, log, ask, should_stop, on_data, proxy=proxy.url)
             got = media_info(ffprobe, part)["seconds"] if part.exists() and part.stat().st_size > 0 else 0.0
             said = _tail(log, 1)
             if got > 0:

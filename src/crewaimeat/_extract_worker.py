@@ -17,6 +17,40 @@ from __future__ import annotations
 import json
 import sys
 
+from crewaimeat import public_net
+
+_MAX_BYTES = 20_000_000  # trafilatura's own ceiling for one page
+_TIMEOUT_S = 30
+
+
+def fetch_html(url: str) -> str:
+    """The page at `url`, decoded the way trafilatura decodes it. Raises `public_net.AddressRefused` when
+    the address, or one it redirects to, is inside this computer or its network.
+
+    WHY NOT `trafilatura.fetch_url`. From 2.4 it drops a connection to a private address, but only after
+    it has been made, not with an `http_proxy` in the environment, and without the owner's exception. The
+    rule is one for all tools and lives in `public_net`; trafilatura keeps what it is here for, the text."""
+    import requests
+    from trafilatura.downloads import DEFAULT_HEADERS
+    from trafilatura.utils import decode_file
+
+    with public_net.session() as s:
+        s.headers.update(DEFAULT_HEADERS)
+        try:
+            r = s.get(url, timeout=_TIMEOUT_S, stream=True)
+        except requests.exceptions.SSLError:
+            # A news site with an expired certificate is still a public page; trafilatura reads it too.
+            r = s.get(url, timeout=_TIMEOUT_S, stream=True, verify=False)  # noqa: S501
+        with r:
+            if r.status_code != 200:
+                return ""
+            data = b""
+            for chunk in r.iter_content(1 << 17):
+                data += chunk
+                if len(data) > _MAX_BYTES:
+                    return ""
+    return decode_file(data, _MAX_BYTES)
+
 
 def main() -> None:
     import trafilatura
@@ -25,7 +59,7 @@ def main() -> None:
     html = None
     if "--url" in args:
         url = args[args.index("--url") + 1]
-        html = trafilatura.fetch_url(url)
+        html = fetch_html(url)
     elif "--html" in args:
         try:  # the caller pipes UTF-8; Windows stdin defaults to cp1252 → reconfigure or it mangles ä/ö
             sys.stdin.reconfigure(encoding="utf-8", errors="replace")
