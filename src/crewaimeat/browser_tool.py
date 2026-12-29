@@ -8,10 +8,15 @@ explicit ``profile`` is given (``logs/.browser/<profile>.json``) — so the defa
 session. Stateful actions (click/fill) are never blindly retried; the sequence stops on their failure
 and returns partial results so the planning agent can adapt.
 
-Where it may go: with a domain list (``BROWSER_ALLOWED_DOMAINS``) only the hosts on it, also when they are
-in the owner's own network. Without a list any address on the public internet, and nothing inside this
-machine or its network: the browser then runs through ``public_net.GuardedProxy``, so a redirect, a picture
-and a script's own request are checked too. The proxy connects directly, not through a company proxy.
+Where it may go: with a domain list (``BROWSER_ALLOWED_DOMAINS``) only the hosts on it, without one any
+address, the owner's own network included. On a rented computer (``CREW_DEFINITIONS_ONLY``) nothing inside
+the machine or its network, with or without a list: the browser then runs through
+``public_net.GuardedProxy``, which checks every request, so a redirect's later hops, a picture and a
+script's own request as well. Playwright's route handler is not used for that, because it is not called for
+a redirect's later hops. The proxy connects directly, not through a company proxy.
+
+The address where a cloud machine serves its credentials is refused on every computer. Without the proxy
+Chromium never connects to it by its number, and a page that a hostname led there is not read out.
 
 The ``screenshot`` action can optionally ``describe`` the image with a vision-language model
 (qwen-vl by default) via OpenRouter — far more useful than OCR for "what is on this page" questions:
@@ -31,7 +36,7 @@ import requests
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field
 
-from crewaimeat import public_net
+from crewaimeat import public_net, runtime_features
 from crewaimeat.ledger_report import report_llm_usage
 
 # Safe-to-retry (idempotent reads/waits); stateful actions must NOT be blindly retried.
@@ -40,6 +45,9 @@ _RETRYABLE = {"navigate", "get_content", "wait"}
 # Default vision-language model on OpenRouter (qwen-vl). Near-free (~$0.13/M tokens) and strong on
 # UI screenshots; override with VISION_MODEL (e.g. qwen/qwen3-vl-8b-instruct is cheaper still).
 _DEFAULT_VISION_MODEL = "qwen/qwen3-vl-30b-a3b-instruct"
+
+
+_METADATA_REFUSED = "the host is the address where a cloud machine serves its own credentials"
 
 
 def _describe_image(path: str, prompt: str, agent: str | None = None) -> str:
@@ -144,7 +152,7 @@ class PlaywrightBrowserTool(BaseTool):
 
     # Config — overridable when a crew constructs the tool.
     storage_dir: str = "logs/.browser"
-    allowed_domains: tuple[str, ...] = ()  # empty = any public address; else only these hosts may be navigated
+    allowed_domains: tuple[str, ...] = ()  # empty = allow all; else only these hosts may be navigated
     # Who the screenshot describe runs as: the node's door needs the agent, and the owner's road for
     # THIS agent decides which pocket pays (crewaimeat.node_ai). Unset, the kickoff's own agent is used.
     agent_name: str | None = None
@@ -152,18 +160,30 @@ class PlaywrightBrowserTool(BaseTool):
     # --- helpers ---
     def _refused(self, url: str) -> str:
         """Why this browser may not open `url`, or "" when it may."""
-        if not self.allowed_domains:
+        host = (urlparse(url).hostname or "").lower()
+        if self.allowed_domains and not any(host == d or host.endswith("." + d) for d in self.allowed_domains):
+            return f"{url} not in allowed domains"
+        if runtime_features.definitions_only():
             try:
                 public_net.check_url(url)
-            except public_net.NameNotFound as exc:
-                return str(exc)
             except public_net.AddressRefused as exc:
-                return f"{exc} BROWSER_ALLOWED_DOMAINS names the sites this browser may open, also in that network."
-            return ""
-        host = (urlparse(url).hostname or "").lower()
-        if any(host == d or host.endswith("." + d) for d in self.allowed_domains):
-            return ""
-        return f"{url} not in allowed domains"
+                return str(exc)
+        elif public_net.names_metadata(url):
+            return _METADATA_REFUSED
+        return ""
+
+    @staticmethod
+    def _withheld(answers: list) -> str:
+        """Why this session's page may not be read out, or "": something in it came from the metadata
+        address. `answers` are the plain-http responses so far; that address serves nothing else."""
+        for response in answers:
+            try:
+                address = (response.server_addr() or {}).get("ipAddress")
+                if address and public_net.is_metadata(address.strip("[]")):
+                    return _METADATA_REFUSED
+            except Exception:  # noqa: BLE001, S112 -- a response whose page is gone has no address to read
+                continue
+        return ""
 
     def _storage_path(self, profile: str | None) -> str | None:
         if not profile:
@@ -173,7 +193,7 @@ class PlaywrightBrowserTool(BaseTool):
         d.mkdir(parents=True, exist_ok=True)
         return str(d / f"{safe}.json")
 
-    def _do(self, page, a: BrowserAction) -> str:
+    def _do(self, page, a: BrowserAction, answers: list | None = None) -> str:
         from playwright.sync_api import Error as PWError
         from playwright.sync_api import TimeoutError as PWTimeout
 
@@ -193,7 +213,10 @@ class PlaywrightBrowserTool(BaseTool):
                         if why := self._refused(a.url):
                             return f"✗ get_content refused: {why}"
                         page.goto(a.url, timeout=a.timeout_ms, wait_until="domcontentloaded")
-                    return "✓ content:\n" + page.inner_text("body")[:7000]
+                    text = page.inner_text("body")[:7000]
+                    if why := self._withheld(answers or []):
+                        return f"✗ get_content refused: {why}"
+                    return "✓ content:\n" + text
                 if a.action == "click":
                     if not a.selector:
                         return "✗ click: selector missing"
@@ -208,6 +231,8 @@ class PlaywrightBrowserTool(BaseTool):
                     page.wait_for_timeout(a.timeout_ms)
                     return "✓ waited"
                 if a.action == "screenshot":
+                    if why := self._withheld(answers or []):
+                        return f"✗ screenshot refused: {why}"
                     shot = Path(self.storage_dir) / "shots"
                     shot.mkdir(parents=True, exist_ok=True)
                     path = str(shot / f"shot-{abs(hash((a.url, a.selector))) % 10**8}.png")
@@ -235,17 +260,21 @@ class PlaywrightBrowserTool(BaseTool):
         acts = [a if isinstance(a, BrowserAction) else BrowserAction(**a) for a in actions]
         storage = self._storage_path(profile)
         results: list[str] = []
-        guard = contextlib.nullcontext() if self.allowed_domains else public_net.GuardedProxy()
+        answers: list = []
+        guard = public_net.GuardedProxy() if runtime_features.definitions_only() else contextlib.nullcontext()
         try:
             with guard as proxy, sync_playwright() as p:
-                browser = p.chromium.launch(headless=not headed, **(public_net.chromium_launch(proxy) if proxy else {}))
+                launch = public_net.chromium_launch(proxy) if proxy else {"args": [public_net.NO_METADATA]}
+                browser = p.chromium.launch(headless=not headed, **launch)
                 ctx = browser.new_context(storage_state=storage if storage and os.path.exists(storage) else None)
                 if proxy:
                     ctx.add_init_script(public_net.NO_WEBRTC)
+                else:
+                    ctx.on("response", lambda r: answers.append(r) if r.url.startswith("http://") else None)
                 page = ctx.new_page()
                 try:
                     for a in acts:
-                        r = self._do(page, a)
+                        r = self._do(page, a, answers)
                         results.append(r)
                         # Stop on a stateful-action failure — never blind-retry the whole sequence.
                         if r.startswith("✗") and a.action not in _RETRYABLE:

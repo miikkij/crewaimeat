@@ -35,11 +35,14 @@ daemons import the modules at start. `git log` has the measurement behind each e
   `serve.log` over 100 MB (`SERVE_LOG_MAX_MB`, looked at every hour, 0 = no limit) is copied to `serve.log.1`
   and emptied; on Windows it cannot be emptied while the connector writes to it, so the cleanup only says that
   it is too large. The agents' memory (`local_memory.db`, `brains.db`, `crew_memory/`) is never touched.
-- **The concierge and the test browser stay on the public internet too** (2026-12-29). The concierge checked an
-  address once and then followed redirects unchecked, a picture from a search was fetched with no check, and the
-  web tester's browser opened every address when `BROWSER_ALLOWED_DOMAINS` was empty. All three now use
-  `public_net.py`. An empty list means any public address; to test an app on this computer or in its network,
-  name its host there (`localhost`). A list works as before.
+- **The concierge's fetches stay on the public internet too** (2026-12-29). The concierge checked an address
+  once and then followed redirects unchecked, and a picture from a search was fetched with no check. Both now
+  use `public_net.py`.
+- **The web tester's browser on a rented computer opens public addresses only** (2026-12-29). With
+  `CREW_DEFINITIONS_ONLY=true` every request of the browser is checked, redirects and the parts of a page
+  included, and `BROWSER_ALLOWED_DOMAINS` cannot name an exception. Without the setting the browser opens
+  `localhost` and the home network as before. The address where a cloud machine serves its own credentials
+  (169.254.169.254 and its IPv6 forms) is refused on every computer.
 - **The serve watchdog uses 22 MB, not 208** (2026-12-29, measured on Windows). It held crewai in memory all
   day to look at one process every 20 seconds. It now asks the daemon itself, and the package runs in a child
   that ends, only when there is a daemon to start or a duplicate to stop.

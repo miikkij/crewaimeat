@@ -350,23 +350,119 @@ def tester(tmp_path):
     return PlaywrightBrowserTool(storage_dir=str(tmp_path))
 
 
-@pytest.mark.parametrize("url", ["http://192.168.1.1/admin", "http://localhost:3000/", "file:///etc/passwd"])
-def test_the_browser_with_no_list_refuses_an_address_of_the_network(monkeypatch, tester, url):
+class NoPage:
+    def goto(self, *_a, **_k):
+        pytest.fail("nothing is to be opened")
+
+
+@pytest.fixture
+def rented(monkeypatch):
+    monkeypatch.setenv("CREW_DEFINITIONS_ONLY", "true")
+
+
+@pytest.fixture
+def not_rented(monkeypatch):
+    monkeypatch.delenv("CREW_DEFINITIONS_ONLY", raising=False)
     monkeypatch.delenv("FILE_FETCH_ALLOW_HOSTS", raising=False)
 
-    class Page:
-        def goto(self, *_a, **_k):
-            pytest.fail("nothing is to be opened")
 
+def _opens(tester, url: str) -> str:
+    return tester._do(NoPage(), BrowserAction(action="navigate", url=url))
+
+
+@pytest.mark.parametrize("listed", [(), ("192.168.1.1", "localhost")])
+@pytest.mark.parametrize("url", ["http://192.168.1.1/admin", "http://localhost:3000/"])
+def test_a_rented_computer_s_browser_refuses_the_network_with_and_without_a_list(
+    monkeypatch, rented, tester, url, listed
+):
+    monkeypatch.delenv("FILE_FETCH_ALLOW_HOSTS", raising=False)
+    tester.allowed_domains = listed
     for action in ("navigate", "get_content"):
-        said = tester._do(Page(), BrowserAction(action=action, url=url))
-        assert said.startswith(f"✗ {action} refused")
-    if "localhost" in url:
-        assert "BROWSER_ALLOWED_DOMAINS" in said, "the owner reads how to allow their own app"
+        said = tester._do(NoPage(), BrowserAction(action=action, url=url))
+        assert said.startswith(f"✗ {action} refused") and "this machine or its network" in said
+
+
+def test_a_rented_computer_s_browser_still_obeys_its_list(rented, tester):
+    tester.allowed_domains = ("example.org",)
+    assert "not in allowed domains" in _opens(tester, "http://8.8.8.8/")
+
+
+@pytest.mark.parametrize("mode", ["", "true"])
+@pytest.mark.parametrize("listed", [(), ("169.254.169.254", "fd00:ec2::254", "::ffff:169.254.169.254", "meta.example")])
+@pytest.mark.parametrize("host", ["169.254.169.254", "[fd00:ec2::254]", "[::ffff:169.254.169.254]", "meta.example"])
+def test_the_metadata_address_is_refused_on_every_computer(monkeypatch, tester, mode, listed, host):
+    monkeypatch.setenv("CREW_DEFINITIONS_ONLY", mode)
+    monkeypatch.delenv("FILE_FETCH_ALLOW_HOSTS", raising=False)
+    _answers(monkeypatch, ["169.254.169.254"])
+    tester.allowed_domains = listed
+    assert _opens(tester, f"http://{host}/latest/meta-data/").startswith("✗ navigate refused")
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "192.168.1.1", "169.254.1.1", "8.8.8.8", "::1"])
+def test_no_other_address_is_taken_for_the_metadata_address(address):
+    assert not pn.is_metadata(address)
 
 
 @pytest.mark.browser
-def test_the_browser_with_no_list_reaches_no_device_from_a_page(site, device, chromium, tester):
+def test_without_the_setting_the_browser_opens_localhost_and_the_network_as_before(
+    site, device, chromium, tester, not_rented
+):
+    site.pages["/app"] = (200, {}, f"<p>my own app</p><img src='{device.base}/img'>")
+    site.pages["/go"] = (302, {"Location": device.base + "/admin"}, "")
+    said = tester._run(
+        [
+            {"action": "get_content", "url": site.base + "/app"},
+            {"action": "wait", "timeout_ms": 300},
+            {"action": "get_content", "url": site.base + "/go"},
+        ]
+    )
+    assert "my own app" in said and "secret of a device" in said and "not reached" not in said
+    assert {"/img", "/admin"} <= set(device.hits)
+
+
+@pytest.mark.browser
+def test_without_the_setting_a_redirect_to_the_metadata_address_does_not_connect(site, chromium, tester, not_rented):
+    site.pages["/go"] = (302, {"Location": "http://169.254.169.254/latest/meta-data/"}, "")
+    # Chromium's own words for a name it could not find: no connection was tried.
+    assert "ERR_NAME_NOT_RESOLVED" in tester._run([{"action": "navigate", "url": site.base + "/go"}])
+
+
+@pytest.mark.browser
+def test_a_page_s_own_requests_to_the_metadata_address_do_not_connect(site, chromium):
+    from playwright.sync_api import sync_playwright
+
+    hosts = ("169.254.169.254", "2852039166", "[::ffff:169.254.169.254]", "[fd00:ec2::254]")
+    pictures = "".join(f"<img src='http://{h}/{i}'>" for i, h in enumerate(hosts))
+    site.pages["/page"] = (200, {}, f"{pictures}<iframe src='http://169.254.169.254/frame'></iframe>")
+    failed: list[str] = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, args=[pn.NO_METADATA])
+        page = browser.new_page()
+        page.on("requestfailed", lambda r: failed.append(r.failure or ""))
+        page.goto(site.base + "/page")
+        page.wait_for_timeout(300)
+        browser.close()
+    assert failed == ["net::ERR_NAME_NOT_RESOLVED"] * 5
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("action", ["get_content", "screenshot"])
+def test_a_page_that_the_metadata_address_answered_by_a_name_is_withheld(
+    monkeypatch, site, chromium, tester, not_rented, tmp_path, action
+):
+    """The name is public in the look and points to the metadata address when the browser asks."""
+    site.pages["/creds"] = (200, {}, "<p>AccessKeyId</p>")
+    monkeypatch.setattr(pn, "names_metadata", lambda url: False)
+    monkeypatch.setattr(pn, "is_metadata", lambda address: address in ("127.0.0.1", "::1"))
+    said = tester._run([{"action": "navigate", "url": site.base + "/creds"}, {"action": action}])
+    assert "AccessKeyId" not in said and f"✗ {action} refused" in said
+    assert not list(tmp_path.rglob("*.png"))
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("listed", [(), ("localhost",)])
+def test_a_rented_computer_s_browser_reaches_no_device_from_a_page(site, device, chromium, tester, rented, listed):
+    tester.allowed_domains = listed
     d = device.base
     site.pages["/page"] = (
         200,
@@ -391,8 +487,7 @@ def test_the_browser_with_no_list_reaches_no_device_from_a_page(site, device, ch
 
 
 @pytest.mark.browser
-def test_a_host_the_owner_listed_opens_also_in_their_own_network(monkeypatch, device, chromium, tester):
-    monkeypatch.delenv("FILE_FETCH_ALLOW_HOSTS", raising=False)
+def test_a_host_the_owner_listed_opens_also_in_their_own_network(device, chromium, tester, not_rented):
     tester.allowed_domains = ("127.0.0.1",)
     said = tester._run([{"action": "get_content", "url": device.base + "/app"}])
     assert "secret of a device" in said and device.hits[0] == "/app"

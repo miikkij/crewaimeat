@@ -51,6 +51,9 @@ _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 #: public web server lives in: the IETF protocol block, IPv4-compatible IPv6, the local NAT64 prefix, and
 #: the old site-local prefix.
 _NOT_PUBLIC = tuple(ipaddress.ip_network(n) for n in ("192.0.0.0/24", "::/96", "64:ff9b:1::/48", "fec0::/10"))
+#: Where a cloud machine serves its own credentials to any program on it: the IPv4 address, the same as an
+#: IPv6 link-local address, and the IPv6 address one large provider uses.
+_METADATA = frozenset(ipaddress.ip_address(a) for a in ("169.254.169.254", "fe80::a9fe:a9fe", "fd00:ec2::254"))
 _CONNECT_S = 20.0
 _IDLE_S = 90.0
 _HEAD_BYTES = 64 * 1024
@@ -65,16 +68,41 @@ class NameNotFound(AddressRefused):
     """The host's name did not resolve, so there was nothing to check."""
 
 
-def is_public(address: str) -> bool:
-    """Whether an IP address is one on the public internet. An IPv6 address that carries an IPv4 one
-    (mapped, 6to4, NAT64) is judged by what it carries: `::ffff:127.0.0.1` is this computer."""
+def _parsed(address: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """The IP address, or the IPv4 one that an IPv6 address carries (mapped, 6to4, NAT64)."""
     ip = ipaddress.ip_address(str(address).split("%", 1)[0])
     if isinstance(ip, ipaddress.IPv6Address):
         inner = ip.ipv4_mapped or ip.sixtofour
         if inner is None and ip in _NAT64:
             inner = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
-        if inner is not None:
-            return is_public(str(inner))
+        return inner or ip
+    return ip
+
+
+def is_metadata(address: str) -> bool:
+    """Whether an IP address is the one where a cloud machine serves its own credentials."""
+    return _parsed(address) in _METADATA
+
+
+def names_metadata(url: str) -> bool:
+    """Whether the host of `url` is, or resolves to, the metadata address. A host that does not resolve is
+    not: the program that opens the address says so itself."""
+    try:
+        host = (urlsplit(url or "").hostname or "").rstrip(".")
+        if not host:
+            return False
+        with contextlib.suppress(ValueError):
+            return is_metadata(host)
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        return any(is_metadata(str(info[4][0])) for info in infos)
+    except (OSError, UnicodeError, ValueError):
+        return False
+
+
+def is_public(address: str) -> bool:
+    """Whether an IP address is one on the public internet. An IPv6 address that carries an IPv4 one
+    (mapped, 6to4, NAT64) is judged by what it carries: `::ffff:127.0.0.1` is this computer."""
+    ip = _parsed(address)
     if any(ip.version == net.version and ip in net for net in _NOT_PUBLIC):
         return False
     return ip.is_global and not ip.is_multicast
@@ -349,6 +377,12 @@ def chromium_launch(proxy: GuardedProxy) -> dict:
         "args": ["--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"],
     }
 
+
+#: For a Chromium that does NOT run through `GuardedProxy`: the metadata address is never connected to when
+#: a page, a redirect or a script names it as an address. Chromium applies the rule to every hop.
+NO_METADATA = "--host-resolver-rules=" + " , ".join(
+    f"MAP {host} ~NOTFOUND" for host in ("169.254.169.254", "::ffff:a9fe:a9fe", "fe80::a9fe:a9fe", "fd00:ec2::254")
+)
 
 #: WebRTC is the one thing in a page that opens UDP by itself, past any proxy. Reading needs none of it.
 NO_WEBRTC = "for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection']) { try { delete window[k]; } catch {} }"
