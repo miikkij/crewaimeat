@@ -52,7 +52,16 @@ MB = 1_000_000
 # --- stats and media --------------------------------------------------------------------------------
 
 
-def test_old_stats_and_media_go_and_the_newer_stay():
+def test_without_a_setting_no_stats_and_no_media_are_removed():
+    kept = [_file("stats", "runs-2015-10.jsonl", 4000), _file("media", "only-copy.png", 4000)]
+    said = _pass()
+    assert all(p.exists() for p in kept)
+    assert "stats" not in said and "media" not in said
+
+
+def test_old_stats_and_media_go_and_the_newer_stay(monkeypatch):
+    monkeypatch.setenv("SPAWN_STATS_RETENTION_DAYS", "400")
+    monkeypatch.setenv("SPAWN_MEDIA_RETENTION_DAYS", "365")
     old = [_file("stats", "runs-2025-10.jsonl", 401), _file("media", "old.png", 366)]
     new = [_file("stats", "runs-2025-12.jsonl", 399), _file("media", "new.png", 364)]
     said = _pass()
@@ -62,13 +71,17 @@ def test_old_stats_and_media_go_and_the_newer_stay():
     assert "removed 1 media files (0.0 MB, older than 365 d)" in said
 
 
-def test_a_file_that_the_package_did_not_write_stays():
+def test_a_file_that_the_package_did_not_write_stays(monkeypatch):
+    monkeypatch.setenv("SPAWN_STATS_RETENTION_DAYS", "1")
+    monkeypatch.setenv("SPAWN_MEDIA_RETENTION_DAYS", "1")
     kept = [_file("stats", "my-notes.txt", 900), _file("media", "clip.mp4", 900)]
     _pass()
     assert all(p.exists() for p in kept)
 
 
-def test_the_memory_databases_are_never_touched():
+def test_the_memory_databases_are_never_touched(monkeypatch):
+    monkeypatch.setenv("SPAWN_STATS_RETENTION_DAYS", "1")
+    monkeypatch.setenv("SPAWN_MEDIA_RETENTION_DAYS", "1")
     home = Path(aimeat_home())
     kept = [_file(".", "local_memory.db", 2000), _file(".", "brains.db", 2000), _file("crew_memory", "a.db", 2000)]
     _pass()

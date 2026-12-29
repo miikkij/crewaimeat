@@ -29,12 +29,12 @@ daemons import the modules at start. `git log` has the measurement behind each e
   worker exits 4. The spawner never closed the task of a run it ended, and still does not by default; with
   `SPAWN_FAIL_ENDED_TASKS=true` it fails the tasks that run had started, after the last re-run. A full disk no
   longer ends the spawner itself. Memory is recognised on Linux only (SIGKILL and the cgroup's `oom_kill`).
-- **The rest of the connector home has a limit too** (2026-12-29). The spawner's daily cleanup removes the run
-  statistics after 400 days (`SPAWN_STATS_RETENTION_DAYS`) and the maps in `media/` after 365
-  (`SPAWN_MEDIA_RETENTION_DAYS`). On Linux and macOS a `serve.log` over 100 MB (`SERVE_LOG_MAX_MB`, looked at
-  every hour) is copied to `serve.log.1` and emptied; on Windows it cannot be emptied while the connector
-  writes to it, so the cleanup only says that it is too large. 0 keeps everything. The agents' memory
-  (`local_memory.db`, `brains.db`, `crew_memory/`) is never touched.
+- **The rest of the connector home can have a limit too** (2026-12-29). The spawner's daily cleanup removes the
+  run statistics and the maps in `media/` that are older than `SPAWN_STATS_RETENTION_DAYS` and
+  `SPAWN_MEDIA_RETENTION_DAYS`; both are 0 by default, and then nothing is removed. On Linux and macOS a
+  `serve.log` over 100 MB (`SERVE_LOG_MAX_MB`, looked at every hour, 0 = no limit) is copied to `serve.log.1`
+  and emptied; on Windows it cannot be emptied while the connector writes to it, so the cleanup only says that
+  it is too large. The agents' memory (`local_memory.db`, `brains.db`, `crew_memory/`) is never touched.
 - **The concierge and the test browser stay on the public internet too** (2026-12-29). The concierge checked an
   address once and then followed redirects unchecked, a picture from a search was fetched with no check, and the
   web tester's browser opened every address when `BROWSER_ALLOWED_DOMAINS` was empty. All three now use

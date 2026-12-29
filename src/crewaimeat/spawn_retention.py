@@ -21,13 +21,13 @@ A run that is still going keeps its files whatever their age: its log is being w
 spawner merges its audit record when it ends. Those runs are the ones in `spawn/running/*.pid` plus
 the ones the spawner itself holds (`protected`), so a pid file lost in a crash does not expose a run.
 
-THREE MORE KINDS IN THE CONNECTOR HOME grew without a limit (read 2026-12-29). Each default is above
-what any reader in this package uses:
+THREE MORE KINDS IN THE CONNECTOR HOME grew without a limit (read 2026-12-29). The first two are kept for
+good unless the computer sets a number of days; a rented computer with a small disk does:
 
-- `stats/runs-YYYY-MM.jsonl`, 400 days (`SPAWN_STATS_RETENTION_DAYS`). `crewaimeat stats` and the
-  rollup read 30 days unless `--days` asks for more; 400 days keeps the same month of the year before.
-- `media/*.png`, 365 days (`SPAWN_MEDIA_RETENTION_DAYS`). `map_snapshot` writes a map there. No code
-  reads it back, but it is the only copy when the upload to the node failed.
+- `stats/runs-YYYY-MM.jsonl` (`SPAWN_STATS_RETENTION_DAYS`, 0). `crewaimeat stats` and the rollup read
+  30 days unless `--days` asks for more; 400 days keeps the same month of the year before.
+- `media/*.png` (`SPAWN_MEDIA_RETENTION_DAYS`, 0). `map_snapshot` writes a map there. No code reads it
+  back, but it is the only copy when the upload to the node failed.
 - `serve.log`, 100 MB (`SERVE_LOG_MAX_MB`, 0 = no limit). No code reads it. The connector holds it open
   for append, so it cannot be renamed: the content is copied to `serve.log.1`, which replaces the copy
   before it, and the file is emptied in place. A line written between the two steps is lost. Only on
@@ -58,8 +58,8 @@ MEDIA_DAYS_ENV = "SPAWN_MEDIA_RETENTION_DAYS"
 SERVE_LOG_MB_ENV = "SERVE_LOG_MAX_MB"
 LOG_DAYS_DEFAULT = 60  # the owner's number, 2026-12-21
 AUDIT_DAYS_DEFAULT = 180  # the owner's number, 2026-12-21
-STATS_DAYS_DEFAULT = 400
-MEDIA_DAYS_DEFAULT = 365
+STATS_DAYS_DEFAULT = 0  # keep everything until the computer sets a number
+MEDIA_DAYS_DEFAULT = 0  # the same: a map here can be the only copy
 SERVE_LOG_MB_DEFAULT = 100
 # Once a day, and once at the spawner's start (the start is the pass after a long stop).
 INTERVAL_S = 24 * 3600.0
