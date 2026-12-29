@@ -22,8 +22,8 @@ its command line is read: when it is provably not this home's `aimeat connect se
 moved aside (never deleted) and a fresh daemon starts. A pid that IS this home's daemon, or one whose
 command line cannot be read, is left as before: a hung daemon is still reported, never killed here.
 
-Every spawn path (scripts/ensure_serve.py at fleet start, and crewaimeat.serve_watchdog on its timer)
-goes through `ensure_single_serve()`. Crews never spawn (they discover, auto_start=False).
+Every spawn path (scripts/ensure_serve.py at fleet start, and crewaimeat.serve_watchdog on its timer,
+through `keep_single_serve()`) goes through `ensure_single_serve()`. Crews never spawn (they discover, auto_start=False).
 """
 
 from __future__ import annotations
@@ -34,7 +34,10 @@ import re
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
+
+from crewaimeat import spawn_state
 
 _LOCK = Path("logs/.locks/serve-spawn.lock")
 
@@ -55,9 +58,7 @@ def _aimeat_home() -> Path:
     Through spawn_state.aimeat_home(): the same answer (AIMEAT_HOME wins, an unset env falls through to
     the shared resolver), without importing aimeat_crewai, which drags in crewai: 3.6 s measured
     2026-12-21, longer than a container's health check may take."""
-    from crewaimeat.spawn_state import aimeat_home
-
-    return aimeat_home()
+    return spawn_state.aimeat_home()
 
 
 def _norm(p: str | Path | None) -> str | None:
@@ -251,6 +252,17 @@ def _kill(pid: int) -> None:
         _say(f"[serve-guard] failed to kill stray serve daemon {pid}: {exc}", err=True)
 
 
+def _our_serve_pids(our_home: str | None, registry: set[int]) -> list[int]:
+    """The live serve daemons that are OURS: they EITHER read as our home (env) OR we previously
+    recorded them (registry). Pid-reuse guard: a registered pid whose env POSITIVELY reads as a
+    DIFFERENT home was reused by another home's daemon and is not ours."""
+    return [
+        p
+        for p in _serve_pids()
+        if _process_aimeat_home(p) == our_home or (p in registry and _process_aimeat_home(p) in (our_home, None))
+    ]
+
+
 def _reap_duplicates(keep_pid: int | None) -> int:
     """Kill duplicate serve daemons FOR THIS HOME only. A serve daemon belongs to whichever
     AIMEAT_HOME it was launched with; the desktop's isolated home and the user's global ~/.aimeat
@@ -259,16 +271,8 @@ def _reap_duplicates(keep_pid: int | None) -> int:
     only kill a process we can POSITIVELY confirm shares our home; unknown/other-home serves are
     left untouched. Returns how many were reaped."""
     our_home = _norm(_aimeat_home())
-    live = _serve_pids()
     registry = _load_registry()
-    # OURS = a live serve that EITHER reads as our home (env) OR we previously recorded (registry).
-    # Pid-reuse guard: never reap a registered pid whose env POSITIVELY reads as a DIFFERENT home
-    # (the pid was reused by another home's daemon) — only when it's our home or unreadable (None).
-    pids = [
-        p
-        for p in live
-        if _process_aimeat_home(p) == our_home or (p in registry and _process_aimeat_home(p) in (our_home, None))
-    ]
+    pids = _our_serve_pids(our_home, registry)
     reaped = 0
     if keep_pid is None:
         if len(pids) <= 1:
@@ -541,6 +545,77 @@ def ensure_single_serve(timeout: float = 60.0, *, start_timeout: float | None = 
         return doc
 
 
+def _live_pid(port: int, doc: dict) -> int | None:
+    """The pid the daemon on `port` answers with on /local/status, or None when it does not answer."""
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/local/status", headers=spawn_state.serve_auth_headers(doc)
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2.0) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(body, dict) or body.get("ok") is not True:
+        return None
+    pid = (body.get("data") or {}).get("pid")
+    return pid if isinstance(pid, int) else None
+
+
+def live_serve() -> dict | None:
+    """The discovery doc when this home has exactly one serve daemon and it answers, else None.
+
+    Reads only: a file, one loopback request and the process list. It never imports aimeat_crewai, so a
+    process that asks all day does not hold crewai. None means ensure_single_serve has something to do."""
+    doc = spawn_state.read_json(_aimeat_home() / "serve.json")
+    pid, port = (doc or {}).get("pid"), (doc or {}).get("port")
+    if not doc or not isinstance(pid, int) or not isinstance(port, int) or _live_pid(port, doc) != pid:
+        return None
+    if any(p != pid for p in _our_serve_pids(_norm(_aimeat_home()), _load_registry())):
+        return None
+    return doc
+
+
+# How long the child of keep_single_serve may take: ensure_single_serve waits a minute for the lock and a
+# minute for the daemon it starts, and importing crewai on a busy computer takes its own time.
+_CHILD_TIMEOUT_S = 300
+_ANSWER = "SERVE-GUARD "
+
+
+def _ensure_in_child() -> dict:
+    """Run ensure_single_serve in a SHORT-LIVED child and return its discovery doc.
+
+    ensure_single_serve needs aimeat_crewai, and importing it loads crewai, about 170 MB that stays for as
+    long as the process lives. The daemon it starts is a detached node process and outlives the child. The
+    child prints no secret: the caller reads the doc from serve.json."""
+    _guard_pytest()
+    out = subprocess.run(
+        [sys.executable, "-m", "crewaimeat.serve_guard", "--answer"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=_CHILD_TIMEOUT_S,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    answer = None
+    for line in out.stdout.splitlines():
+        if line.startswith(_ANSWER):
+            answer = json.loads(line[len(_ANSWER) :])
+        elif line.strip():
+            print(line, flush=True)  # what the guard did (a reap, a record set aside) belongs in this log
+    if answer is None:
+        raise RuntimeError(f"serve guard failed (exit {out.returncode}): {(out.stderr or out.stdout)[-600:]}")
+    doc = spawn_state.read_json(_aimeat_home() / "serve.json") or {}
+    return {**doc, **answer}
+
+
+def keep_single_serve() -> dict:
+    """ensure_single_serve for a process that asks on a timer: the cheap look first, and the child only when
+    there is a daemon to start or a duplicate to stop."""
+    return live_serve() or _ensure_in_child()
+
+
 def restart_serve(timeout: float = 60.0, *, start_timeout: float | None = None) -> dict:
     """Replace THIS home's serve daemon with a single fresh one — atomically vs the watchdog/guard.
 
@@ -569,6 +644,9 @@ def restart_serve(timeout: float = 60.0, *, start_timeout: float | None = None) 
 
 if __name__ == "__main__":
     d = ensure_single_serve()
+    if "--answer" in sys.argv[1:]:
+        print(_ANSWER + json.dumps({k: d[k] for k in ("pid", "port", "_reaped_duplicates") if k in d}), flush=True)
+        sys.exit(0)
     print(
         f"[serve-guard] single serve daemon for home {_norm(_aimeat_home())}: "
         f"pid {d.get('pid')} port {d.get('port')} agents {len(d.get('agents') or [])}"

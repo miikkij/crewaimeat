@@ -7,10 +7,15 @@ purpose (the single-spawner discipline that prevents tunnel-stealing storms). So
 daemon takes the whole fleet's tunnel down and every task silently stalls until a human re-runs
 start_fleet. That is the systemic cause behind "the newspaper just didn't update" with no error.
 
-This loop keeps EXACTLY ONE serve daemon alive. `ensure_serve(auto_start=True)` is idempotent: it
-discovers and returns the live daemon if present, and spawns only when none is alive — so a
-periodic call restarts a crashed daemon WITHOUT ever double-spawning (which is what the
-single-spawner discipline forbids). A single-instance lock stops two supervisors from racing.
+This loop keeps EXACTLY ONE serve daemon alive. `serve_guard.keep_single_serve()` is idempotent: it
+returns the live daemon if present, and spawns only when none is alive — so a periodic call restarts
+a crashed daemon WITHOUT ever double-spawning (which is what the single-spawner discipline forbids).
+A single-instance lock stops two supervisors from racing.
+
+IT NEVER IMPORTS aimeat_crewai, which loads crewai. This process lives as long as the computer, and on a
+sold place it held 210 MB to look at one process every 20 s (measured 2026-12-29). The check reads a
+file, asks the daemon and lists the processes; only a start or a duplicate runs the package, in a child
+that ends. tests/test_serve_watchdog.py holds the import out.
 """
 
 from __future__ import annotations
@@ -97,15 +102,13 @@ def _acquire_singleton_lock(path: Path):
 
 
 def run() -> None:
-    from crewaimeat.serve_guard import ensure_single_serve
+    from crewaimeat.serve_guard import keep_single_serve
 
     lock_fh = _acquire_singleton_lock(_LOCK)
     if lock_fh is None:
         _say("[serve-watchdog] another supervisor already holds the lock — exiting", err=True)
         return
-    from aimeat_crewai import serve_auth_headers  # ensure_single_serve loads the package anyway
-
-    from crewaimeat._home import aimeat_home
+    from crewaimeat.spawn_state import aimeat_home, serve_auth_headers
     from crewaimeat.wake_spin import MIN_STUCK_SECONDS, SpinSweeper
 
     _say(f"[serve-watchdog] supervising the shared serve daemon (every {INTERVAL}s)")
@@ -130,7 +133,7 @@ def run() -> None:
                 _say("[serve-watchdog] an agent credential appeared — starting the serve daemon")
                 waiting = False
             try:
-                doc = ensure_single_serve()  # idempotent: returns live, spawns only if dead, reaps duplicates
+                doc = keep_single_serve()  # idempotent: returns live, spawns only if dead, reaps duplicates
                 pid = doc.get("pid")
                 if doc.get("_reaped_duplicates"):
                     _say(

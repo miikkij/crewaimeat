@@ -7,6 +7,9 @@ daemons import the modules at start. `git log` has the measurement behind each e
 ## [Unreleased] — 2026-12-19
 
 ### Added
+- **The serve watchdog uses 22 MB, not 208** (2026-12-29, measured on Windows). It held crewai in memory all
+  day to look at one process every 20 seconds. It now asks the daemon itself, and the package runs in a child
+  that ends, only when there is a daemon to start or a duplicate to stop.
 - **aimeat-agency works in the background and starts with the computer** (2026-12-29). The app has no console
   window any more; its output is in a bounded log without secrets that the Health page opens. A new
   installation starts into the tray when the person signs in to Windows, an existing one is asked once, and the

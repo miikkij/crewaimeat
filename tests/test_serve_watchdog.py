@@ -21,14 +21,13 @@ class _Stop(Exception):
 
 
 def _run_ticks(monkeypatch, tmp_path, ticks, ensure, on_tick=None):
-    """Run the watchdog loop for `ticks` sleeps with `ensure` standing in for ensure_single_serve.
+    """Run the watchdog loop for `ticks` sleeps with `ensure` standing in for keep_single_serve.
     Returns the sleep durations."""
     monkeypatch.setenv("AIMEAT_HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)  # the singleton lock lives under ./logs/.locks
     fake_guard = types.ModuleType("crewaimeat.serve_guard")
-    fake_guard.ensure_single_serve = ensure
+    fake_guard.keep_single_serve = ensure
     monkeypatch.setitem(sys.modules, "crewaimeat.serve_guard", fake_guard)
-    monkeypatch.setattr("crewaimeat._home.aimeat_home", lambda: tmp_path)
     slept: list[int] = []
 
     def fake_sleep(s):
