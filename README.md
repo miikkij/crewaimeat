@@ -730,6 +730,8 @@ Actions are safety-routed: stop kills the watchdog first (so it can't respawn) t
 
 [`aimeat-agency/`](aimeat-agency/) is a downloadable desktop app for **non-developers**: describe an agent in your own words, connect it to any AIMEAT instance, and watch it run, with no terminal and no JSON. Version 2.0 (current 2.0.1) is a thin Tauri shell over a local Python cockpit, `crewaimeat.aimeatagency` (FastAPI). The agent's definition lives on the node (`crews.registry.<agent>`); the app does only what needs the person's own machine: it runs the agents (one serve daemon and one spawner, so an idle agent costs nothing), keeps the OpenRouter key, connects to one or more AIMEAT instances, and shows a health view where every red row has a fix. The installer ships its own portable Node and the AIMEAT connector, and every process uses those, never the machine's.
 
+To install it, with what to press when Windows warns: [in English](aimeat-agency/README.md#install-the-app), [suomeksi](aimeat-agency/README.md#asenna-sovellus).
+
 Developers can skip the shell and run the cockpit directly:
 
 ```powershell

@@ -7,6 +7,21 @@ daemons import the modules at start. `git log` has the measurement behind each e
 ## [Unreleased] — 2026-12-19
 
 ### Added
+- **aimeat-agency works in the background and starts with the computer** (2026-12-29). The app has no console
+  window any more; its output is in a bounded log without secrets that the Health page opens. A new
+  installation starts into the tray when the person signs in to Windows, an existing one is asked once, and the
+  switch is on the This computer page. A second start brings the open app forward, and when the window's program
+  or the app's own process ends unexpectedly, the other closes what is left.
+- **Uninstalling aimeat-agency can take the data and the keys too** (2026-12-29). With "Delete the application
+  data" ticked, the uninstaller ends the app's programs, deletes the app's two data folders and opens the AIMEAT
+  page where the person removes the computer. Without the box it says where the data is. An update never deletes.
+- **The desktop app's install guide says why Windows warns and what to press** (2026-12-29), in English and
+  Finnish, with how to check the downloaded file (`aimeat-agency/README.md`).
+- **An agent's fetch does not reach devices in the home network** (2026-12-29). `file_fetch` checked its
+  address; the article reader, its browser and the stream recorder did not. One module (`public_net.py`) now
+  checks the address, every redirect and every request of the page, and connects to the address it checked.
+  `FILE_FETCH_ALLOW_HOSTS` still names the owner's exceptions, and `STREAM_RECORD_ALLOW_HOSTS` those of the
+  stream recorder.
 - **A late morning report still goes out the same day** (2026-12-24). postman sent it only from 07:00 to
   07:30, so when the fleet was started later the day had no report and its 07:00 task was closed as done.
   It is now sent once at postman's first run of the day after 07:00, and the task's answer says what became

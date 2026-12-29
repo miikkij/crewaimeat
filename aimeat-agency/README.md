@@ -4,6 +4,88 @@ A downloadable desktop app for people who **describe agents instead of coding th
 in your own words, approve it in AIMEAT, and watch it run on your computer. No terminal and no JSON.
 Current version **2.3.1**.
 
+[Install it](#install-the-app) · [Asenna se (suomeksi)](#asenna-sovellus) · [How it is built](#how-it-is-built)
+
+## Install the app
+
+You need a computer with Windows 10 or 11 and an internet connection.
+
+1. Open the [download page](https://github.com/miikkij/crewaimeat/releases/latest). Under **Assets**, press the
+   file whose name ends in **`-setup.exe`**.
+2. The browser may say that the file is not commonly downloaded. In Microsoft Edge, press the three dots beside
+   the file, then **Keep**, **Show more** and **Keep anyway**.
+3. Open the file. Windows may show a blue window, "Windows protected your PC". Press **More info** and then
+   **Run anyway**.
+4. Press **Next** and **Install** until the installation is ready. Open the app and choose your language. The
+   first start downloads the app's parts and takes a few minutes.
+
+**Why does Windows warn?** Windows knows a program by a certificate that its maker buys, or by how many people
+have downloaded it. This app has no certificate, and each new version is a new file that few people have
+downloaded. So Windows says that it does not know the program. It has not found anything harmful in it, and it
+has not said that the program is safe either. Install the file only if you downloaded it from the page above.
+
+**There is no "Run anyway" button.** Then Smart App Control is on in your Windows. It stops every program that
+it does not know, and you cannot allow one program only. The app does not work on that computer while Smart App
+Control is on. You find the setting in Windows Security, under App & browser control. If you turn it off, it is
+off for every program, so do that only if you accept it.
+
+**Check the file, if you want to.** The download page shows a long code beside each file. It begins with
+`sha256:`. Open PowerShell from the Start menu and write this, with the name of your file:
+
+```powershell
+Get-FileHash "$HOME\Downloads\aimeat-agency_2.3.1_x64-setup.exe"
+```
+
+The code under **Hash** must be the same as the code on the page. Capital letters make no difference. The same
+code means that you have the file that was published there, unchanged. Later versions come through the app
+itself, and it checks the publisher's signature of each one before it installs it.
+
+**Remove the app.** Open Windows Settings, choose Apps and uninstall aimeat-agency. Tick **Delete the
+application data** if you also want your agents' files, the keys and the settings gone from this computer. If you
+do not tick it, they stay in the folder `%LOCALAPPDATA%\aimeat-agency`. Last, open the Agents page in AIMEAT and
+press **Remove computer**: the computer's keys are valid until you do.
+
+## Asenna sovellus
+
+Tarvitset tietokoneen, jossa on Windows 10 tai 11, ja nettiyhteyden.
+
+1. Avaa [lataussivu](https://github.com/miikkij/crewaimeat/releases/latest). Paina kohdassa **Assets** tiedostoa,
+   jonka nimen lopussa on **`-setup.exe`**.
+2. Selain voi sanoa, että tiedostoa ei ole yleisesti ladattu. Paina Microsoft Edgessä tiedoston vieressä olevaa
+   kolmea pistettä ja sitten **Säilytä**, **Näytä lisää** ja **Säilytä silti**.
+3. Avaa tiedosto. Windows voi näyttää sinisen ikkunan, jonka mukaan Windows suojasi tietokoneesi. Paina
+   **Lisätietoja** ja sitten **Suorita joka tapauksessa**.
+4. Asennusohjelma on englanniksi. Paina **Next** ja **Install**, kunnes asennus on valmis. Avaa sovellus ja
+   valitse kieli. Ensimmäinen käynnistys lataa sovelluksen osat ja kestää muutaman minuutin.
+
+**Miksi Windows varoittaa?** Windows tuntee ohjelman varmenteesta, jonka tekijä ostaa, tai siitä, kuinka moni on
+ladannut ohjelman. Tällä sovelluksella ei ole varmennetta, ja jokainen uusi versio on uusi tiedosto, jonka harva
+on ladannut. Siksi Windows sanoo, ettei se tunne ohjelmaa. Se ei ole löytänyt siitä mitään haitallista, mutta ei
+myöskään sano, että ohjelma on turvallinen. Asenna tiedosto vain, jos latasit sen yllä olevalta sivulta.
+
+**Painiketta Suorita joka tapauksessa ei ole.** Silloin Windowsissasi on päällä Smart App Control. Se estää
+kaikki ohjelmat, joita se ei tunne, eikä yksittäistä ohjelmaa voi sallia. Sovellus ei toimi tietokoneessa, kun
+Smart App Control on päällä. Asetus on Windowsin suojauksessa, sovellusten ja selaimen hallinnan sivulla. Jos
+poistat sen käytöstä, se ei suojaa enää miltään ohjelmalta. Tee se vain, jos hyväksyt tämän.
+
+**Tarkista tiedosto, jos haluat.** Lataussivulla on jokaisen tiedoston vieressä pitkä koodi, jonka alussa on
+`sha256:`. Avaa Käynnistä-valikosta PowerShell ja kirjoita tämä. Käytä oman tiedostosi nimeä:
+
+```powershell
+Get-FileHash "$HOME\Downloads\aimeat-agency_2.3.1_x64-setup.exe"
+```
+
+Kohdassa **Hash** pitää olla sama koodi kuin sivulla. Isoilla ja pienillä kirjaimilla ei ole eroa. Sama koodi
+tarkoittaa, että sinulla on juuri se tiedosto, joka sivulla julkaistiin. Myöhemmät versiot tulevat sovelluksen
+kautta. Sovellus tarkistaa jokaisesta julkaisijan allekirjoituksen, ennen kuin se asentaa version.
+
+**Poista sovellus.** Avaa Windowsin Asetukset, valitse Sovellukset ja poista aimeat-agency. Rastita **Delete the
+application data**, jos haluat poistaa tältä koneelta myös agenttien tiedostot, avaimet ja asetukset. Jos et
+rastita sitä, ne jäävät kansioon `%LOCALAPPDATA%\aimeat-agency`. Avaa lopuksi AIMEATin Agentit-sivu ja paina
+**Poista tietokone**. Tietokoneen avaimet ovat voimassa, kunnes teet sen.
+
+## How it is built
+
 It is a **thin Tauri shell over a local Python cockpit**, `crewaimeat.aimeatagency` (FastAPI). The agent's
 definition lives on the AIMEAT node (`crews.registry.<agent>`); the app does only what needs the
 person's own machine: it connects the computer to one or more AIMEAT instances, runs the agents that
@@ -130,6 +212,16 @@ A new version of the app is offered on the splash and, while the app is open, in
 agents and leaves with exit code 75; the shell opens itself again with `AIMEAT_AGENCY_UPDATE_NOW` and updates
 from the splash, before anything holds a file. An installation file older than the installed version says so
 and ends (`src-tauri/windows/hooks.nsh`).
+
+## What the uninstaller takes
+
+It ends the app's programs, removes the program's files and the entry that starts it with the computer. With the
+box ticked it also deletes `%LOCALAPPDATA%\aimeat-agency\runtime` and `\engine`
+(`src-tauri/windows/remove-data.ps1`, the only place that names them); a link inside them is removed and what it
+points to is left. An update never deletes data. Python and uv's store (`%APPDATA%\uv`, `%LOCALAPPDATA%\uv`) can
+be in use by other programs, so they stay. The uninstaller does not remove the computer from AIMEAT; it opens
+the page where the person does. The `.msi` has no such box and leaves the start-up entry, so people are pointed
+to `-setup.exe`.
 
 ## Version and release
 
