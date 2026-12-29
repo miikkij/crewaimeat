@@ -29,6 +29,12 @@ daemons import the modules at start. `git log` has the measurement behind each e
   worker exits 4. The spawner never closed the task of a run it ended, and still does not by default; with
   `SPAWN_FAIL_ENDED_TASKS=true` it fails the tasks that run had started, after the last re-run. A full disk no
   longer ends the spawner itself. Memory is recognised on Linux only (SIGKILL and the cgroup's `oom_kill`).
+- **The rest of the connector home has a limit too** (2026-12-29). The spawner's daily cleanup removes the run
+  statistics after 400 days (`SPAWN_STATS_RETENTION_DAYS`) and the maps in `media/` after 365
+  (`SPAWN_MEDIA_RETENTION_DAYS`). On Linux and macOS a `serve.log` over 100 MB (`SERVE_LOG_MAX_MB`, looked at
+  every hour) is copied to `serve.log.1` and emptied; on Windows it cannot be emptied while the connector
+  writes to it, so the cleanup only says that it is too large. 0 keeps everything. The agents' memory
+  (`local_memory.db`, `brains.db`, `crew_memory/`) is never touched.
 - **The serve watchdog uses 22 MB, not 208** (2026-12-29, measured on Windows). It held crewai in memory all
   day to look at one process every 20 seconds. It now asks the daemon itself, and the package runs in a child
   that ends, only when there is a daemon to start or a duplicate to stop.

@@ -21,27 +21,54 @@ A run that is still going keeps its files whatever their age: its log is being w
 spawner merges its audit record when it ends. Those runs are the ones in `spawn/running/*.pid` plus
 the ones the spawner itself holds (`protected`), so a pid file lost in a crash does not expose a run.
 
+THREE MORE KINDS IN THE CONNECTOR HOME grew without a limit (read 2026-12-29). Each default is above
+what any reader in this package uses:
+
+- `stats/runs-YYYY-MM.jsonl`, 400 days (`SPAWN_STATS_RETENTION_DAYS`). `crewaimeat stats` and the
+  rollup read 30 days unless `--days` asks for more; 400 days keeps the same month of the year before.
+- `media/*.png`, 365 days (`SPAWN_MEDIA_RETENTION_DAYS`). `map_snapshot` writes a map there. No code
+  reads it back, but it is the only copy when the upload to the node failed.
+- `serve.log`, 100 MB (`SERVE_LOG_MAX_MB`, 0 = no limit). No code reads it. The connector holds it open
+  for append, so it cannot be renamed: the content is copied to `serve.log.1`, which replaces the copy
+  before it, and the file is emptied in place. A line written between the two steps is lost. Only on
+  POSIX, where an inherited handle still appends. On Windows the child process writes on at its old
+  position, so the log is left as it is and the pass says that it is over the limit.
+
+NEVER TOUCHED HERE: `local_memory.db`, `brains.db` and `crew_memory/`. They are what the agents
+remember, not a trace of a run, and only the owner of the agent decides about them.
+
 Free of crewai and every heavy import, like `spawn_state`: the spawner imports this.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from crewaimeat import spawn_state
+from crewaimeat import run_end, spawn_state
 
 LOG_DAYS_ENV = "SPAWN_LOG_RETENTION_DAYS"
 AUDIT_DAYS_ENV = "SPAWN_AUDIT_RETENTION_DAYS"
+STATS_DAYS_ENV = "SPAWN_STATS_RETENTION_DAYS"
+MEDIA_DAYS_ENV = "SPAWN_MEDIA_RETENTION_DAYS"
+SERVE_LOG_MB_ENV = "SERVE_LOG_MAX_MB"
 LOG_DAYS_DEFAULT = 60  # the owner's number, 2026-12-21
 AUDIT_DAYS_DEFAULT = 180  # the owner's number, 2026-12-21
+STATS_DAYS_DEFAULT = 400
+MEDIA_DAYS_DEFAULT = 365
+SERVE_LOG_MB_DEFAULT = 100
 # Once a day, and once at the spawner's start (the start is the pass after a long stop).
 INTERVAL_S = 24 * 3600.0
+# serve.log has a limit by size, and an error that repeats can pass it in less than a day.
+SERVE_LOG_INTERVAL_S = 3600.0
+CAN_TRIM_OPEN_LOG = os.name == "posix"
 
 _DAY_S = 86400.0
+_MB = 1_000_000
 
 
 def retention_days(env: str, default: int) -> int | None:
@@ -67,6 +94,8 @@ class Sweep:
     audit_bytes: int = 0
     kept_running: int = 0
     failed: int = 0
+    # What went from the connector home beside `spawn/`: said only when something did.
+    home: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
     def line(self, log_days: int | None, audit_days: int | None) -> str:
@@ -80,6 +109,7 @@ class Sweep:
         parts = [
             part("run logs", self.logs, self.log_bytes, log_days),
             part("audit records", self.audits, self.audit_bytes, audit_days),
+            *self.home,
         ]
         if self.kept_running:
             parts.append(f"{self.kept_running} old file(s) kept for a run still going")
@@ -163,17 +193,85 @@ def sweep(
     return result
 
 
+def sweep_home(result: Sweep, now: float | None = None) -> None:
+    """Remove old stats and media files, with the environment's days. Only the names this package writes."""
+    now = time.time() if now is None else now
+    home = spawn_state.aimeat_home()
+    for kind, folder, pattern, env, default in (
+        ("stats files", "stats", "runs-*.jsonl", STATS_DAYS_ENV, STATS_DAYS_DEFAULT),
+        ("media files", "media", "*.png", MEDIA_DAYS_ENV, MEDIA_DAYS_DEFAULT),
+    ):
+        days = retention_days(env, default)
+        if days is None:
+            result.notes.append(f"{env}={os.environ.get(env)!r} is not a whole number of days")
+        elif days > 0:
+            files = [p for p in _files(home / folder) if p.match(pattern)]
+            count, size = _remove_older(files, now - days * _DAY_S, set(), result)
+            if count:
+                result.home.append(f"removed {count} {kind} ({size / _MB:.1f} MB, older than {days} d)")
+
+
+def trim_serve_log() -> str | None:
+    """Empty serve.log when it is over its limit, with its content kept in serve.log.1. Returns what
+    to say, or None when there was nothing to do."""
+    limit = retention_days(SERVE_LOG_MB_ENV, SERVE_LOG_MB_DEFAULT)
+    if limit is None:
+        return f"{SERVE_LOG_MB_ENV}={os.environ.get(SERVE_LOG_MB_ENV)!r} is not a whole number of megabytes"
+    log = spawn_state.aimeat_home() / "serve.log"
+    try:
+        size = log.stat().st_size
+    except OSError:
+        return None  # no connector has written here
+    if limit == 0 or size <= limit * _MB:
+        return None
+    if not CAN_TRIM_OPEN_LOG:
+        return (
+            f"serve.log is {size / _MB:.0f} MB, over its limit of {limit} MB, and was left: it cannot be "
+            "emptied on this system while the connector writes to it"
+        )
+    said = f"serve.log was over {limit} MB: its content is now in serve.log.1"
+    try:
+        try:
+            with log.open("rb") as source, log.with_name("serve.log.1").open("wb") as copy:
+                shutil.copyfileobj(source, copy)
+        except OSError as exc:
+            if not run_end.is_disk_full(exc):
+                raise
+            # The space matters more than the old lines: what fitted in the copy is what is kept.
+            said = f"serve.log was over {limit} MB and was emptied, not all of it copied: the disk is full"
+        os.truncate(log, 0)
+    except OSError as exc:
+        return f"serve.log could not be trimmed: {type(exc).__name__}: {exc}"
+    return said
+
+
 def run_pass(running: Callable[[], Iterable[tuple[str, str]]], say: Callable[[str], None]) -> Sweep:
     """One pass with the environment's retention, said in one line."""
     log_days = retention_days(LOG_DAYS_ENV, LOG_DAYS_DEFAULT)
     audit_days = retention_days(AUDIT_DAYS_ENV, AUDIT_DAYS_DEFAULT)
     try:
         result = sweep(log_days, audit_days, running())
+        sweep_home(result)
+        trimmed = trim_serve_log()
     except Exception as exc:  # noqa: BLE001 — a cleanup must never stop the spawner; say why instead
         say(f"[spawner] retention: pass FAILED {type(exc).__name__}: {exc}")
         return Sweep(failed=1)
+    if trimmed:
+        result.notes.append(trimmed)
     say(result.line(log_days, audit_days))
     return result
+
+
+def _look_at_serve_log(say: Callable[[str], None]) -> None:
+    """The look between two daily passes. What it cannot do is said once a day, by the pass."""
+    if not CAN_TRIM_OPEN_LOG or retention_days(SERVE_LOG_MB_ENV, SERVE_LOG_MB_DEFAULT) is None:
+        return
+    try:
+        trimmed = trim_serve_log()
+    except Exception as exc:  # noqa: BLE001 — as in run_pass: say why, never stop the thread
+        trimmed = f"serve.log FAILED {type(exc).__name__}: {exc}"
+    if trimmed:
+        say(f"[spawner] retention: {trimmed}")
 
 
 def loop(
@@ -182,8 +280,12 @@ def loop(
     say: Callable[[str], None],
     interval_s: float = INTERVAL_S,
 ) -> None:
-    """A pass now, then one every `interval_s` until `stop` (a threading.Event) is set."""
+    """A pass now, then one every `interval_s` until `stop` (a threading.Event) is set. Between two
+    passes only the size of serve.log is looked at, every `SERVE_LOG_INTERVAL_S`."""
     while True:
         run_pass(running, say)
-        if stop.wait(interval_s):  # type: ignore[attr-defined]
-            return
+        due = time.monotonic() + interval_s
+        while (left := due - time.monotonic()) > 0:
+            if stop.wait(min(left, SERVE_LOG_INTERVAL_S)):  # type: ignore[attr-defined]
+                return
+            _look_at_serve_log(say)
