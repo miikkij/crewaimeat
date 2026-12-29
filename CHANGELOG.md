@@ -12,6 +12,11 @@ daemons import the modules at start. `git log` has the measurement behind each e
   new worker, the running ones get `SPAWN_STOP_GRACE_S` seconds to finish (10, as before), what is left is
   ended, exit 0. The status file says `stopping: true` meanwhile. A wake that comes after the stop, or was
   held during a run, starts nothing: the work stays on the node and the next start takes it.
+- **The health check knows a rented computer** (2026-12-29). A computer that is connected to its owner's
+  account and has no agent yet holds only the connector anchor. `python -m crewaimeat.health --not-sold` said
+  "idle" for it even when the connector or the spawner was down; now both must run there. A sold place without
+  an agent stays unhealthy. On Linux a connector that ended and was not reaped (state Z) no longer counts as
+  alive.
 - **The serve watchdog uses 22 MB, not 208** (2026-12-29, measured on Windows). It held crewai in memory all
   day to look at one process every 20 seconds. It now asks the daemon itself, and the package runs in a child
   that ends, only when there is a daemon to start or a duplicate to stop.

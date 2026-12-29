@@ -39,6 +39,23 @@ def _serve(home: Path, pid: int, port: int = 40999) -> None:
     (home / "serve.json").write_text(json.dumps({"pid": pid, "port": port, "schema": 3}), encoding="utf-8")
 
 
+@pytest.mark.parametrize(
+    ("stat", "dead"),
+    [
+        ("812 (node) Z 1 812 812 0 -1", True),  # ended, and its parent has not read the exit code
+        ("812 (node) S 1 812 812 0 -1", False),
+        ("812 (a) Z (b) S 1 812 812 0 -1", False),  # a program name may hold a bracket
+        ("", False),  # not readable: as before, alive
+    ],
+)
+def test_a_process_that_ended_and_was_not_reaped_is_dead(tmp_path, stat, dead):
+    """A container's first process may not reap: the pid of a dead connector then still answers signal 0."""
+    (tmp_path / "812").mkdir()
+    (tmp_path / "812" / "stat").write_text(stat, encoding="utf-8")
+    assert health._ended_unreaped(812, proc=tmp_path) is dead
+    assert health._ended_unreaped(813, proc=tmp_path) is False
+
+
 def test_not_sold_and_no_agent_is_healthy(tmp_path):
     code, line = health.check(sold=False, home=tmp_path, now=NOW)
     assert code == 0 and line.startswith("idle:")

@@ -14,6 +14,7 @@ with no env set. Use this everywhere instead of duplicating `os.environ.get("AIM
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -47,7 +48,7 @@ def credential_count(home: Path, *, anchors: bool = False) -> int:
     The computer's connector anchor (see `anchor_identities`) is left out unless `anchors` is true:
     it holds the connection and does no work, so it is not an agent this runtime runs.
     """
-    skip = set() if anchors else anchor_identities(home)
+    skip = set() if anchors else anchor_identities(home) | _anchor_rows(home)
     n = 0
     for folder, suffix in CREDENTIAL_FOLDERS:
         try:
@@ -95,6 +96,15 @@ def anchor_identities(home: Path) -> set[str]:
             if any(line.strip() == f"{ANCHOR_MARK}: true" for line in text.splitlines()):
                 found.add(f"{name.name}@{owner.name}")
     return found
+
+
+def _anchor_rows(home: Path) -> set[str]:
+    """`name@owner` of every connector anchor that `home`'s serve.json marks."""
+    try:
+        rows = json.loads((home / "serve.json").read_text(encoding="utf-8")).get("agents") or []
+        return {f"{r.get('agent')}@{r.get('owner')}" for r in rows if is_anchor_row(r)}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return set()
 
 
 def anchor_names(home: Path, serve_doc: dict | None = None) -> set[str]:

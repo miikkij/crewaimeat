@@ -15,9 +15,13 @@ anchor and without one, which must read exactly as before.
 from __future__ import annotations
 
 import json
+import os
+from datetime import UTC, datetime
 from pathlib import Path
 
-from crewaimeat import _home, health, retire, spawner
+import pytest
+
+from crewaimeat import _home, health, retire, serve_guard, spawner
 from crewaimeat.doctor import inventory
 from crewaimeat.doctor.cli import run
 
@@ -197,5 +201,45 @@ def test_an_anchor_alone_is_not_a_crew(tmp_path, monkeypatch):
     assert _home.credential_count(home, anchors=True) == 1
     code, line = health.check(sold=True, home=home)
     assert code == 1 and "no agent" in line
+
+
+def _runs(home: Path, monkeypatch, *, spawner_runs: bool = True, connector_runs: bool = True) -> None:
+    """Make `home` look as its two programs leave it; this test process plays the connector."""
+    doc = json.loads((home / "serve.json").read_text(encoding="utf-8"))
+    doc.update({"pid": os.getpid() if connector_runs else 4_000_000, "port": 40999})
+    (home / "serve.json").write_text(json.dumps(doc), encoding="utf-8")
+    if spawner_runs:
+        (home / "spawn").mkdir(exist_ok=True)
+        beat = {"updated": datetime.now(UTC).isoformat()}
+        (home / "spawn" / ".spawner_status.json").write_text(json.dumps(beat), encoding="utf-8")
+    monkeypatch.setattr(health, "_pid_alive", lambda pid: pid == os.getpid())
+    monkeypatch.setattr(serve_guard, "is_foreign_pid", lambda pid: False)
+
+
+@pytest.mark.parametrize("mark", [{"row_mark": False}, {"cfg_mark": False}, {}])
+def test_a_rented_computer_with_its_anchor_only_is_healthy_when_both_programs_run(tmp_path, monkeypatch, mark):
+    """The person has the computer and no agent yet: nothing is missing, and it must be able to take one."""
+    home = _home_with(tmp_path, monkeypatch, agents=[], anchor="connector-anchor", **mark) / ".aimeat"
+    _runs(home, monkeypatch)
     code, line = health.check(sold=False, home=home)
-    assert code == 0 and line.startswith("idle")
+    assert code == 0 and line.startswith("ok: no agent yet"), line
+    assert "connector-anchor" not in line and "@o" not in line, "the line names no identity"
+
+
+@pytest.mark.parametrize(
+    ("down", "said"),
+    [({"connector_runs": False}, "serve daemon not alive"), ({"spawner_runs": False}, "no spawner heartbeat")],
+)
+def test_a_rented_computer_that_cannot_take_an_agent_is_unhealthy(tmp_path, monkeypatch, down, said):
+    home = _home_with(tmp_path, monkeypatch, agents=[], anchor="connector-anchor") / ".aimeat"
+    _runs(home, monkeypatch, **down)
+    code, line = health.check(sold=False, home=home)
+    assert code == 1 and said in line, line
+
+
+def test_a_rented_computer_without_a_connector_file_is_unhealthy(tmp_path, monkeypatch):
+    home = _home_with(tmp_path, monkeypatch, agents=[], anchor="connector-anchor") / ".aimeat"
+    _runs(home, monkeypatch)
+    (home / "serve.json").unlink()
+    code, line = health.check(sold=False, home=home)
+    assert code == 1 and "no serve.json" in line

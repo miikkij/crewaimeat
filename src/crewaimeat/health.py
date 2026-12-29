@@ -10,10 +10,14 @@ what its command line is; it imports only crewaimeat's light modules (spawn_stat
 about 120 ms for the whole process on a developer machine, 2026-12-21). `aimeat_crewai` is never
 imported, because it drags in crewai (3.6 s measured), longer than the container's check may take.
 
-THE FOUR CASES (the container's own rules since 2026-10-02):
+THE FIVE CASES (the container's own rules since 2026-10-02; the third since 2026-12-29):
   not sold, no agent  -> healthy: a pooled place waits for its sale, and nothing is missing.
   sold, no agent      -> UNHEALTHY: the first credential is written at the sale, a step that is
-                         non-fatal by design, so this is the one place its failure shows.
+                         non-fatal by design, so this is the one place its failure shows. An anchor
+                         does not change it: the sale also writes the first agent.
+  not sold, an anchor -> a rented computer: connected to its owner's account through the connector
+  and no agent           anchor (_home.ANCHOR_MARK), no agent yet. Checked like the next case, because
+                         only a running connector and spawner can take the first agent on.
   agents              -> both must hold:
     1. the spawner's heartbeat (`spawn/.spawner_status.json`, field `updated`) is at most
        SPAWNER_STALE_S old: the spawner rewrites it about every 20 s, so older means it is gone or
@@ -82,7 +86,20 @@ def _pid_alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True  # alive, another user's
-    return True
+    return not _ended_unreaped(pid)
+
+
+def _ended_unreaped(pid: int, proc: Path = Path("/proc")) -> bool:
+    """Did `pid` end without its parent reading the exit code (state Z, Linux)? Signal 0 still finds it.
+
+    That happens in a container whose first process does not reap, and it made a dead connector look
+    alive. False where the state cannot be read."""
+    try:
+        text = (proc / str(pid) / "stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    after_name = text.rpartition(")")[2].split()  # "pid (name) state ...", and the name may hold ")"
+    return after_name[:1] in (["Z"], ["X"])
 
 
 def _serve_state(home: Path) -> tuple[int | None, int | None, str]:
@@ -116,7 +133,8 @@ def check(
     home = Path(home) if home is not None else spawn_state.aimeat_home()
     now = now or datetime.now(UTC)
     agents = credential_count(home)
-    if agents == 0:
+    connected = not sold and agents == 0 and credential_count(home, anchors=True) > 0
+    if agents == 0 and not connected:
         if not sold:
             if require_spawner:
                 age, why = _heartbeat_age(home, now)
@@ -138,7 +156,8 @@ def check(
     pid, port, why = _serve_state(home)
     if why:
         return 1, why
-    return 0, f"ok: {agents} agent(s), spawner {age:.0f}s, serve pid {pid} port {port}"
+    who = "no agent yet, the connection waits for one" if connected else f"{agents} agent(s)"
+    return 0, f"ok: {who}, spawner {age:.0f}s, serve pid {pid} port {port}"
 
 
 def main(argv: list[str] | None = None) -> int:
