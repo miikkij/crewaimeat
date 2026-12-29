@@ -55,6 +55,7 @@ from typing import Any
 from crewaimeat.crew_def import CrewDocError, build_domain_from_json, validate_crew_doc
 from crewaimeat.crew_registry import registry_key
 from crewaimeat.memory_tools import MemoryReadFailed, MemoryReadRefused, read_owner_key_strict
+from crewaimeat.runtime_features import DEFINITIONS_ONLY_ENV, definitions_only
 
 # Where the runtime says what it actually loaded. One key, overwritten — this is a live status, not a
 # history, and the history of DEFINITIONS lives in the node's own `.version.N` keys.
@@ -277,11 +278,17 @@ def seed_from_staged(agent_name: str) -> tuple[dict, int | None] | None:
     (`CrewDocError.missing`); a definition that exists and fails to validate is somebody's mistake to
     see, not something to bury under a file from disk. And an agent whose definition someone has
     since edited in the tab must never be reset to what the forge first imagined.
+
+    NOT ON A COMPUTER THAT RUNS ONLY THE NODE'S DEFINITIONS (CREW_DEFINITIONS_ONLY): the staged file
+    comes from this disk, and publishing it would make it a definition of the node.
     """
     from crewaimeat.crew_registry import publish_crew_def
 
     path = staged_path(agent_name)
     if not path.is_file():
+        return None
+    if definitions_only():
+        print(f"[{agent_name}] {path.name} is not published: {DEFINITIONS_ONLY_ENV} is on", file=sys.stderr)
         return None
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
@@ -422,6 +429,19 @@ NOT_YET_DEFINED = (
 )
 
 
+def not_yet_defined(agent_name: str) -> str:
+    """`NOT_YET_DEFINED`, and why a crew file with the agent's name on this disk does not run."""
+    from crewaimeat.agent_manifest import ignored_crew_file
+
+    path = ignored_crew_file(agent_name)
+    if path is None:
+        return NOT_YET_DEFINED
+    return (
+        f"{NOT_YET_DEFINED}. The crew file {path.name} on this computer is not started, because the computer "
+        f"runs only definitions from the node ({DEFINITIONS_ONLY_ENV})"
+    )
+
+
 class _EndWhen(threading.Event):
     """The waiting daemon's `stop_event`: set by this module when a definition arrives, and read as
     set too when the caller's own event is (the fleet host's handle on a resident agent). The daemon
@@ -513,7 +533,8 @@ def _wait_for_definition(agent_name: str, overrides: dict) -> bool:
         "it then starts on it, with no restart.",
         file=sys.stderr,
     )
-    report_runtime(agent_name, revision=None, ok=False, errors=[NOT_YET_DEFINED])
+    undefined = not_yet_defined(agent_name)
+    report_runtime(agent_name, revision=None, ok=False, errors=[undefined])
     ended = _EndWhen(overrides.get("stop_event"))
     found = {"def": False}
 
@@ -529,7 +550,7 @@ def _wait_for_definition(agent_name: str, overrides: dict) -> bool:
         except CrewDocError as exc:
             # MemoryReadRefused and a transport failure are not caught: the daemon fails or retries the
             # task with them, as it does for any other build.
-            reason = NOT_YET_DEFINED if exc.missing else "its definition was rejected: " + "; ".join(_errors_of(exc))
+            reason = undefined if exc.missing else "its definition was rejected: " + "; ".join(_errors_of(exc))
             tid = (getattr(ctx, "task", None) or {}).get("id")
             note_outcome(tid, cannot_start_message(reason), failed=True)
             print(f"[{agent_name}] task {tid} not run: {reason}", file=sys.stderr)

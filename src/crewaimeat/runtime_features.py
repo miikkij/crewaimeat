@@ -89,5 +89,54 @@ def browser_installed() -> bool:
 
 
 def features() -> tuple[str, ...]:
-    """What THIS computer's runtime honours: the list above, and the browser where one is installed."""
-    return (*FEATURES, BROWSER_FEATURE) if browser_installed() else FEATURES
+    """What THIS computer's runtime honours: the list above, and the browser where one is installed.
+    A feature whose tool is switched off here (CREW_TOOLS_DENY) is left out."""
+    honoured = (*FEATURES, BROWSER_FEATURE) if browser_installed() else FEATURES
+    denied = denied_tools()
+    off = {feature for tool, feature in (("browser", BROWSER_FEATURE), ("function", "ai_functions")) if tool in denied}
+    return tuple(f for f in honoured if f not in off)
+
+
+# WHAT THE OWNER OF THE COMPUTER SWITCHED OFF. Both settings are empty by default, and then nothing
+# changes. They are read at each question, not at import, so a value from .env counts too.
+#
+# CREW_TOOLS_DENY: tool ids of the definition menu, comma-separated. A definition that names one is
+# refused where it is validated, and the menu does not offer it.
+TOOLS_DENY_ENV = "CREW_TOOLS_DENY"
+# CREW_DEFINITIONS_ONLY: only crews defined on the node run here. A crew file on this disk is Python
+# that runs with the rights of the runtime, so a computer that is rented out can refuse all of them
+# (agent_manifest.all_manifests).
+DEFINITIONS_ONLY_ENV = "CREW_DEFINITIONS_ONLY"
+
+
+def denied_tools() -> frozenset[str]:
+    """The tool ids of CREW_TOOLS_DENY, in lower case."""
+    import os
+
+    return frozenset(t.strip().lower() for t in os.environ.get(TOOLS_DENY_ENV, "").split(",") if t.strip())
+
+
+def tool_denied(tool_id: object) -> bool:
+    """Is `tool_id` switched off on this computer? Also true for a second name of a denied tool: a
+    selector of it (`mcp:orders` when `mcp` is denied), or an id that includes it (`mcp` when
+    `mcp:orders` is denied, `exchange` with any `exchange_*`, `workspace_write` with `workspace`)."""
+    denied = denied_tools()
+    if not denied or not isinstance(tool_id, str):
+        return False
+    name = tool_id.strip().lower()
+    if name in denied or name.partition(":")[0] in denied:
+        return True
+    if name == "exchange" or ":" not in name:
+        prefix = "exchange_" if name == "exchange" else f"{name}:"
+        if any(d.startswith(prefix) for d in denied):
+            return True
+    if name.startswith("exchange_"):
+        return "exchange" in denied
+    return name == "workspace_write" and "workspace" in denied
+
+
+def definitions_only() -> bool:
+    """Does this computer refuse every crew file on its disk (CREW_DEFINITIONS_ONLY)?"""
+    import os
+
+    return os.environ.get(DEFINITIONS_ONLY_ENV, "").strip().lower() not in ("", "0", "false", "no", "off")

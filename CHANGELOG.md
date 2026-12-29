@@ -17,6 +17,12 @@ daemons import the modules at start. `git log` has the measurement behind each e
   "idle" for it even when the connector or the spawner was down; now both must run there. A sold place without
   an agent stays unhealthy. On Linux a connector that ended and was not reaped (state Z) no longer counts as
   alive.
+- **The owner of a computer can switch tools and crew files off** (2026-12-29). `CREW_TOOLS_DENY` names tools
+  of the definition menu: a definition with one of them is refused at the check with the reason, and the menu,
+  the concierge's proposals and the features the computer reports leave it out. `CREW_DEFINITIONS_ONLY=true`
+  runs only crews that are defined on the node: the spawner, its workers and the fleet host start no crew file
+  of the disk, and the task of an agent that has only such a file fails with that reason. Both are empty by
+  default, and then nothing changes.
 - **The serve watchdog uses 22 MB, not 208** (2026-12-29, measured on Windows). It held crewai in memory all
   day to look at one process every 20 seconds. It now asks the daemon itself, and the package runs in a child
   that ends, only when there is a daemon to start or a duplicate to stop.

@@ -47,6 +47,7 @@ from aimeat_crewai.workflow_spec import SignalError, validate_signal
 
 from crewaimeat.agent_manifest import RUN_MODES as _RUN_MODES
 from crewaimeat.agent_manifest import normalise_run_mode as _norm_run_mode
+from crewaimeat.runtime_features import TOOLS_DENY_ENV, tool_denied
 
 # The only ctx.* attributes a task description may template. `directives` is auto-prepended by
 # run_crew, so it's here only for authors who want finer placement; `prompt`/`today` are the
@@ -416,8 +417,11 @@ def resolve_tool(tool_id: str) -> Any | None:
     THE ONE RESOLVER, used by the validator and the interpreter alike, so a name that validates is a
     name that builds. They were two `TOOL_REGISTRY[...]` lookups, which was correct only while every
     tool id was a literal key; the moment one took a selector, a doc could pass validation and then
-    raise a KeyError deep in the build.
+    raise a KeyError deep in the build. A tool switched off on this computer (CREW_TOOLS_DENY) does not
+    resolve; `_validate_agents` says that in its own words.
     """
+    if tool_denied(tool_id):
+        return None
     fn = TOOL_REGISTRY.get(tool_id)
     if fn is not None:
         return fn
@@ -525,9 +529,15 @@ for _xn in _EXCHANGE_TOOL_NAMES:
 
 def render_tool_catalog(ids: list[str] | None = None) -> str:
     """A '- id: purpose' menu of the tools the interpreter can resolve — the tool half of an AI author's
-    spec. Defaults to every registered tool; pass ``ids`` to restrict it."""
-    ids = ids if ids is not None else list(TOOL_REGISTRY)
-    return "\n".join(f"    - {i}: {TOOL_PURPOSES.get(i, '(no description)')}" for i in ids if i in TOOL_REGISTRY)
+    spec. Defaults to every offered tool; pass ``ids`` to restrict it."""
+    offered = offered_tools()
+    ids = ids if ids is not None else offered
+    return "\n".join(f"    - {i}: {TOOL_PURPOSES.get(i, '(no description)')}" for i in ids if i in offered)
+
+
+def offered_tools() -> list[str]:
+    """The registered tool ids this computer has not switched off (CREW_TOOLS_DENY)."""
+    return [name for name in TOOL_REGISTRY if not tool_denied(name)]
 
 
 def _agent_key(a: dict) -> str | None:
@@ -610,9 +620,15 @@ def _validate_agents(agents: Any) -> tuple[list[str], set[str]]:
                 errors.append(f"agents[{i}] ({key}): tools must be a list of tool names")
             else:
                 for tn in tools:
-                    if resolve_tool(tn) is None:
+                    if tool_denied(tn):
                         errors.append(
-                            f"agents[{i}] ({key}): unknown tool {tn!r} (known: {sorted(TOOL_REGISTRY)}"
+                            f"agents[{i}] ({key}): the tool {tn!r} is switched off on this computer "
+                            f"({TOOLS_DENY_ENV}). Take it out of the definition, or run the agent on a computer "
+                            "that allows it"
+                        )
+                    elif resolve_tool(tn) is None:
+                        errors.append(
+                            f"agents[{i}] ({key}): unknown tool {tn!r} (known: {sorted(offered_tools())}"
                             f"; and {sorted(_SELECTOR_TOOLS)} take a selector, e.g. 'decide:sort-a-message' "
                             "or 'mcp:orders')"
                         )

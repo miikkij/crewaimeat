@@ -1674,6 +1674,8 @@ class Spawner:
             f"{f' except {own_limits}' if own_limits else ''}, "
             f"roster re-read every {self.roster_interval_s:.0f}s)",
         )
+        for line in policy_lines(self.root):
+            _say(line)
         self.forget_deleted_while_away()
         self.publish_offers_at_start()
         self.start_retention()
@@ -1772,6 +1774,29 @@ def local_spawn_agents(root: Path) -> list[str]:
         for m in agent_manifest.all_manifests(root, refresh=True)
         if m.live and m.agent and m.effective_run_mode == agent_manifest.RUN_SPAWN
     )
+
+
+def policy_lines(root: Path) -> list[str]:
+    """What the owner of this computer switched off, one line per setting; empty when nothing is.
+
+    A name in CREW_TOOLS_DENY that is no tool is said: a spelling mistake leaves the tool open."""
+    from crewaimeat import agent_scopes, runtime_features
+
+    lines = []
+    denied = sorted(runtime_features.denied_tools())
+    if denied:
+        unknown = [t for t in denied if t not in agent_scopes.SELECTOR_NEEDS and agent_scopes.tool_need(t) is None]
+        lines.append(
+            f"[spawner] tools switched off on this computer ({runtime_features.TOOLS_DENY_ENV}): {', '.join(denied)}"
+            + (f". WARNING, no tool: {', '.join(unknown)}" if unknown else "")
+        )
+    if runtime_features.definitions_only():
+        files = sorted(p.name for p in agent_manifest.ignored_crew_files(root).values())
+        lines.append(
+            f"[spawner] only definitions from the node run here ({runtime_features.DEFINITIONS_ONLY_ENV}); "
+            f"crew files not started: {', '.join(files) or 'none'}"
+        )
+    return lines
 
 
 def _keep_roster(agents: list[str], unread: set[str]) -> None:

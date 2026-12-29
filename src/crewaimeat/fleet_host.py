@@ -223,11 +223,14 @@ def _live_crew_files() -> list[Path]:
     Not imported from forge on purpose: forge imports crewai (217 MB resident, measured 2026-10-10),
     and a host that stays up to wait for an always-on agent must not hold that while it has nothing
     to run. `agent_manifest` owns the parked rule (`PARKED_PREFIX`) and imports nothing heavy.
+
+    None on a computer that runs only definitions from the node (CREW_DEFINITIONS_ONLY).
     """
     from crewaimeat import agent_manifest
+    from crewaimeat.runtime_features import definitions_only
 
     crews = agent_manifest.crews_dir(Path.cwd())
-    if not crews.is_dir():
+    if definitions_only() or not crews.is_dir():
         return []
     return [p for p in sorted(crews.glob("*_crew.py")) if not p.name.startswith(agent_manifest.PARKED_PREFIX)]
 

@@ -49,15 +49,16 @@ def handle(capability: str, payload: dict, *, agent_name: str) -> tuple[bool, di
     # is why it is answered before the doc check below.
     if capability == "crew.menu":
         from crewaimeat.agent_scopes import FIELD_NEEDS, SELECTOR_NEEDS, SPEC, runtime_scopes, tool_need
-        from crewaimeat.crew_def import BROWSER_TOOL, TOOL_PURPOSES, TOOL_REGISTRY
+        from crewaimeat.crew_def import BROWSER_TOOL, TOOL_PURPOSES, offered_tools
         from crewaimeat.llm import available_models, known_profiles
         from crewaimeat.llm_choice import default_is_node_road
-        from crewaimeat.runtime_features import BROWSER_FEATURE, features
+        from crewaimeat.runtime_features import BROWSER_FEATURE, denied_tools, features, tool_denied
 
         honoured = features()
         # A tool this computer cannot run is not offered: the browser needs a browser installed here,
         # and a definition given one on a computer without it would only ever answer "could not run".
-        offered = [n for n in sorted(TOOL_REGISTRY) if n != BROWSER_TOOL or BROWSER_FEATURE in honoured]
+        # Nor is one its owner switched off here (CREW_TOOLS_DENY): the validator refuses it.
+        offered = [n for n in sorted(offered_tools()) if n != BROWSER_TOOL or BROWSER_FEATURE in honoured]
         # EACH TOOL'S WORDS, so the node can add a definition's permissions up itself: required_scopes, then
         # every tool's `scopes`, then `field_scopes` for the fields the definition sets. The same rows
         # `crewaimeat scopes` prints (agent_scopes.TOOL_NEEDS); a tool with no row raises here, and
@@ -65,11 +66,13 @@ def handle(capability: str, payload: dict, *, agent_name: str) -> tuple[bool, di
         tools = [_tool_row(name, TOOL_PURPOSES.get(name, ""), tool_need(name)) for name in offered]
         return True, {
             "spec": "aimeat.crew-menu/1",
-            "tools": tools + _decide_rule_rows(agent_name),
+            "tools": tools + [row for row in _decide_rule_rows(agent_name) if not tool_denied(row["id"])],
             "scopes_spec": SPEC,
             # `mcp:<server>`, `function:<id>`, `decide:<rule>`: the head's words, whatever the selector names.
             "selector_tools": {
-                head: {"scopes": list(row.scopes), "because": row.why} for head, row in SELECTOR_NEEDS.items()
+                head: {"scopes": list(row.scopes), "because": row.why}
+                for head, row in SELECTOR_NEEDS.items()
+                if head not in denied_tools()  # one denied selector leaves the others usable
             },
             "field_scopes": {f: {"scopes": list(row.scopes), "because": row.why} for f, row in FIELD_NEEDS.items()},
             "llm": {"profiles": known_profiles(), "models": available_models()},

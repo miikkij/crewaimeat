@@ -334,9 +334,9 @@ def propose(
         return f"'{schedule_cron}' is not a 5-field cron (minute hour day month weekday), e.g. '0 7 * * *' for 07:00 daily."
 
     chosen = _parse_tools(tools)
-    from crewaimeat.crew_def import TOOL_REGISTRY, resolve_tool
+    from crewaimeat.crew_def import offered_tools, resolve_tool
 
-    offered = sorted(t for t in PROPOSABLE_TOOLS if t in TOOL_REGISTRY)
+    offered = sorted(set(PROPOSABLE_TOOLS) & set(offered_tools()))
     # The runtime's own resolver decides what builds, so `mcp:<server>` and `function:<id>` are accepted here exactly when
     # the definition it lands in will validate.
     unknown = [t for t in chosen if tool_scopes(t) is None or resolve_tool(t) is None]

@@ -33,6 +33,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from crewaimeat.runtime_features import definitions_only
+
 # A leading underscore parks a crew. THE one definition — forge._crew_files, the doctor and the test
 # floor all resolve "is this crew live?" through here so they can never disagree.
 PARKED_PREFIX = "_"
@@ -488,11 +490,29 @@ def _load(root_str: str) -> tuple[Manifest, ...]:
 
 def all_manifests(root: Path | None = None, *, refresh: bool = False) -> list[Manifest]:
     """Every crew file's manifest, parked ones included. Cached — the fleet host, the routing
-    resolver and doctor all ask repeatedly and the answer only changes when a file does."""
+    resolver and doctor all ask repeatedly and the answer only changes when a file does.
+
+    Empty on a computer that runs only definitions from the node (CREW_DEFINITIONS_ONLY): every
+    reader then treats each agent as one that has no file here, and nothing starts one."""
+    if definitions_only():
+        return []
     root = (root or Path.cwd()).resolve()
     if refresh:
         _load.cache_clear()
     return list(_load(str(root)))
+
+
+def ignored_crew_files(root: Path | None = None) -> dict[str, Path]:
+    """agent name -> its crew file that CREW_DEFINITIONS_ONLY keeps from running; empty when it is off.
+    A file that only loads the node's definition is left out: that agent runs as before."""
+    if not definitions_only():
+        return {}
+    return {m.agent: m.path for m in _load(str((root or Path.cwd()).resolve())) if m.live and m.kind != "node"}
+
+
+def ignored_crew_file(agent: str, root: Path | None = None) -> Path | None:
+    """The one of `ignored_crew_files` that names `agent`."""
+    return ignored_crew_files(root).get(agent_local_name(agent))
 
 
 def by_agent(root: Path | None = None, *, refresh: bool = False) -> dict[str, Manifest]:
