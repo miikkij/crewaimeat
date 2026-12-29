@@ -5,6 +5,11 @@ if "--self-check" in sys.argv:
 
     raise SystemExit(check())
 
+if "--stop" in sys.argv:
+    from crewaimeat.aimeatagency.shell import stop_left
+
+    raise SystemExit(stop_left())
+
 from crewaimeat.aimeatagency.app import main
 
 main()

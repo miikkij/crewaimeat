@@ -5,10 +5,8 @@ The owner's own start of 2.2.1 (2026-12-23) is the first test here: a slow start
 
 from __future__ import annotations
 
-import io
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -223,37 +221,6 @@ def test_every_state_of_the_connection_has_its_words_and_every_failure_a_next_st
 def test_a_place_that_cannot_reach_aimeat_says_to_look_at_the_internet_connection():
     said = link.problems.say(node.Refused(502, "BAD_GATEWAY", "x"), "t", "fi")
     assert "nettiyhteys" in said
-
-
-# ── the black window ────────────────────────────────────────────────────────
-
-
-def test_the_black_window_is_explained_at_every_start_in_the_app_and_in_itself(monkeypatch):
-    """It was told once, before the very first start: somebody who updates never saw it."""
-    from crewaimeat.aimeatagency import app as app_mod
-
-    during = SPLASH[SPLASH.index('id="progress"') : SPLASH.index("<script>")]
-    assert "win-title" in during and "<svg" in during
-    assert 'id="winNote"' in PAGE and PAGE.count('w_title:"') == 2
-
-    class Console(io.StringIO):
-        def isatty(self):
-            return True
-
-    out = Console()
-    monkeypatch.setattr(sys, "stdout", out)
-    monkeypatch.setenv("AIMEAT_AGENCY", "1")
-    if sys.platform == "win32":
-        import ctypes
-
-        titles = []
-        k = type("K", (), {"SetConsoleTitleW": staticmethod(titles.append)})
-        monkeypatch.setattr(ctypes, "windll", type("W", (), {"kernel32": k}))
-        assert app_mod._name_window("fi") is True
-        assert titles == ["AIMEAT Agency: jätä tämä ikkuna auki"]
-        assert "JÄTÄ TÄMÄ IKKUNA AUKI" in out.getvalue() and "Sammuta" in out.getvalue()
-    monkeypatch.setattr(sys, "stdout", io.StringIO())  # a log file or a service: the plain line stays
-    assert app_mod._name_window("fi") is False
 
 
 @pytest.mark.node_syntax

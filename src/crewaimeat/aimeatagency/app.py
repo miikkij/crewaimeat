@@ -9,7 +9,6 @@ from __future__ import annotations
 import html
 import os
 import secrets
-import sys
 import threading
 import time
 from pathlib import Path
@@ -21,6 +20,7 @@ from pydantic import BaseModel
 from crewaimeat.agent_manifest import agent_route
 from crewaimeat.aimeatagency import (
     app_update,
+    applog,
     author,
     computer,
     connect,
@@ -39,9 +39,11 @@ from crewaimeat.aimeatagency import (
     procs,
     roster,
     schedule,
+    shell,
     store,
     thinker,
     trial,
+    winstart,
 )
 
 TOKEN_ENV = "AIMEAT_AGENCY_TOKEN"
@@ -118,6 +120,11 @@ class UpdateIn(BaseModel):
 
 class EnabledIn(BaseModel):
     enabled: bool
+
+
+class StartupIn(BaseModel):
+    on: bool
+    lang: str = "fi"
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
@@ -220,6 +227,22 @@ def _open_when_ready(name: str) -> None:
     threading.Thread(target=_wait, name=f"open-{name}", daemon=True).start()
 
 
+def _close(code: int) -> dict:
+    """Close the agents and the connection, then this process, with the number the shell reads."""
+    link.stop()
+    stopped = [a["name"] for a in store.agents() if procs.running(a["name"])]
+    procs.stop_spawner()
+    procs.stop_serve()
+    procs.stop_children()
+
+    def _exit() -> None:
+        time.sleep(0.5)
+        os._exit(code)
+
+    threading.Thread(target=_exit, daemon=True).start()
+    return {"stopped": stopped}
+
+
 def _browser_page(title: str, text: str) -> str:
     return (
         "<!doctype html><meta charset=utf-8><title>aimeat-agency</title>"
@@ -263,7 +286,7 @@ def create_app(token: str | None = None) -> FastAPI:
             "model": modelkey.status(),
             "jobs": jobs.running(),
             "link": _link(),
-            "window": os.name == "nt" and os.environ.get("AIMEAT_AGENCY") == "1",
+            "startup": winstart.status(),
             "agents": [_agent_view(a, served) for a in store.agents()],
             "migration": migrate.status(),
             "required_scopes": list(connect.REQUIRED_SCOPES),
@@ -703,19 +726,20 @@ def create_app(token: str | None = None) -> FastAPI:
         connect.open_browser(body.url)
         return {"ok": True}
 
-    def _close(code: int) -> dict:
-        link.stop()
-        stopped = [a["name"] for a in store.agents() if procs.running(a["name"])]
-        procs.stop_spawner()
-        procs.stop_serve()
-        procs.stop_children()
+    # ── the app itself: its log, and whether it starts with the computer ──
 
-        def _exit() -> None:
-            time.sleep(0.5)
-            os._exit(code)
+    @app.get("/api/log", dependencies=auth)
+    def app_log() -> dict:
+        return {"path": str(applog.path()), "text": applog.tail()}
 
-        threading.Thread(target=_exit, daemon=True).start()
-        return {"stopped": stopped}
+    @app.post("/api/startup", dependencies=auth)
+    def startup(body: StartupIn) -> dict:
+        if not winstart.available():
+            raise _bad("only the installed app can start with the computer", 409)
+        try:
+            return winstart.choose(body.on, VERSION)
+        except OSError as exc:
+            raise _bad(problems.say(exc, "startup.entry", body.lang, kind="other"), 500) from exc
 
     @app.post("/api/shutdown", dependencies=auth)
     def shutdown() -> dict:
@@ -746,39 +770,20 @@ def _set_old_crews_aside() -> None:
         old.rename(aside)
 
 
-_WINDOW = {
-    "fi": (
-        "AIMEAT Agency: jätä tämä ikkuna auki",
-        """
-  /!\\  JÄTÄ TÄMÄ IKKUNA AUKI
-
-  Tämä ikkuna kuuluu AIMEAT Agencyyn. Se pitää sovelluksen käynnissä ja kertoo, mitä sovellus tekee.
-  Voit pienentää sen. Kun haluat lopettaa, paina sovelluksessa Sammuta: se sulkee tämänkin.
-""",
-    ),
-    "en": (
-        "AIMEAT Agency: leave this window open",
-        """
-  /!\\  LEAVE THIS WINDOW OPEN
-
-  This window is part of AIMEAT Agency. It keeps the app running and tells what the app is doing.
-  You can minimise it. When you want to stop, press Shut down in the app: it closes this one too.
-""",
-    ),
-}
+def _watch_shell() -> None:
+    """When the program with the window is gone, close everything here as Shut down does. Without this a
+    crash of the window would leave the agents at work with nothing on the screen to stop them from."""
+    pid = os.environ.get(shell.PID_ENV, "")
+    if pid.isdigit():
+        shell.watch(int(pid), lambda: _close(0))
 
 
-def _name_window(lang: str) -> bool:
-    """Say in the black window itself what it is, where the person looks before closing it: the title was a
-    path to python.exe and the text one address. Only for the installed app and only on a real console."""
-    if os.name != "nt" or os.environ.get("AIMEAT_AGENCY") != "1" or not (sys.stdout and sys.stdout.isatty()):
-        return False
-    import ctypes
-
-    title, text = _WINDOW.get(lang, _WINDOW["en"])
-    ctypes.windll.kernel32.SetConsoleTitleW(title)
-    print(f"{text}\n  {VERSION}\n", flush=True)
-    return True
+def _start_with_computer() -> None:
+    """A failure is written down and the app starts: the switch then shows what Windows has."""
+    try:
+        winstart.at_start(VERSION)
+    except OSError as exc:
+        problems.note(exc, "startup.entry")
 
 
 def _seal_old_key() -> None:
@@ -793,16 +798,19 @@ def _seal_old_key() -> None:
 def main() -> None:
     import uvicorn
 
+    from_shell = bool(os.environ.get(TOKEN_ENV))
+    if from_shell:  # a dev run in a terminal keeps its lines in the terminal
+        applog.take_over()
+    _watch_shell()
     _seal_old_key()
     engine.quiet_env()  # FIRST: before anything can import crewai (it would load a stray .env)
     engine.apply_to_process()
     _set_old_crews_aside()
-    shell = bool(os.environ.get(TOKEN_ENV))
+    _start_with_computer()
     token = os.environ.get(TOKEN_ENV) or secrets.token_urlsafe(32)
     host = "127.0.0.1"
     port = int(os.environ.get("AIMEAT_AGENCY_PORT", "8753"))
-    if not _name_window(os.environ.get("AIMEAT_AGENCY_LANG", "fi")):
-        print(f"[aimeat-agency {VERSION}] http://{host}:{port}" + ("" if shell else f"/?boot={token}"), flush=True)
+    print(f"[aimeat-agency {VERSION}] http://{host}:{port}" + ("" if from_shell else f"/?boot={token}"), flush=True)
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         threading.Thread(target=_autostart, name="autostart", daemon=True).start()
     uvicorn.run(create_app(token), host=host, port=port, log_level="warning")

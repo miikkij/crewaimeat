@@ -106,7 +106,7 @@ tr.click{cursor:pointer} tr.click:hover{background:var(--soft)}
   <button class="btn ghost small" id="helpBtn" data-t="help" aria-controls="help" aria-expanded="false"></button>
   <button class="btn ghost small" id="quit" data-t="quit"></button>
 </header>
-<div id="winNote" class="strip warn hidden" role="note"></div>
+<div id="stOffer" class="strip hidden"></div>
 <div id="link" class="strip hidden"></div>
 <div id="upd" class="strip hidden"></div>
 <main id="main"></main>
@@ -127,7 +127,9 @@ const T = {
   na_next:"Seuraavaksi malli kirjoittaa agentin. Näet suunnitelman ja voit kokeilla agenttia ennen kuin hyväksyt sen.",
   h_legend:"Vihreä: kunnossa. Keltainen: katso, kun ehdit. Punainen: vaatii korjausta.",
   u_title:"Uusi versio {v} on saatavilla", u_text:"Sovellus sulkeutuu, päivittyy ja avautuu uudelleen. Siihen menee muutama minuutti, ja agentit odottavat sen ajan.", u_go:"Päivitä nyt", u_later:"Myöhemmin", u_busy:"Työ on juuri nyt kesken, ja päivitys keskeyttää sen. Päivitetäänkö silti?", u_closing:"Suljetaan agentit päivitystä varten. Sovellus avautuu kohta uudelleen ja päivittyy.",
-  w_title:"Jätä musta ikkuna auki", w_text:"Sovelluksen mukana aukeaa musta ikkuna, jonka otsikko on AIMEAT Agency. Se pitää sovelluksen käynnissä ja näyttää, mitä sovellus tekee. Voit pienentää sen. Jos suljet sen, myös sovellus sulkeutuu. Kun haluat lopettaa, paina Sammuta: se sulkee molemmat.", w_ok:"Selvä",
+  st_title:"Käynnistys tietokoneen mukana", st_switch:"Käynnistä sovellus, kun kirjaudun Windowsiin", st_text:"Sovellus käynnistyy silloin taustalle, eikä ikkunaa avaudu. Agentit voivat aloittaa työnsä heti.",
+  st_offer:"Käynnistetäänkö sovellus tietokoneen mukana?", st_offer_t:"Agentit tekevät työtä vain, kun sovellus on käynnissä. Voit muuttaa valintaa myöhemmin Tämä kone -sivulla.", st_yes:"Kyllä", st_no:"Ei",
+  log_app:"Sovelluksen loki", log_app_t:"Sovellus kirjaa tänne, mitä se tekee. Tarvitset lokia vain, kun selvität vikaa jonkun kanssa.", log_open:"Avaa loki", log_where:"Tiedosto on tällä koneella: {p}", log_none:"Loki on tyhjä.",
   l_opening:"Avataan yhteyttä AIMEATiin", l_wait:"Sinun ei tarvitse tehdä mitään. Tavallisesti tähän menee alle puoli minuuttia.", l_slow:"Kone on nyt kovassa työssä, joten tämä kestää tavallista kauemmin, ehkä muutaman minuutin. Sovellus odottaa, ja jatkaa heti kun yhteys aukeaa.",
   l_retry:"Yhteys AIMEATiin ei vielä auennut", l_retry_text:"Sovellus yrittää itse uudelleen {n} sekunnin päästä. Agenttisi ja niiden työt ovat tallessa AIMEATissa.", l_retry_many:"Jos tämä toistuu, paina Sammuta ja avaa sovellus uudelleen. Jos sekään ei auta, käynnistä kone uudelleen.", l_now:"Yritä nyt",
   l_signin:"AIMEAT pyytää kirjautumaan uudelleen", l_signin_text:"Tämän koneen kirjautuminen on päättynyt tai se on peruttu. Hyväksyt koneen selaimessa, ja agentit jatkavat töitään.",
@@ -200,7 +202,9 @@ const T = {
   na_next:"Next, the model writes the agent. You see the plan and can try the agent before you approve it.",
   h_legend:"Green: fine. Yellow: have a look when you have time. Red: needs fixing.",
   u_title:"A new version, {v}, is available", u_text:"The app closes, updates and opens again. It takes a few minutes, and your agents wait for that time.", u_go:"Update now", u_later:"Later", u_busy:"Work is under way right now, and the update stops it. Update anyway?", u_closing:"Closing the agents for the update. The app opens again in a moment and updates itself.",
-  w_title:"Leave the black window open", w_text:"A black window titled AIMEAT Agency opens with the app. It keeps the app running and shows what the app is doing. You can minimise it. If you close it, the app closes too. When you want to stop, press Shut down: it closes both.", w_ok:"Got it",
+  st_title:"Starting with the computer", st_switch:"Start the app when I sign in to Windows", st_text:"The app then starts in the background, and no window opens. The agents can begin their work at once.",
+  st_offer:"Start the app with the computer?", st_offer_t:"The agents work only while the app is running. You can change this later on the This computer page.", st_yes:"Yes", st_no:"No",
+  log_app:"The app's log", log_app_t:"The app writes down here what it does. You need the log only when you look into a fault with somebody.", log_open:"Open the log", log_where:"The file is on this computer: {p}", log_none:"The log is empty.",
   l_opening:"Opening the connection to AIMEAT", l_wait:"There is nothing you need to do. This usually takes under half a minute.", l_slow:"The computer is very busy right now, so this takes longer than usual, perhaps a few minutes. The app waits, and goes on as soon as the connection opens.",
   l_retry:"The connection to AIMEAT did not open yet", l_retry_text:"The app tries again by itself in {n} seconds. Your agents and their work are safe in AIMEAT.", l_retry_many:"If this keeps happening, press Shut down and open the app again. If that does not help either, restart the computer.", l_now:"Try now",
   l_signin:"AIMEAT asks you to sign in again", l_signin_text:"This computer's sign-in has ended or was withdrawn. You approve the computer in the browser, and the agents go on with their work.",
@@ -279,13 +283,15 @@ const HELP = {
    schedule:["Aikataulu","Kertoo, milloin agentti aloittaa työn itse, esimerkiksi arkisin klo 7. Pidä kone ja sovellus silloin päällä."],
    health:["Kunto","Näyttää, toimiiko kaikki: yhteys, malli ja jokainen agentti. Jos jokin vaatii korjausta, sen vieressä on tavallisesti nappi, joka korjaa sen tai vie oikeaan paikkaan."],
    log:["Loki","Agentin tekninen päiväkirja. Tarvitset sitä vain, kun selvität vikaa jonkun kanssa."],
-   window:["Musta ikkuna","Ikkuna, jonka otsikko on AIMEAT Agency. Se pitää sovelluksen käynnissä ja näyttää, mitä sovellus tekee. Voit pienentää sen. Jos suljet sen, myös sovellus sulkeutuu."] }],
+   background:["Sovellus taustalla","Kun suljet ikkunan rastista, sovellus jää käyntiin ja agentit jatkavat työtään. Sovelluksen kuvake on näytön alareunassa kellon vieressä, joskus pienen nuolen takana. Avaa ikkuna painamalla kuvaketta. Sammuta-painike lopettaa kaiken."],
+   startup:["Käynnistys tietokoneen mukana","Sovellus käynnistyy taustalle, kun kirjaudut Windowsiin. Ikkunaa ei avaudu, mutta kuvake tulee kellon viereen. Voit ottaa tämän käyttöön tai pois käytöstä Tämä kone -sivulla."] }],
   ["Kun jokin ei toimi", {
    t_link:["Yhteys ei aukea","Sovellus yrittää itse uudelleen, ja sivun yläreuna kertoo tilanteen. Kiireisellä koneella avaaminen voi kestää muutaman minuutin. Jos se ei onnistu, paina Sammuta ja avaa sovellus uudelleen."],
    t_idle:["Agentti ei tee mitään","Agentti aloittaa, kun sillä on tehtävä tai aikataulu. Katso agentin sivulta, onko sillä jompikumpi, ja Kunto-sivulta, onko sen piste vihreä."],
    t_result:["Tulos ei ole sellainen kuin halusin","Avaa agentti ja kerro kohdassa Muuta agenttia, mitä haluat muuttaa. Voit kokeilla muutosta ennen kuin otat sen käyttöön."],
    t_remove:["Haluan poistaa agentin","Avaa agentti ja paina Avaa AIMEATissa. Agentin poistaminen ja siirtäminen tehdään siellä."],
-   t_quit:["Haluan lopettaa","Paina Sammuta. Se sulkee sovelluksen, mustan ikkunan ja agentit. Agentit jatkavat, kun avaat sovelluksen uudelleen."],
+   t_quit:["Haluan lopettaa","Paina Sammuta. Se sulkee sovelluksen ja agentit. Agentit jatkavat, kun avaat sovelluksen uudelleen. Ikkunan rasti ei lopeta sovellusta."],
+   t_uninstall:["Haluan poistaa sovelluksen","Avaa Windowsin Asetukset, valitse Sovellukset ja poista aimeat-agency. Poisto-ohjelma kysyy, poistetaanko myös sovelluksen tiedot ja avaimet tältä koneelta. Poista tietokone lopuksi AIMEATissa painikkeella Poista tietokone, jotta sen avaimet eivät enää toimi."],
    t_ask:["Tarvitsen apua","Paina virheen kohdalla Näytä tiedot, kopioi teksti ja lähetä se sille, joka auttaa sinua."] }],
   ["Tietoa sovelluksesta", {
    privacy:["Mitä koneeltani lähtee","Agentin kuvaus, tehtävät, tulokset ja tieto kuluista tallentuvat AIMEATiin. Teksti, jota agentti käsittelee, menee mallin tarjoajalle, jotta malli voi vastata. Jos agentti hakee tietoa verkosta, hakusana menee hakupalveluun. Tälle koneelle haettu avain tallennetaan salattuna."],
@@ -305,13 +311,15 @@ const HELP = {
    schedule:["Schedule","Says when the agent starts work by itself, for example on weekdays at 7. Keep the computer and the app on at that time."],
    health:["Health","Shows whether everything works: the connection, the model and each agent. When something needs fixing, there is usually a button beside it that fixes it or takes you to the right place."],
    log:["Log","The agent's technical diary. You need it only when you look into a fault with somebody."],
-   window:["Black window","The window titled AIMEAT Agency. It keeps the app running and shows what the app is doing. You can minimise it. If you close it, the app closes too."] }],
+   background:["The app in the background","When you close the window with the X, the app keeps running and the agents go on working. The app's icon is at the bottom of the screen beside the clock, sometimes behind a small arrow. Press the icon to open the window. The Shut down button ends everything."],
+   startup:["Starting with the computer","The app starts in the background when you sign in to Windows. No window opens, but the icon appears beside the clock. You turn this on or off on the This computer page."] }],
   ["When something does not work", {
    t_link:["The connection does not open","The app tries again by itself, and the top of the page says how it goes. On a busy computer it can take a few minutes. If it does not open, press Shut down and open the app again."],
    t_idle:["The agent does nothing","An agent starts when it has a task or a schedule. Look on the agent's page whether it has either, and on the Health page whether its dot is green."],
    t_result:["The result is not what I wanted","Open the agent and say under Change the agent what you want changed. You can try the change before you put it into use."],
    t_remove:["I want to delete an agent","Open the agent and press Open in AIMEAT. Deleting and moving an agent is done there."],
-   t_quit:["I want to stop","Press Shut down. It closes the app, the black window and the agents. The agents go on when you open the app again."],
+   t_quit:["I want to stop","Press Shut down. It closes the app and the agents. The agents go on when you open the app again. The X of the window does not end the app."],
+   t_uninstall:["I want to remove the app","Open Windows Settings, choose Apps and uninstall aimeat-agency. The uninstaller asks whether to delete the app's data and keys from this computer too. Last, remove the computer in AIMEAT with the Remove computer button, so that its keys stop working."],
    t_ask:["I need help","Press Show details beside the error, copy the text and send it to the person who helps you."] }],
   ["About the app", {
    privacy:["What leaves my computer","The agent's description, tasks, results and costs are saved in AIMEAT. The text an agent works on goes to the provider of the model, so that the model can answer. If an agent looks something up on the web, the search words go to the search service. A key fetched for this computer is saved encrypted."],
@@ -340,11 +348,19 @@ document.addEventListener("click", async ev => {
   const a = ev.target.closest && ev.target.closest("a.ref"); if(!a) return;
   ev.preventDefault();
   try{ const d = await api("GET","/api/problems/"+a.dataset.ref);
-    $("#overlayCard").innerHTML = `<h2>${t("details")}</h2><p class="muted">${t("det_help")}</p><div class="log" id="dText">${escRaw(d.at)} · ${escRaw(d.where)}\n${escRaw(d.type)}: ${escRaw(d.text)}</div><div class="row" style="margin-top:12px"><button class="btn" id="dClose">${t("close")}</button><button class="btn ghost" id="dCopy">${t("copy")}</button></div>`;
-    $("#dCopy").onclick = () => navigator.clipboard.writeText($("#dText").textContent).then(() => { $("#dCopy").textContent = t("copied"); }).catch(e => alert(e.message));
-    $("#overlay").classList.remove("hidden"); $("#dClose").onclick = () => $("#overlay").classList.add("hidden");
+    showText(t("details"), escRaw(t("det_help")), `${d.at} · ${d.where}\n${d.type}: ${d.text}`);
   }catch(e){ alert(e.message); }
 });
+// A text the person may copy and send to somebody: the cause of a failure, or the app's own log.
+function showText(title, help, text){
+  $("#overlayCard").innerHTML = `<h2>${escRaw(title)}</h2><p class="muted" style="overflow-wrap:anywhere">${help}</p><div class="log" id="dText">${escRaw(text)}</div><div class="row" style="margin-top:12px"><button class="btn" id="dClose">${t("close")}</button><button class="btn ghost" id="dCopy">${t("copy")}</button></div>`;
+  $("#dCopy").onclick = () => navigator.clipboard.writeText($("#dText").textContent).then(() => { $("#dCopy").textContent = t("copied"); }).catch(e => alert(e.message));
+  $("#overlay").classList.remove("hidden"); $("#dClose").onclick = () => $("#overlay").classList.add("hidden");
+  $("#dText").scrollTop = $("#dText").scrollHeight;
+}
+async function showLog(){
+  try{ const d = await api("GET","/api/log"); showText(t("log_app"), escRaw(fill("log_where",{p:d.path})), d.text || t("log_none")); }catch(e){ alert(e.message); }
+}
 
 const money = c => c ? ("$" + c.cost_usd.toFixed(c.cost_usd && c.cost_usd < 0.1 ? 4 : 2)) : "";
 function costText(c){
@@ -501,7 +517,7 @@ function paintStatic(){
   document.querySelectorAll("[data-t]").forEach(el => el.textContent = t(el.dataset.t));
   $("#lang").value = LANG;
 }
-$("#lang").onchange = e => { LANG = e.target.value; try{localStorage.setItem("agencyLang", LANG)}catch(_){}; paintStatic(); paintLink(); paintUpdate(); windowNote(); render(); };
+$("#lang").onchange = e => { LANG = e.target.value; try{localStorage.setItem("agencyLang", LANG)}catch(_){}; paintStatic(); paintLink(); paintUpdate(); startupOffer(); render(); };
 
 // ── the connection: one line under the header, on every page, for as long as it is not open ──
 const TRIANGLE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2 1.9 20.5h20.2z"/><path d="M12 9.5v5"/><path d="M12 17.6v.1"/></svg>';
@@ -561,11 +577,15 @@ async function updateApp(){
   document.body.classList.remove("helping");
   document.body.innerHTML = `<main><div class="card"><p><span class="spin"></span> ${t("u_closing")}</p></div></main>`;
 }
-function windowNote(){
-  const box = $("#winNote"); let seen = null; try{ seen = localStorage.getItem("agencyWindowNote"); }catch(e){}
-  box.classList.toggle("hidden", !(STATE && STATE.window) || !!seen);
-  box.innerHTML = `<span class="ic">${TRIANGLE}</span><div class="tx"><b>${t("w_title")}</b><p>${t("w_text")}</p></div><div class="ac"><button class="btn small">${t("w_ok")}</button></div>`;
-  box.querySelector("button").onclick = () => { try{ localStorage.setItem("agencyWindowNote","1"); }catch(e){}; box.classList.add("hidden"); };
+// ── starting with the computer: asked once of an installation that is older than the switch ──
+async function setStartup(on){
+  try{ STATE.startup = await api("POST","/api/startup",{on, lang:LANG}); }catch(e){ alert(e.message); }
+  startupOffer(); const s = $("#stSwitch"); if(s) s.checked = STATE.startup.on;
+}
+function startupOffer(){
+  const box = $("#stOffer"); box.classList.toggle("hidden", !(STATE && STATE.startup.offer));
+  box.innerHTML = `<div class="tx"><b>${t("st_offer")}</b><p>${t("st_offer_t")}</p></div><div class="ac"><button class="btn small" id="stYes">${t("st_yes")}</button><button class="btn ghost small" id="stNo">${t("st_no")}</button></div>`;
+  $("#stYes").onclick = () => setStartup(true); $("#stNo").onclick = () => setStartup(false);
 }
 function go(v){ VIEW = v; document.querySelectorAll("#nav button").forEach(x=>x.classList.toggle("on", x.dataset.view===v)); return render(); }
 document.querySelectorAll("#nav button").forEach(b => b.onclick = () => go(b.dataset.view));
@@ -573,7 +593,7 @@ document.querySelectorAll("#nav button").forEach(b => b.onclick = () => go(b.dat
 async function load(){ STATE = await api("GET","/api/state"); LINK = STATE.link; paintHelp(); return STATE; }
 
 async function render(){
-  await load(); paintLink(); paintUpdate(); windowNote();
+  await load(); paintLink(); paintUpdate(); startupOffer();
   if(STATE.migration.pending){ return showMigration(); }
   const first = !STATE.instances.some(i => i.connected) && !STATE.agents.some(a => a.connected);
   $("#nav").classList.toggle("hidden", first);
@@ -634,8 +654,9 @@ function renderComputer(){
   $("#main").innerHTML = `<div class="card"><h2>${t("c_view")}${q("computer")}</h2><table>${STATE.instances.map(i=>`<tr><td><b>${esc(i.label)}</b> <span class="pill ${i.connected?"ok":"warn"}">${i.connected?t("c_on"):t("c_off")}</span>
       <div class="muted">${esc(i.owner)}${i.connected?` · ${t("c_as")} ${esc(i.computer_name)}`:""}</div></td>
       <td style="text-align:right;width:1%;white-space:nowrap">${i.connected?`<button class="btn ghost small" data-pc="${escRaw(i.url)}">${t("c_openm")}</button> `:""}<button class="btn ${i.connected?"ghost ":""}small" data-re="${escRaw(i.url)}">${i.connected?t("c_renew"):t("c_btn")}</button>${i.connected?"":` <button class="btn ghost small" data-rm="${escRaw(i.url)}">${t("inst_remove")}</button>`}</td></tr>`).join("")}</table><div id="cJob"></div></div>
+    ${STATE.startup.available?`<div class="card"><h2>${t("st_title")}${q("startup")}</h2><label class="row" style="color:var(--ink);font-size:15px;margin:0"><input type="checkbox" role="switch" id="stSwitch" style="width:auto" ${STATE.startup.on?"checked":""}> ${t("st_switch")}</label><p class="muted" style="margin:6px 0 0">${t("st_text")}</p></div>`:""}
     <div class="card"><h2>${t("c_add")}</h2><p class="muted">${t("c_help")}</p><div id="cBox">${connectForm()}</div></div>`;
-  bindConnect("#cBox");
+  bindConnect("#cBox"); if($("#stSwitch")) $("#stSwitch").onchange = e => setStartup(e.target.checked);
   const j = live("computer"); if(j) showConnect(j, "#cJob", {url:j.subject, owner:""});
   document.querySelectorAll("[data-pc]").forEach(b => b.onclick = () => openUrl(b.dataset.pc+"/v1/profile?tab=agents"));
   document.querySelectorAll("[data-re]").forEach(b => b.onclick = () => connectNow({url:b.dataset.re, owner:"", fresh:true}, "#cJob"));
@@ -908,7 +929,9 @@ async function loadSchedules(name){
 
 // ── health ──
 async function renderHealth(){
-  $("#main").innerHTML = `<div class="card"><div class="row"><h2 style="margin:0">${t("health_title")}${q("health")}</h2><span class="spacer"></span><button class="btn ghost small" id="hRef">${t("refresh")}</button></div><p class="muted" style="margin:6px 0">${t("h_legend")}</p><div id="hRows"><p class="muted"><span class="spin"></span></p></div><div id="hJob"></div></div>`;
+  $("#main").innerHTML = `<div class="card"><div class="row"><h2 style="margin:0">${t("health_title")}${q("health")}</h2><span class="spacer"></span><button class="btn ghost small" id="hRef">${t("refresh")}</button></div><p class="muted" style="margin:6px 0">${t("h_legend")}</p><div id="hRows"><p class="muted"><span class="spin"></span></p></div><div id="hJob"></div></div>
+    <div class="card"><div class="row"><h2 style="margin:0">${t("log_app")}</h2><span class="spacer"></span><button class="btn ghost small" id="hLog">${t("log_open")}</button></div><p class="muted" style="margin:6px 0 0">${t("log_app_t")}</p></div>`;
+  $("#hLog").onclick = showLog;
   const cu = live("connector"); if(cu) follow(cu, "#hJob").then(end => end && renderHealth());
   $("#hRef").onclick = () => renderHealth();
   let data; try{ data = await api("GET","/api/health?lang="+LANG); }catch(e){ $("#hRows").innerHTML=`<p class="err">${esc(e.message)}</p>`; return; }

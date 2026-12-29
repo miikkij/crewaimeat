@@ -19,10 +19,6 @@
   .spin { margin:22px auto 0; width:24px; height:24px; border:3px solid rgba(255,255,255,.12);
     border-top-color:#a78bfa; border-radius:50%; animation:s .8s linear infinite; }
   .muted { color:#9aa0b4; margin-top:14px; font-size:13px; }
-  .warn { display:flex; gap:14px; text-align:left; margin-top:22px; padding:14px 16px; border:1px solid #4a3b1c; border-left:4px solid #f0b429;
-    border-radius:10px; background:#1d1a14; font-size:13.5px; line-height:1.5; color:#d9d6cc; }
-  .warn svg { flex:0 0 26px; width:26px; height:26px; color:#f0b429; }
-  .warn b { display:block; color:#fff; font-size:14.5px; margin-bottom:2px; }
   .hidden { display:none; }
   @keyframes s { to { transform:rotate(360deg); } }
 </style>
@@ -55,16 +51,18 @@
       <button id="begin" class="btn"></button>
     </div>
 
-    <!-- After Begin. The black window opens during this, at EVERY start, so it is told here every time: the
-         gate above is seen once, and somebody who updates never sees it (the owner, 2026-12-23). -->
+    <!-- The app's server went away without being asked to. The shell has closed what it left running. -->
+    <div id="stopped" class="card hidden" role="alert">
+      <div id="stop-title" style="font-weight:600"></div>
+      <div id="stop-text" class="note" style="overflow-wrap:anywhere"></div>
+      <button id="again" class="btn"></button>
+    </div>
+
+    <!-- After Begin. -->
     <div id="progress" class="hidden">
-      <div class="spin"></div>
-      <div class="muted" id="status">…</div>
+      <div class="spin" id="spin"></div>
+      <div class="muted" id="status" style="overflow-wrap:anywhere">…</div>
       <div class="muted" id="elapsed" role="timer"></div>
-      <div class="warn" role="note">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2 1.9 20.5h20.2z"/><path d="M12 9.5v5"/><path d="M12 17.6v.1"/></svg>
-        <div><b id="win-title"></b><span id="win-text"></span></div>
-      </div>
     </div>
   </div>
 
@@ -72,42 +70,54 @@
     const T = {
       lang:   { en:"Choose your language", fi:"Valitse kielesi" },
       title:  { en:"When you click Begin, here's what happens:", fi:"Kun painat Aloita, tapahtuu näin:" },
-      s1:     { en:"It downloads the files it needs (a few minutes, needs an internet connection — first time only).",
-                fi:"Ladataan tarvittavat tiedostot (muutama minuutti, vaatii nettiyhteyden — vain ensimmäisellä kerralla)." },
-      s2:     { en:"A small black command window opens and stays open — this is normal. It's the engine that runs your agents. Please don't close it yourself.",
-                fi:"Näytölle avautuu pieni musta komentoikkuna, joka jää auki — tämä on normaalia. Se on moottori, joka pyörittää agenttejasi. Älä sulje sitä itse." },
-      s3:     { en:"Then the app opens. You connect this computer to AIMEAT once, and your agents come to it by themselves.",
+      s1:     { en:"It downloads the files it needs. This takes a few minutes the first time and needs an internet connection.",
+                fi:"Sovellus lataa tarvitsemansa tiedostot. Ensimmäisellä kerralla se kestää muutaman minuutin ja vaatii nettiyhteyden." },
+      s2:     { en:"Then the app opens. You connect this computer to AIMEAT once, and your agents come to it by themselves.",
                 fi:"Sen jälkeen sovellus avautuu. Yhdistät tämän koneen AIMEATiin kerran, ja agenttisi tulevat sille itse." },
-      note:   { en:"Nothing happens until you click Begin. To close everything safely (the windows too), use the “Shut down” button in the app — don't close the windows yourself.",
-                fi:"Mitään ei tapahdu ennen kuin painat Aloita. Kun haluat sulkea kaiken turvallisesti (myös komentoikkunat), käytä sovelluksen “Sammuta”-painiketta — älä sulje ikkunoita itse." },
-      winT:   { en:"Leave the black window open", fi:"Jätä musta ikkuna auki" },
-      winX:   { en:"It opens in a moment and keeps this app running. You can minimise it.",
-                fi:"Se aukeaa kohta ja pitää tämän sovelluksen käynnissä. Voit pienentää sen." },
+      s3:     { en:"When you close the window, the app keeps working in the background. Its icon is beside the clock. The “Shut down” button in the app ends everything.",
+                fi:"Kun suljet ikkunan, sovellus jatkaa taustalla. Sen kuvake on kellon vieressä. Sovelluksen Sammuta-painike lopettaa kaiken." },
+      s4:     { en:"From now on the app starts in the background when you sign in to Windows. You can turn this off on the app's This computer page.",
+                fi:"Jatkossa sovellus käynnistyy taustalle, kun kirjaudut Windowsiin. Voit ottaa tämän pois käytöstä sovelluksen Tämä kone -sivulla." },
+      note:   { en:"Nothing happens until you click Begin.", fi:"Mitään ei tapahdu ennen kuin painat Aloita." },
+      stopT:  { en:"The app stopped unexpectedly", fi:"Sovellus pysähtyi yllättäen" },
+      stopX:  { en:"Your agents and their work are safe in AIMEAT. Start the app again. If it stops again, send this file to the person who helps you: ",
+                fi:"Agenttisi ja niiden työt ovat tallessa AIMEATissa. Käynnistä sovellus uudelleen. Jos se pysähtyy taas, lähetä tämä tiedosto sille, joka auttaa sinua: " },
+      again:  { en:"Start again", fi:"Käynnistä uudelleen" },
       begin:  { en:"Begin", fi:"Aloita" },
       starting:{ en:"Starting…", fi:"Avataan…" },
     };
     let LANG = localStorage.getItem("agencyLang") || "en";
     const t = (k) => (T[k] && T[k][LANG]) || (T[k] && T[k].en) || k;
+    let _log = "";   // where the app's log is, when the shell opened this page because the app stopped
 
     function paint() {
       document.getElementById("lbl-lang").textContent = t("lang");
       document.getElementById("lang").value = LANG;
       document.getElementById("plan-title").textContent = t("title");
-      document.getElementById("plan").innerHTML = "<li>"+t("s1")+"</li><li>"+t("s2")+"</li><li>"+t("s3")+"</li>";
+      document.getElementById("plan").innerHTML = "<li>"+t("s1")+"</li><li>"+t("s2")+"</li><li>"+t("s3")+"</li><li>"+t("s4")+"</li>";
       document.getElementById("plan-note").textContent = t("note");
       document.getElementById("begin").textContent = t("begin");
-      document.getElementById("win-title").textContent = t("winT");
-      document.getElementById("win-text").textContent = t("winX");
+      document.getElementById("stop-title").textContent = t("stopT");
+      document.getElementById("stop-text").textContent = t("stopX") + _log;
+      document.getElementById("again").textContent = t("again");
     }
     function showProgress(msg) {
       // Work has started — lock the language + hide the offer/gate.
       document.getElementById("langbar").classList.add("hidden");
       document.getElementById("updatebanner").classList.add("hidden");
       document.getElementById("gate").classList.add("hidden");
+      document.getElementById("stopped").classList.add("hidden");
       document.getElementById("progress").classList.remove("hidden");
       document.getElementById("status").textContent = msg || t("starting");
-      if (!_since) { _since = Date.now(); setInterval(tick, 1000); }
+      if (!_since) { _since = Date.now(); _ticking = setInterval(tick, 1000); }
     }
+    // The start ended in an error: the words stay, and nothing looks as if it still ran.
+    window.agencyFailed = (msg) => {
+      showProgress(msg); clearInterval(_ticking);
+      document.getElementById("spin").classList.add("hidden");
+      document.getElementById("elapsed").textContent = "";
+    };
+    let _ticking = 0;
     // The running time, so a long step never looks like a stopped one.
     let _since = 0;
     function tick() {
@@ -131,6 +141,7 @@
       if (!document.getElementById("updatebanner").classList.contains("hidden") && _updateVersion) showUpdate(_updateVersion);
     };
     document.getElementById("begin").onclick = begin;
+    document.getElementById("again").onclick = begin;
     paint();
 
     // --- one-click update: wait briefly for the shell's update check before proceeding ---
@@ -192,7 +203,16 @@
     window.agencyNoUpdate = () => proceed();
     (async () => {
       const inv = invoke();
-      if (!inv || !(await inv("update_wanted").catch(() => false)) || _since) return;
+      if (!inv) return;
+      const how = await inv("how_started").catch(() => null);
+      if (how && how.stopped) {   // waits for the person: starting by itself could go round and round
+        _decided = true; _log = how.log; paint();
+        document.getElementById("langbar").classList.add("hidden");
+        document.getElementById("gate").classList.add("hidden");
+        document.getElementById("stopped").classList.remove("hidden");
+        return;
+      }
+      if (!(await inv("update_wanted").catch(() => false)) || _since) return;
       _asked = true;
       document.getElementById("langbar").classList.add("hidden");   // chosen already, and the work starts now
       showUpdate(null);

@@ -15,6 +15,7 @@ arrive there, keeps an OpenRouter key if the person uses one, and shows whether 
 │  • first run / new version: copies the bundled source, runs uv sync      │
 │  • spawns the cockpit with a per-launch token, port 8753, AIMEAT_HOME    │
 │    pinned, and the bundled Node + connector                              │
+│    (without a window; what it writes goes to a log file)                 │
 │  • opens a webview window at the cockpit; "Shut down" stops everything   │
 └────────────────────────────────────────────────────────────────────────┘
          │ http (127.0.0.1, token-gated)
@@ -36,8 +37,15 @@ arrive there, keeps an OpenRouter key if the person uses one, and shows whether 
 - **The connection keeps itself open.** One thread owns it from the app's start to its end (`link.py`): it
   waits for a slow start, tries a failed one again by itself, opens a broken one again, and the line under
   the header says where it stands. Until it is open the app asks AIMEAT nothing and calls nothing a fault.
-- **The black window stays open.** It is the app's own process (`python -m crewaimeat.aimeatagency`), visible
-  on purpose. It says so in its title and text, and so do the start page (every time) and the app (once).
+- **It works in the background.** The app's own process (`python -m crewaimeat.aimeatagency`) has no window.
+  Closing the app's window leaves it running, with an icon beside the clock; "Shut down" (in the app and in
+  the icon's menu) ends everything. Neither program outlives the other (`shell.py`): when the shell is gone the
+  cockpit closes the agents and itself, and when the cockpit falls the shell closes what it left and says so.
+  What the process writes goes to `.agency2/logs/app.log` (512 KB and one older file, keys taken out,
+  `applog.py`); "Open the log" on the Health page shows it.
+- **It starts with the computer.** One entry of the person's own in Windows (HKCU Run, no administrator), which
+  starts the app into the tray. A new installation has it on, an installation that updates is asked once, and
+  the switch is on the This computer page (`winstart.py`). A second start brings the running app forward.
 - **Help and the look.** Help opens beside the page (`HELP` in `static/index.html`, one text per thing, both
   languages), and a "?" beside a heading opens its entry. A new word on a page gets an entry there. The switch
   in the header changes between light and dark; until it is used, the app looks as the computer does.
