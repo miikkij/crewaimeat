@@ -103,6 +103,39 @@ try {
     $page = Invoke-WebRequest "$base/?boot=$env:AIMEAT_AGENCY_TOKEN"
     if ($page.Content -match '__AGENCY_TOKEN__') { throw 'Cockpit token injection failed' }
     Write-Host 'Installer smoke passed: the installed program starts its connection, bundle resources, bundled engine, provisioning, health, auth and HTML.'
+
+    # THE UNINSTALLER, three times over. It works on the real %LOCALAPPDATA%\aimeat-agency and the real start-up
+    # entry of whoever runs it, so only on a CI machine, and never where that folder is somebody's.
+    $env:LOCALAPPDATA = $savedEnv['LOCALAPPDATA']
+    $app = Join-Path $env:LOCALAPPDATA 'aimeat-agency'
+    if ($env:GITHUB_ACTIONS -ne 'true' -or (Test-Path -LiteralPath $app)) {
+        Write-Host 'Uninstaller: not tried here (only on a CI machine without the app)'
+    } else {
+        Stop-Process -Id $cockpit.Id -Force
+        $outside = Join-Path $smokeRoot 'outside'
+        New-Item -ItemType Directory -Force -Path "$app\runtime\crewaimeat\.agency2", "$app\engine", $outside | Out-Null
+        Set-Content -LiteralPath "$outside\kept.txt" -Value 'kept'
+        Set-Content -LiteralPath "$app\runtime\crewaimeat\.agency2\instances.json" -Value '[{"url":"https://aimeat.example","computer":{"name":"smoke"}}]'
+        New-Item -ItemType Junction -Path "$app\runtime\link" -Target $outside | Out-Null
+        $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+        if (-not (Test-Path -LiteralPath $run)) { New-Item -Path $run | Out-Null }
+        Set-ItemProperty -LiteralPath $run -Name 'aimeat-agency' -Value "`"$exe`" --tray"
+        $agent = Start-Process -FilePath $nodeExe[0].FullName -ArgumentList @('-e', '"setInterval(()=>{},1000)"') -WindowStyle Hidden -PassThru
+        # A copy with `_?=` runs where it is, so that it can be waited for and used again.
+        $remover = Join-Path $smokeRoot 'uninstall.exe'
+        Copy-Item -LiteralPath (Join-Path $installRoot 'uninstall.exe') -Destination $remover
+        $has = { [bool](Get-ItemProperty -LiteralPath $run).PSObject.Properties['aimeat-agency'] }
+        Start-Process -FilePath $remover -ArgumentList @('/S', '/UPDATE', '/DELETEAPPDATA', "_?=$installRoot") -Wait
+        if (-not (Test-Path -LiteralPath "$app\runtime\crewaimeat") -or -not (& $has)) { throw 'An update took the data or the start-up entry' }
+        if (-not $agent.WaitForExit(5000)) { throw 'The uninstaller left a program of the app running' }
+        Start-Process -FilePath $remover -ArgumentList @('/S', "_?=$installRoot") -Wait
+        if (-not (Test-Path -LiteralPath "$app\runtime\crewaimeat")) { throw 'The uninstaller took the data without being told to' }
+        if (& $has) { throw 'The uninstaller left the start-up entry' }
+        Start-Process -FilePath $remover -ArgumentList @('/S', '/DELETEAPPDATA', "_?=$installRoot") -Wait
+        if (Test-Path -LiteralPath $app) { throw "The uninstaller left data: $((Get-ChildItem -LiteralPath $app -Recurse -Force | Select-Object -First 5).FullName)" }
+        if (-not (Test-Path -LiteralPath "$outside\kept.txt")) { throw 'The uninstaller followed a link out of the data folder' }
+        Write-Host 'Uninstaller: an update keeps the data, the box deletes it, the start-up entry and the programs are gone.'
+    }
 } catch {
     foreach ($log in @('shell.log','shell.err.log','cockpit.log','cockpit.err.log')) {
         $logPath = Join-Path $smokeRoot $log

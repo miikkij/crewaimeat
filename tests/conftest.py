@@ -56,6 +56,7 @@ _PROCESS_ALLOWED = False
 _NODE_SYNTAX_ALLOWED = False
 _FFMPEG_ALLOWED = False
 _BROWSER_ALLOWED = False
+_UNINSTALL_ALLOWED = False
 
 
 def _audit_subprocess(event, args):
@@ -79,6 +80,8 @@ def _audit_subprocess(event, args):
                 return  # Windows: ending that tool by its process id, with the real one under its shim.
         if _BROWSER_ALLOWED and _is_playwright_driver(executable or argv[0]):
             return  # Playwright's own driver, which starts the Chromium a browser test drives.
+        if _UNINSTALL_ALLOWED and _is_uninstall_of_a_test_folder(executable or argv[0], argv):
+            return  # The uninstaller's script on folders under the temporary folder, or a program made there.
         if not _PROCESS_ALLOWED:
             pytest.fail("Offline test attempted a subprocess; mock it or declare @pytest.mark.local_process")
         if Path(executable or argv[0]).resolve() != Path(sys.executable).resolve():
@@ -103,12 +106,28 @@ def _is_playwright_driver(executable: str) -> bool:
         return False
 
 
+def _is_uninstall_of_a_test_folder(executable: str, argv: list[str]) -> bool:
+    """True for remove-data.ps1 aimed at a folder a test made, never at this computer's own installation."""
+    temp = Path(tempfile.gettempdir()).resolve()
+    if temp in Path(executable).resolve().parents:
+        return True
+    if Path(executable).name.lower() != "powershell.exe" or "-File" not in argv or "-Local" not in argv:
+        return False
+    if Path(argv[argv.index("-File") + 1]) != ROOT / "aimeat-agency" / "src-tauri" / "windows" / "remove-data.ps1":
+        return False
+    local = argv[argv.index("-Local") + 1]
+    if not Path(local).is_absolute():
+        return True  # no folder at all: the script has to refuse it
+    return temp in Path(local).resolve().parents or not (Path(local) / "aimeat-agency").exists()
+
+
 sys.addaudithook(_audit_subprocess)
 
 
 @pytest.fixture(autouse=True)
 def offline_processes(monkeypatch, request):
     global _PROCESS_TEST_ACTIVE, _PROCESS_ALLOWED, _NODE_SYNTAX_ALLOWED, _FFMPEG_ALLOWED, _BROWSER_ALLOWED
+    global _UNINSTALL_ALLOWED
     monkeypatch.setenv("CREWAIMEAT_OFFLINE_TEST", "1")
     monkeypatch.setenv("WEB_SEARCH", "ddg")
     monkeypatch.setenv(
@@ -118,6 +137,7 @@ def offline_processes(monkeypatch, request):
     _NODE_SYNTAX_ALLOWED = request.node.get_closest_marker("node_syntax") is not None
     _FFMPEG_ALLOWED = request.node.get_closest_marker("ffmpeg") is not None
     _BROWSER_ALLOWED = request.node.get_closest_marker("browser") is not None
+    _UNINSTALL_ALLOWED = request.node.get_closest_marker("uninstall") is not None
     _PROCESS_TEST_ACTIVE = True
     try:
         yield
@@ -127,6 +147,7 @@ def offline_processes(monkeypatch, request):
         _NODE_SYNTAX_ALLOWED = False
         _FFMPEG_ALLOWED = False
         _BROWSER_ALLOWED = False
+        _UNINSTALL_ALLOWED = False
 
 
 def _forget_serve_daemon() -> None:

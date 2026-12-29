@@ -113,6 +113,7 @@ markers = [
     "node_syntax: permit node --check only, parsing JavaScript without executing it",
     "ffmpeg: permit ffmpeg and ffprobe subprocesses (and the taskkill that ends one), for media tests against a loopback stream",
     "browser: permit the driver inside the installed playwright package, for a real Chromium against loopback pages (its resolver rules reach no other host)",
+    "uninstall: permit the desktop app's remove-data.ps1 on folders a test made under the temporary folder, and programs copied there",
 ]
 addopts = "-q -rfEs"
 pythonpath = [".", "tests"]

@@ -93,6 +93,12 @@ a second run that must be refused when Windows says a newer version is installed
 runtime as a first start does and starts the bundled connector's daemon with a stand-in agent, on the paths
 the shell gives), loopback startup, rejected missing token, health and HTML. Provisioning needs
 package-network access; the smoke uses a temporary home and does not connect an account or start a
-fleet. It does not exercise WebView interaction or the updater UI. Test those
-manually when changing the Rust shell or the browser user flow. Only release tags enable signing and
-publication.
+fleet. Last, and only on a CI machine, it runs the uninstaller three times on made-up data: as an update
+(data and start-up entry stay), without the box (data stays) and with it (data goes, a linked folder outside
+stays). Never run the uninstaller on a computer that has the app: it works on the real
+`%LOCALAPPDATA%\aimeat-agency`. Its script is tested on temporary folders in `tests/test_agency_uninstall.py`.
+
+The smoke does not exercise WebView interaction, the updater UI, the tray, the start with the computer or the
+uninstaller's own windows. Test those manually when changing the Rust shell or the browser user flow. A copy
+beside the real app needs `AIMEAT_AGENCY_PORT`, a `LOCALAPPDATA` and a bundle identifier of its own; on another
+port than 8753 it does not touch the start-up entry. Only release tags enable signing and publication.

@@ -24,6 +24,22 @@
     {
       "test": "tests/test_aimeatagency_keystore.py::test_a_child_started_without_the_key_gets_it_from_the_hook",
       "reason": "runs on Windows only: it seals a key with DPAPI, which no other system has; the file logic around it runs everywhere"
+    },
+    {
+      "test": "tests/test_agency_uninstall.py::test_the_apps_data_goes_and_nothing_else",
+      "reason": "runs on Windows only: the uninstaller's script is Windows PowerShell and deletes past a junction; the Windows job of CI runs it"
+    },
+    {
+      "test": "tests/test_agency_uninstall.py::test_a_path_that_is_not_the_persons_own_folder_is_refused",
+      "reason": "runs on Windows only: the uninstaller's script is Windows PowerShell; the Windows job of CI runs it"
+    },
+    {
+      "test": "tests/test_agency_uninstall.py::test_a_data_folder_that_is_a_link_is_left_and_said",
+      "reason": "runs on Windows only: the uninstaller's script is Windows PowerShell and the test makes a junction; the Windows job of CI runs it"
+    },
+    {
+      "test": "tests/test_agency_uninstall.py::test_the_apps_programs_end_and_others_go_on",
+      "reason": "runs on Windows only: the uninstaller's script is Windows PowerShell and reads Windows' process list; the Windows job of CI runs it"
     }
   ]
 }
