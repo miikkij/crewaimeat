@@ -35,6 +35,7 @@ import urllib.parse
 import requests
 from crewai.tools import tool
 
+from crewaimeat import public_net
 from crewaimeat.aimeat_crew import _aimeat_call, today_local
 from crewaimeat.contract_workspaces import contract_pairs
 from crewaimeat.ledger_report import report_llm_usage
@@ -120,9 +121,11 @@ def _searxng_images(query: str, n: int) -> Hits:
 
 
 def _download_image(url: str) -> tuple[bytes, str] | None:
-    """Fetch one image with guards: image/* content-type, known format, size window. (bytes, mime)."""
+    """Fetch one image with guards: public address on every hop (a search result chose it), image/*
+    content-type, known format, size window. (bytes, mime)."""
     try:
-        r = requests.get(url, timeout=25, headers={"User-Agent": "Mozilla/5.0 (image-scout)"})
+        with public_net.session() as http:
+            r = http.get(url, timeout=25, headers={"User-Agent": "Mozilla/5.0 (image-scout)"})
         mime = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         if mime not in _IMAGE_MIMES:
             return None

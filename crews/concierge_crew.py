@@ -21,11 +21,9 @@ Run: uv run python crews/concierge_crew.py
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
 import re
-import socket
 import sys
 import urllib.parse
 
@@ -39,6 +37,7 @@ from crewaimeat import (
     hitl,
     image_contract,
     orchestrator,
+    public_net,
     seedream_gen,
     session_store,
     vision,
@@ -192,33 +191,31 @@ _MAX_IMAGES = 8
 
 
 def _is_safe_url(url: str) -> bool:
-    """SSRF guard: http(s) only, and the host must NOT resolve to a private / loopback / link-local IP."""
+    """SSRF guard: http(s) only, and the host must NOT resolve to an address inside this machine or its
+    network (`public_net`). A look before the fetch; `_fetch_url_bytes` checks every hop as well."""
     try:
-        p = urllib.parse.urlparse(url)
-        if p.scheme not in ("http", "https") or not p.hostname:
-            return False
-        for info in socket.getaddrinfo(p.hostname, None):
-            ip = ipaddress.ip_address(info[4][0])
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-                return False
+        public_net.check_url(url)
         return True
     except Exception:  # noqa: BLE001
         return False
 
 
 def _fetch_url_bytes(url: str, *, max_bytes: int = _FETCH_MAX_BYTES):
-    """Download a public URL with guards (scheme, public host, size cap). Returns (data, mime, name) or None."""
+    """Download a public URL with guards (scheme, public host, size cap). Returns (data, mime, name) or None.
+    `public_net.session` checks each redirect and connects to the address it checked."""
     if not _is_safe_url(url):
         return None
-    return _download(url, max_bytes=max_bytes)
+    with public_net.session() as http:
+        return _download(url, max_bytes=max_bytes, http=http)
 
 
-def _download(url: str, *, max_bytes: int = _FETCH_MAX_BYTES):
+def _download(url: str, *, max_bytes: int = _FETCH_MAX_BYTES, http: requests.Session | None = None):
     """The download itself, size-capped. Called through `_fetch_url_bytes` for any address a person or a
     model gave; called directly only for an address THIS crew built for its own node (`fetch_url` from
     seedream_gen), which on a hosted place is loopback and would rightly fail the SSRF guard."""
+    get = http.get if http is not None else requests.get
     try:
-        with requests.get(url, stream=True, timeout=60, headers={"User-Agent": "crewaimeat-concierge"}) as r:
+        with get(url, stream=True, timeout=60, headers={"User-Agent": "crewaimeat-concierge"}) as r:
             if r.status_code != 200:
                 return None
             mime = (r.headers.get("Content-Type") or "application/octet-stream").split(";")[0].strip()

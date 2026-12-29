@@ -6,8 +6,12 @@ concurrent pool: it uses the SYNC Playwright API (each worker thread gets its ow
 fresh browser per call (no shared browser across threads), and persists login state only when an
 explicit ``profile`` is given (``logs/.browser/<profile>.json``) — so the default is a clean, race-free
 session. Stateful actions (click/fill) are never blindly retried; the sequence stops on their failure
-and returns partial results so the planning agent can adapt. A domain allowlist
-(``BROWSER_ALLOWED_DOMAINS``) keeps it from navigating anywhere unintended.
+and returns partial results so the planning agent can adapt.
+
+Where it may go: with a domain list (``BROWSER_ALLOWED_DOMAINS``) only the hosts on it, also when they are
+in the owner's own network. Without a list any address on the public internet, and nothing inside this
+machine or its network: the browser then runs through ``public_net.GuardedProxy``, so a redirect, a picture
+and a script's own request are checked too. The proxy connects directly, not through a company proxy.
 
 The ``screenshot`` action can optionally ``describe`` the image with a vision-language model
 (qwen-vl by default) via OpenRouter — far more useful than OCR for "what is on this page" questions:
@@ -17,6 +21,7 @@ it reads layout, buttons, error banners, and rendered state, not just literal te
 from __future__ import annotations
 
 import base64
+import contextlib
 import os
 from pathlib import Path
 from typing import Literal
@@ -26,6 +31,7 @@ import requests
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field
 
+from crewaimeat import public_net
 from crewaimeat.ledger_report import report_llm_usage
 
 # Safe-to-retry (idempotent reads/waits); stateful actions must NOT be blindly retried.
@@ -138,17 +144,26 @@ class PlaywrightBrowserTool(BaseTool):
 
     # Config — overridable when a crew constructs the tool.
     storage_dir: str = "logs/.browser"
-    allowed_domains: tuple[str, ...] = ()  # empty = allow all; else only these hosts may be navigated
+    allowed_domains: tuple[str, ...] = ()  # empty = any public address; else only these hosts may be navigated
     # Who the screenshot describe runs as: the node's door needs the agent, and the owner's road for
     # THIS agent decides which pocket pays (crewaimeat.node_ai). Unset, the kickoff's own agent is used.
     agent_name: str | None = None
 
     # --- helpers ---
-    def _domain_ok(self, url: str) -> bool:
+    def _refused(self, url: str) -> str:
+        """Why this browser may not open `url`, or "" when it may."""
         if not self.allowed_domains:
-            return True
+            try:
+                public_net.check_url(url)
+            except public_net.NameNotFound as exc:
+                return str(exc)
+            except public_net.AddressRefused as exc:
+                return f"{exc} BROWSER_ALLOWED_DOMAINS names the sites this browser may open, also in that network."
+            return ""
         host = (urlparse(url).hostname or "").lower()
-        return any(host == d or host.endswith("." + d) for d in self.allowed_domains)
+        if any(host == d or host.endswith("." + d) for d in self.allowed_domains):
+            return ""
+        return f"{url} not in allowed domains"
 
     def _storage_path(self, profile: str | None) -> str | None:
         if not profile:
@@ -169,14 +184,14 @@ class PlaywrightBrowserTool(BaseTool):
                 if a.action == "navigate":
                     if not a.url:
                         return "✗ navigate: url missing"
-                    if not self._domain_ok(a.url):
-                        return f"✗ navigate refused: {a.url} not in allowed domains"
+                    if why := self._refused(a.url):
+                        return f"✗ navigate refused: {why}"
                     page.goto(a.url, timeout=a.timeout_ms, wait_until="domcontentloaded")
                     return f"✓ navigated: {a.url}"
                 if a.action == "get_content":
                     if a.url:
-                        if not self._domain_ok(a.url):
-                            return f"✗ get_content refused: {a.url} not in allowed domains"
+                        if why := self._refused(a.url):
+                            return f"✗ get_content refused: {why}"
                         page.goto(a.url, timeout=a.timeout_ms, wait_until="domcontentloaded")
                     return "✓ content:\n" + page.inner_text("body")[:7000]
                 if a.action == "click":
@@ -220,10 +235,13 @@ class PlaywrightBrowserTool(BaseTool):
         acts = [a if isinstance(a, BrowserAction) else BrowserAction(**a) for a in actions]
         storage = self._storage_path(profile)
         results: list[str] = []
+        guard = contextlib.nullcontext() if self.allowed_domains else public_net.GuardedProxy()
         try:
-            with sync_playwright() as p:
-                browser = p.chromium.launch(headless=not headed)
+            with guard as proxy, sync_playwright() as p:
+                browser = p.chromium.launch(headless=not headed, **(public_net.chromium_launch(proxy) if proxy else {}))
                 ctx = browser.new_context(storage_state=storage if storage and os.path.exists(storage) else None)
+                if proxy:
+                    ctx.add_init_script(public_net.NO_WEBRTC)
                 page = ctx.new_page()
                 try:
                     for a in acts:
@@ -238,6 +256,12 @@ class PlaywrightBrowserTool(BaseTool):
                 finally:
                     ctx.close()
                     browser.close()
+                if proxy and proxy.refused:
+                    # A refused redirect shows as an empty page, which reads as an application that is broken.
+                    hosts = ", ".join(sorted(set(proxy.refused))[:10])
+                    results.append(
+                        f"→ not reached: {hosts}. Each is inside this machine or its network, or its name was not found."
+                    )
         except Exception as exc:  # noqa: BLE001 — never crash the agent
             results.append(f"✗ browser session error: {exc}")
         return "\n".join(results) if results else "(no actions)"

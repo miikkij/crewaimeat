@@ -10,6 +10,7 @@ drive a real Chromium.
 from __future__ import annotations
 
 import http.server
+import importlib.util
 import json
 import socket
 import subprocess
@@ -24,6 +25,7 @@ from crewaimeat import article_extract as ax
 from crewaimeat import file_fetch as ff
 from crewaimeat import public_net as pn
 from crewaimeat import stream_record as sr
+from crewaimeat.browser_tool import BrowserAction
 
 pytestmark = [pytest.mark.loopback]
 
@@ -290,6 +292,111 @@ def test_a_page_that_moves_to_a_device_is_stopped(site, device, chromium, render
     for path in ("/go", "/js"):
         assert "secret of a device" not in rendered(site.base + path)
     assert device.hits == []
+
+
+# ── the concierge's fetch and the pictures it attaches ──────────────────────────────────────────
+
+
+@pytest.fixture(scope="module")
+def concierge():
+    spec = importlib.util.spec_from_file_location("concierge_for_public_net", "crews/concierge_crew.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_concierge_follows_no_redirect_into_the_network(site, device, concierge):
+    site.pages["/form.pdf"] = (200, {"Content-Type": "application/pdf"}, "%PDF")
+    site.pages["/moved.pdf"] = (302, {"Location": "/form.pdf"}, "")
+    site.pages["/go"] = (302, {"Location": device.base + "/admin"}, "")
+    assert concierge._fetch_url_bytes(site.base + "/moved.pdf") == (b"%PDF", "application/pdf", "moved.pdf")
+    assert concierge._fetch_url_bytes(site.base + "/go") is None
+    assert device.hits == []
+
+
+def test_the_concierge_connects_to_the_address_it_checked(monkeypatch, device, concierge):
+    monkeypatch.delenv("FILE_FETCH_ALLOW_HOSTS", raising=False)
+    _answers(monkeypatch, ["8.8.8.8"], ["8.8.8.8"], ["127.0.0.1"])
+    assert concierge._fetch_url_bytes(f"http://rebind.example:{device.port}/x") is None
+    assert device.hits == []
+
+
+def test_the_concierge_still_reads_its_own_node_on_loopback(monkeypatch, device, concierge):
+    """A place that runs its node on the same computer: the crew built this address itself."""
+    monkeypatch.delenv("FILE_FETCH_ALLOW_HOSTS", raising=False)
+    device.pages["/k.png"] = (200, {"Content-Type": "image/png"}, "png")
+    assert concierge._download(device.base + "/k.png") == (b"png", "image/png", "k.png")
+
+
+def test_a_picture_from_a_search_is_not_fetched_from_the_network(site, device):
+    from crewaimeat import image_contract
+
+    picture = (200, {"Content-Type": "image/png"}, "x" * 6000)
+    site.pages["/a.png"] = device.pages["/a.png"] = picture
+    site.pages["/go.png"] = (302, {"Location": device.base + "/a.png"}, "")
+    assert image_contract._download_image(site.base + "/a.png") == (b"x" * 6000, "image/png")
+    assert image_contract._download_image(site.base + "/go.png") is None
+    assert image_contract._download_image(device.base + "/a.png") is None
+    assert device.hits == []
+
+
+# ── the tester's browser ────────────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def tester(tmp_path):
+    from crewaimeat.browser_tool import PlaywrightBrowserTool
+
+    return PlaywrightBrowserTool(storage_dir=str(tmp_path))
+
+
+@pytest.mark.parametrize("url", ["http://192.168.1.1/admin", "http://localhost:3000/", "file:///etc/passwd"])
+def test_the_browser_with_no_list_refuses_an_address_of_the_network(monkeypatch, tester, url):
+    monkeypatch.delenv("FILE_FETCH_ALLOW_HOSTS", raising=False)
+
+    class Page:
+        def goto(self, *_a, **_k):
+            pytest.fail("nothing is to be opened")
+
+    for action in ("navigate", "get_content"):
+        said = tester._do(Page(), BrowserAction(action=action, url=url))
+        assert said.startswith(f"✗ {action} refused")
+    if "localhost" in url:
+        assert "BROWSER_ALLOWED_DOMAINS" in said, "the owner reads how to allow their own app"
+
+
+@pytest.mark.browser
+def test_the_browser_with_no_list_reaches_no_device_from_a_page(site, device, chromium, tester):
+    d = device.base
+    site.pages["/page"] = (
+        200,
+        {},
+        f"<p id=out>waiting</p><img src='{d}/img'><script>fetch('{d}/fetch', {{mode: 'no-cors'}}).catch(() => {{}});"
+        "fetch('/data').then(r => r.text()).then(t => { document.getElementById('out').textContent = t; });</script>",
+    )
+    site.pages["/data"] = (200, {}, "the page's own data")
+    site.pages["/go"] = (302, {"Location": d + "/redirected"}, "")
+    said = tester._run(
+        [
+            {"action": "navigate", "url": site.base + "/page"},
+            {"action": "wait", "timeout_ms": 500},
+            {"action": "get_content"},
+            {"action": "get_content", "url": site.base + "/go"},
+        ]
+    )
+    assert "the page's own data" in said
+    assert "secret of a device" not in said
+    assert device.hits == []
+    assert "127.0.0.1" in said, "the report says which host was not reached"
+
+
+@pytest.mark.browser
+def test_a_host_the_owner_listed_opens_also_in_their_own_network(monkeypatch, device, chromium, tester):
+    monkeypatch.delenv("FILE_FETCH_ALLOW_HOSTS", raising=False)
+    tester.allowed_domains = ("127.0.0.1",)
+    said = tester._run([{"action": "get_content", "url": device.base + "/app"}])
+    assert "secret of a device" in said and device.hits[0] == "/app"
+    assert "refused" in tester._run([{"action": "navigate", "url": "http://elsewhere.example/"}])
 
 
 # ── the proxy itself ────────────────────────────────────────────────────────────────────────────
