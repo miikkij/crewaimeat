@@ -86,6 +86,13 @@ A release starts from `0 to do`. Run it again at the end: new versions come out 
 4. After the push: CI, CodeQL and Scorecard green on that commit.
 5. The installer itself is built and installed by `release-agency.yml` on Windows. It runs on the tag, before
    anything is published. A run by hand (`workflow_dispatch`) is a CI build: it needs the owner's word.
+6. For a crewaimeat release, **build the package from a clean clone** (`uv build`), install the wheel in a new
+   environment and import it. Tests run from an editable checkout, which hides a package that cannot be built:
+   no wheel could be made before 0.11.0 (2026-12-30).
+7. **Every model id the guides and `new-crew` name is in OpenRouter's list today**
+   (`https://openrouter.ai/api/v1/models`). `owl-alpha` and `gpt-oss-120b:free` were recommended to new users
+   after both had been withdrawn (2026-12-30). A retired id in the routing files is reported to the owner and
+   never replaced: which model runs is theirs.
 
 ## 5. Tell the others
 
