@@ -468,9 +468,12 @@ def test_a_rented_computer_s_browser_reaches_no_device_from_a_page(site, device,
         200,
         {},
         f"<p id=out>waiting</p><img src='{d}/img'><script>fetch('{d}/fetch', {{mode: 'no-cors'}}).catch(() => {{}});"
-        "fetch('/data').then(r => r.text()).then(t => { document.getElementById('out').textContent = t; });</script>",
+        "</script><script src='/data.js'></script>",
     )
-    site.pages["/data"] = (200, {}, "the page's own data")
+    # A script that blocks the page: navigate waits for it, however long a connection takes. Where localhost
+    # answers ::1 first, Windows needs 2 s to try the address that nobody listens on.
+    own = 'document.getElementById("out").textContent = "the page\'s own data";'
+    site.pages["/data.js"] = (200, {"Content-Type": "text/javascript"}, own)
     site.pages["/go"] = (302, {"Location": d + "/redirected"}, "")
     said = tester._run(
         [

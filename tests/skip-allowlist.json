@@ -10,6 +10,10 @@
       "reason": "Windows only: the offline child guard blocks the socketpair Windows asyncio needs"
     },
     {
+      "test": "tests/test_home_retention.py::test_a_process_that_holds_the_log_open_writes_on_from_its_start",
+      "reason": "Windows only: a handle opened for append loses that when a child inherits it, so serve.log is left there; the Linux job of CI runs it"
+    },
+    {
       "test": "tests/test_run_refusals_live.py::test_on_an_older_node_differing_tags_are_still_refused_and_the_run_says_so",
       "reason": "proves the behaviour on a node before aimeat-protocol bcd4027ed; CI checks out main, which is after it"
     },
