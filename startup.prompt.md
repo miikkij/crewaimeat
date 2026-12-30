@@ -21,22 +21,22 @@ serve tunnel every crew calls through.
 - You (or the user) write only `build_domain(ctx) -> (agents, tasks)` per crew. The scaffold
   (`src/crewaimeat/aimeat_crew.py`) provides the rest: AIMEAT connection + onboarding, the daemon,
   live progress, identity/offers, LLM routing. See `SCAFFOLD_CANON.md` and `ARCHITECTURE.md`.
-- `crews/` holds about 45 working crews (a leading underscore = parked/dormant). Notables:
-  **crew-forge** (an agent that builds and launches other agents), a research family, a full
+- `crews/` holds about 40 working crews (a leading underscore = parked/dormant). Notables:
+  **crew-forge** (an agent that builds and registers other agents), a research family, a full
   Finnish-newspaper content pipeline, a TV recorder, and a concierge that answers the owner and
   proposes new agents on the node. Agents can also be defined as JSON on the node and edited by the
-  owner in the agent's Crew tab; such a definition can name tools, be woken by workspace records and
-  name what a run must write (see "What a crew definition can do" in `README.md`).
+  owner in the agent's Crew tab; such a definition can name tools, be woken by workspace records,
+  name what a run must write and cap what one run may use (see "What a crew definition can do" in `README.md`).
 - Two run modes, chosen per agent on the node (`run_mode`): **resident** (a thread in the fleet host)
   or **spawn** (nothing runs while idle; the spawner starts a worker process per wake).
-- **aimeat-agency** (`aimeat-agency/`) is a Tauri desktop app for non-developers (version 2.0):
-  describe an agent, connect it to any AIMEAT instance and watch it run, over the local Python cockpit
+- **aimeat-agency** (`aimeat-agency/`) is a Windows desktop app for non-developers: connect the
+  computer to an AIMEAT instance, describe an agent and watch it run, over the local Python cockpit
   `crewaimeat.aimeatagency`. The agent's definition lives on the node.
 - Platform: fleet scripts come as `.ps1` (Windows) and `.sh` (macOS/Linux). Use the one matching the
   user's OS. (`start_host.ps1` is Windows-only; its cross-platform equivalent is
   `uv run python -m crewaimeat.fleet_host`.)
-- Protocol readers: the AIMEAT spec is **v4.0, two-layer** — `docs/AIMEAT-RFC-v4.0-Core-full.md` +
-  `docs/AIMEAT-RFC-v4.0-Platform-full.md` in the aimeat-protocol repo. When anything here disagrees
+- Protocol readers: the current AIMEAT spec is **Core 2027-01** (`docs/AIMEAT-Core-2027-01.md`) with
+  `docs/AIMEAT-Platform-reference.md` beside it, in the aimeat-protocol repo. When anything here disagrees
   with the node, **the node schema is canonical**.
 
 ---
@@ -53,7 +53,8 @@ serve tunnel every crew calls through.
    `:free` models such as `openai/gpt-oss-120b:free` cost nothing), an **xAI** key, another
    OpenAI-compatible endpoint, or a **local Ollama** (keyless).
 4. *(Optional)* **How they want to run:** the whole **fleet** (default), a **single crew** (dev loop),
-   or the **aimeat-agency** desktop app (non-developer path — its wizard replaces Steps 3–5).
+   or the **aimeat-agency** desktop app (non-developer path, Windows: install it from
+   `aimeat-agency/README.md` and skip the rest; it connects the computer and handles the key itself).
 
 Confirm 1–3 before proceeding. Never invent a node URL, owner, or key.
 
@@ -145,9 +146,8 @@ approved and the token lands in this repo's `.aimeat/` home (gitignored — neve
 
 `start_fleet` runs `uv sync`, ensures the **one shared serve daemon** (the loopback tunnel to the node,
 plus a supervisor that restarts it), starts the **spawner** (for agents the node marks `run_mode=spawn`),
-then runs the **fleet host** for every other registered+approved crew, as threads in ONE process. With
-an all-spawn roster the host exits at once and the window follows the spawner log; Ctrl+C there stops
-watching, not the fleet. Only approved agents come online — an unapproved one waits and joins by itself
+then runs the **fleet host** for every other registered+approved crew, as threads in ONE process. The
+host stays up even when every agent is in spawn mode, so an always-on agent has somewhere to run. Only approved agents come online — an unapproved one waits and joins by itself
 once approved.
 
 `start_fleet.sh` does the same on macOS/Linux. Alternatives:
@@ -159,8 +159,8 @@ once approved.
   `uv run --extra agency python -m crewaimeat.aimeatagency` and open the printed local URL. It handles the
   OpenRouter key, the instance, registration and approval on its own.
 - `uv run crewaimeat-tui` — fleet status (after `uv sync --extra tui`) · `./scripts/terminate_fleet.*` — stop everything
-  (**confirm with the user first**) · `./scripts/install-autostart.ps1` — start the **legacy**
-  per-process crew-forge topology on every boot (Windows); it does not wrap `start_fleet`.
+  (**confirm with the user first**) · `./scripts/install-autostart.ps1` — run `start_fleet.ps1` at every
+  logon (Windows).
 
 **First connect = Hello Integration.** On its first attach each agent runs AIMEAT's onboarding
 handshake. The full flow is **16 steps** (12 required + 4 optional); a **task-runner** runs a
@@ -177,7 +177,8 @@ Check progress with the node's `aimeat_onboarding_status`, not the dashboard ste
 - **First ask whether it should be an agent.** Something that only runs when called, in a fixed shape,
   is cheaper as an AIMEAT app-tool or workflow; see "Agent, or AIMEAT-side tool?" in `CLAUDE.md`.
 - **Build a new crew without coding:** queue **crew-forge** a task `/build <description>` — it designs,
-  writes + validates `build_domain`, registers, and launches the new agent; the user approves it once.
+  writes + validates `build_domain` and registers the new agent; the user approves it once, and the
+  running fleet serves it.
   `/build-json <description>` builds it as a JSON definition instead.
 - **Try a JSON crew definition locally, registering nothing:**
   `uv run crewaimeat try crew_defs/joker.json --prompt "..."`. `uv run crewaimeat new-json-agent <name>`
@@ -189,7 +190,7 @@ Check progress with the node's `aimeat_onboarding_status`, not the dashboard ste
   update any more; the lists are derived from these). Then `uv run crewaimeat add <name>` makes the agent.
 - **Check the fleet still agrees with itself:** `uv run crewaimeat doctor` (add `--live` to also ask the
   node). `uv run crewaimeat costs` shows model spend per agent and flags any that spend without
-  producing; `uv run crewaimeat retire <agent>` stops one participating.
+  producing; `uv run crewaimeat stats` shows model calls, tokens and time per run; `uv run crewaimeat retire <agent>` stops one participating.
 - **Give crews expertise:** `skills/<name>/SKILL.md` packs, loaded via `CrewSpec(skills=[...])`
   (see `skills/README.md`); owner-linked registry skills attach automatically.
 
@@ -213,6 +214,8 @@ Check progress with the node's `aimeat_onboarding_status`, not the dashboard ste
 - **One serve daemon per checkout.** `AIMEAT_HOME` is pinned to `<repo>/.aimeat` by every entrypoint,
   so all processes share one `serve.json` and never collide with another checkout's fleet. Every call
   to the daemon carries the secret it writes into `serve.json` at start.
+- **What an agent may reach.** Fetches stay on the public internet, and the owner of the computer can
+  switch tools off (`CREW_TOOLS_DENY`); see "What an agent may reach on your computer" in `README.md`.
 - **One owner, several computers.** The node's roster is the owner's list, but a connector runs only
   the agents whose keys it holds; the owner can move an agent to another computer on the node.
 - **Two messaging channels.** Dashboard/owner chat (`aimeat_message_*`, private) vs the **federated DM

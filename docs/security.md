@@ -20,6 +20,18 @@ Every action in the workflows is pinned to a commit SHA. This checkout has no De
 configuration; pin updates require maintenance PRs. Alert and push-protection availability depends
 on the repository's GitHub settings and should be checked there, not inferred from workflow files.
 
+## What the runtime itself holds
+
+The scanners read the code. These limits hold while an agent runs, and a change that touches one of them
+needs its test to stay green:
+
+| Limit | Where | Test |
+|---|---|---|
+| An agent's fetch reaches public addresses only, each redirect included | `crewaimeat/public_net.py` | `tests/test_public_net.py` |
+| A definition's browser opens the hosts it names and submits no form | `crewaimeat/fenced_browser.py` | `tests/test_fenced_browser.py` |
+| The computer's owner can deny tools and refuse crew files | `CREW_TOOLS_DENY`, `CREW_DEFINITIONS_ONLY` | `tests/test_computer_policy.py` |
+| The desktop app's OpenRouter key is encrypted on disk | `crewaimeat/aimeatagency/keystore.py` | `tests/test_aimeatagency_keystore.py` |
+
 ## Where to watch
 
 **Security tab** (`https://github.com/miikkij/crewaimeat/security`):

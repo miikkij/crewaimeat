@@ -21,4 +21,6 @@ that is not enforced, a secret that leaves the `.aimeat` home). See `CLAUDE.md` 
 
 ## Supported versions
 
-`main` is the supported line. Fixes land there; there is no separate maintenance branch.
+`main` is the supported line, with the newest [release](https://github.com/miikkij/crewaimeat/releases)
+cut from it. Fixes land there; there is no separate maintenance branch. The desktop app updates itself to
+its newest version.

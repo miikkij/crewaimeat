@@ -2,7 +2,7 @@
 
 **The authoritative "why it's built this way" reference.** The scaffold (`crewaimeat/aimeat_crew.py`, plus `progress.py` and `llm.py`) provides everything below. Reuse it as-is and keep your work in `build_domain`. The **Why** column explains each piece; every one is a real failure we diagnosed and fixed end-to-end against https://aimeat.io, so reusing the scaffold keeps it fixed.
 
-First validated end to end 2026-05-30 (aimeat-crewai 0.3.4, aimeat CLI 1.14.3, crewai 1.14.6, Windows 11): onboarding 7/7 `completed`; daemon picks up an active task; the domain crew researches; the liaison publishes to memory and completes the task; live progress feed updates every 5s.
+First validated end to end 2026-05-30 (aimeat-crewai 0.3.4, aimeat CLI 1.14.3, crewai 1.14.6, Windows 11): onboarding 7/7 `completed`; daemon picks up an active task; the domain crew researches; the result is published to memory and the task completed; live progress feed updates every 5s.
 
 Current floors (December 2026): **aimeat-crewai >= 0.45.3**, **crewai >= 1.15.54**, Python **>= 3.11.5**, and the npm **`aimeat` connector** at npm latest with a hard floor of **3.13.4** (the machine's global install, which no lockfile pins; the repo's pin is `forge.AIMEAT_CONNECTOR`). `pyproject.toml` records why each floor is where it is; every one was measured on a live node.
 
@@ -11,7 +11,7 @@ Current floors (December 2026): **aimeat-crewai >= 0.45.3**, **crewai >= 1.15.54
 ## 1. Mental model
 
 - **Liaison** is one in-crew CrewAI agent whose tools are the AIMEAT MCP surface. It handles **all** AIMEAT coordination: Hello Integration, capability reporting, memory writes, task lifecycle. Your **domain agents** stay focused on their own work; the liaison handles every AIMEAT touchpoint.
-- **Per task** the daemon builds a crew of `[liaison, *domain_agents]` with tasks `[*domain_tasks, finalize]`. The domain agents produce the deliverable. Deterministic callbacks then write it to memory (`_make_publish_cb`), mark the todos done and close the AIMEAT task (`_make_complete_cb`). The liaison's `finalize` task does no tool work any more: on weaker models the model skipped the memory write or answered "done" without marking the todos.
+- **Per task** the daemon builds a crew of `[liaison, *domain_agents]` with your domain tasks and nothing else. The domain agents produce the deliverable. Code then writes it to memory (`_make_publish_cb`), marks the todos done and closes the AIMEAT task (`_make_complete_cb`) when the kickoff returns (`_ClosingCrew`). The liaison has no task of its own: its old closing task was one model call per run, and weaker models skipped the memory write or answered "done" without marking the todos. A run that `on_task` answers does not load the liaison at all.
 - **Daemon** is the crew as a reachable target on AIMEAT: it polls the queue and runs the crew for each task. Other same-owner agents can queue work to it.
 - **Run mode** decides where the daemon lives: a thread in the fleet host (resident), or a worker process the spawner starts per wake and that exits after one cycle (spawn). Same code path either way: the worker is `run_crew(one_shot=True)`.
 - **The model writes and judges; everything else is code.** If a step does not depend on a real result the model has to interpret, and is not prose a person will read, it is deterministic.
@@ -61,6 +61,11 @@ The **mode** is the owner's setting on the node, approved at registration (`conn
 | 22 | **A run that cannot start fails its task with the reason** | A worker whose definition read was refused exited on every wake, and the task stayed active with no word on it | `lifecycle.fail_open_tasks`, `run_once`; `json_agent` tells a refused read from an empty one |
 | 23 | **What a run must leave behind is checked in code** | A model narrated a write it never made, and a turn with no tool call is CrewAI's final answer, so the task closed done three times with nothing written | `required_outcome` (definitions) |
 | 24 | **A completed task names its model** | A workspace can require the model on completion; without it the step fails with `AGENT_MODEL_REQUIRED` | `lifecycle.complete_callback` (aimeat-crewai >= 0.42.0) |
+| 25 | **A run closes in code** | The liaison's closing task cost one model call per run and carried its whole tool list; a message's answer was written by a model that could drop it | `_ClosingCrew`; `_message_reply_cb` |
+| 26 | **The owner's cap on a run** | Tool answers of 600 000 characters stayed in the conversation and went out again with every model call: up to 2 million tokens a run, seen by nobody | `run_budget`, `tool_limits` (definitions) |
+| 27 | **A start writes only what changed** | 814 worker starts in eight days rewrote the same identity, offers and README | `crewaimeat.published` |
+| 28 | **A whole workspace is read, page by page** | The node answers 50 entries at a time, and a cut list looks like a short one: an agent saw 50 of 266 contacts for four weeks | `workspace_pages`; `read_workspace_objects` |
+| 29 | **One check for every fetch** | An address can come from a model or a web page and name the router; a look before the fetch does not see a redirect or a name that changes its answer | `public_net` |
 
 Items marked *(upstream)* are now shipped in the packages, listed so you know the scaffold relies on them. See the floors at the top of this file.
 

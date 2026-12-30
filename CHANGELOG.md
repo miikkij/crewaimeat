@@ -4,9 +4,45 @@ Notable changes to crewaimeat. Format loosely follows [Keep a Changelog](https:/
 Dates are the working dates. A change reaches a running fleet only on its next restart, because the
 daemons import the modules at start. `git log` has the measurement behind each entry.
 
-## [Unreleased] — 2026-12-19
+## [0.11.0] — 2026-12-30 — one command makes an agent, a run has a limit, and a fetch stays off your home network
+
+In short:
+
+- **New agents take one command.** `crewaimeat add <name>` counts the permissions, asks for one approval, and the
+  running fleet takes the agent on.
+- **The owner can cap a run**, in tokens, model calls or calls of one tool.
+- **An agent's fetch does not reach the home network**, and a computer's owner can switch tools off.
+- **Runs start faster and only for real work.**
+- **Lists are whole.** Workspaces are read to the last page, and a blocked search says that it was blocked.
+
+**After updating:** `uv sync`, and `uv run playwright install chromium` once on a computer that uses the browser
+tool. A running fleet takes the change at its next start.
 
 ### Added
+- **`crewaimeat add <name>` makes a crew file's agent** (2026-12-22), with one approval and no restart. It counts
+  the permissions from the crew file's `TOOLS`, proposes the agent through one that is already connected on this
+  computer, prints the address where the owner approves it and waits until the connector has taken it on. A crew
+  file that names no `TOOLS` is refused with what to write, and a permission the proposer does not hold is named.
+- **A definition can cap one run: `run_budget`** (2026-12-20, the owner's approval). `{"tokens": N,
+  "model_calls": M}` stops the run before the next model call once it is at the cap. The finished tasks' answers
+  are published, and the task ends failed with `RUN_BUDGET_REACHED` and the numbers. There is no default.
+  Measured why: two agents had used 0.1 to 2 million tokens a run without anyone seeing it.
+- **`crewaimeat scopes` says which permissions an agent needs, and why** (2026-12-20). One module
+  (`agent_scopes`) answers it for registration, `crew.menu`, the concierge's proposals and crew-forge, which each
+  kept a list of their own.
+- **A new agent takes the node's capability test at its first start** (2026-12-13, node 4.6.0): the node grades
+  eight things it does for real and shows the owner a capability map. Once per agent, never at a restart.
+- **`crewaimeat health`** (2026-12-21) says from files alone, in about 120 ms, whether a home can run its agents:
+  a container's health check. `doctor --runtime` checks an image.
+- **The node is told which crewaimeat commit runs an agent** (2026-12-21), and the sha256 of its crew file.
+- **`read_workspace` finds a record by what is in it** (2026-12-22): `find` opens every record and answers those
+  that hold all the words, and the tool says when a list it shows is cut.
+- **A blocked web search is asked once from Yahoo** (2026-12-22), and the answer says when its results came from
+  there.
+- **postman mails its owner through the node when no SMTP is set** (2026-12-21). With SMTP set it works as before,
+  and a half-filled SMTP configuration fails by name.
+- **The morning report reads two data products** (2026-12-23): the travel warnings that changed, and what the
+  competitor watch saved since the last report.
 - **SIGTERM stops the spawner in order** (2026-12-29). A container is stopped with SIGTERM, and that ended the
   spawner on the spot with its workers left behind; only Ctrl+C stopped it in order. Now both do the same: no
   new worker, the running ones get `SPAWN_STOP_GRACE_S` seconds to finish (10, as before), what is left is
@@ -46,16 +82,6 @@ daemons import the modules at start. `git log` has the measurement behind each e
 - **The serve watchdog uses 22 MB, not 208** (2026-12-29, measured on Windows). It held crewai in memory all
   day to look at one process every 20 seconds. It now asks the daemon itself, and the package runs in a child
   that ends, only when there is a daemon to start or a duplicate to stop.
-- **aimeat-agency works in the background and starts with the computer** (2026-12-29). The app has no console
-  window any more; its output is in a bounded log without secrets that the Health page opens. A new
-  installation starts into the tray when the person signs in to Windows, an existing one is asked once, and the
-  switch is on the This computer page. A second start brings the open app forward, and when the window's program
-  or the app's own process ends unexpectedly, the other closes what is left.
-- **Uninstalling aimeat-agency can take the data and the keys too** (2026-12-29). With "Delete the application
-  data" ticked, the uninstaller ends the app's programs, deletes the app's two data folders and opens the AIMEAT
-  page where the person removes the computer. Without the box it says where the data is. An update never deletes.
-- **The desktop app's install guide says why Windows warns and what to press** (2026-12-29), in English and
-  Finnish, with how to check the downloaded file (`aimeat-agency/README.md`).
 - **An agent's fetch does not reach devices in the home network** (2026-12-29). `file_fetch` checked its
   address; the article reader, its browser and the stream recorder did not. One module (`public_net.py`) now
   checks the address, every redirect and every request of the page, and connects to the address it checked.
@@ -75,10 +101,6 @@ daemons import the modules at start. `git log` has the measurement behind each e
   (2026-12-23). An article that tells of such a crime no longer reaches the quiz prompt, the prompt says the
   rule, and a question that still breaks it is dropped. At their next start the two agents clean the quizzes
   of the last seven days and the corrections index they have already published.
-- **aimeat-agency keeps the OpenRouter key encrypted on disk** (2026-12-23, CodeQL #55). It was plain text in
-  the app's `.env`. Windows now encrypts it for the person's own account (`aimeatagency/keystore.py`), the
-  app's processes get it in their environment, and the installed app moves an older version's key at its
-  first start. When the key cannot be encrypted it is not saved, and the page says so.
 - **A CRM that keeps its records as rows is read and written as rows** (2026-12-23). Sales Pipeline moved
   the owner's CRM into row spaces on 2026-11-26, and six agents went on with the old copy that nobody
   opens. `read_workspace` now lists, opens and searches rows, `write_workspace_record` changes a row
@@ -123,6 +145,32 @@ daemons import the modules at start. `git log` has the measurement behind each e
   and makes every task of the agent wait for the owner.
 
 ### Changed
+- **A run takes less time and fewer calls around the work itself** (2026-12-20 and 21, measured on a local node).
+  A worker's start writes identity, offers and README only when they changed (14 node calls before the first task
+  line became 8), a run answered in code loads neither the liaison nor a model (first task line 9.7 s, then
+  5.5 s, then 2.8 s), and a worker ends when its task is done instead of 30 s later.
+- **A wake starts a worker only when there is work for it** (2026-12-20). The spawner reads what woke the agent
+  (connector 4.8.0 and newer) and starts a worker only for a kind the agent listens for; for an agent that only
+  takes tasks it asks first whether one is open. Two agents had been started 370 times each in two weeks for
+  nothing.
+- **A contract agent subscribes and looks for work only where its contract lives** (2026-12-21), not in every
+  workspace of its owner: a start took up to eight minutes in the largest account.
+- **A run lists the owner's workspaces once, side by side** (2026-12-22): about 2 s in place of 9 to 10 s before
+  every read by name.
+- **Run logs are kept 60 days and audit records 180** (2026-12-21, the owner's numbers). The spawner removes older
+  ones at its start and once a day; `SPAWN_LOG_RETENTION_DAYS` and `SPAWN_AUDIT_RETENTION_DAYS` change it, 0 keeps
+  all.
+- **A task an agent turns down ends as declined** (2026-12-21), in the node's own state with the reason, and no
+  longer counts as the agent's failure.
+- **The packages at their newest** (2026-12-30): crewai 1.15.56, litellm 1.116.0, fastapi 0.170.6, sse-starlette
+  5.0.1, numpy 2.6.0, boto3 1.45.10 and the rest of the lock. crewai no longer brings appdirs, aiofiles, aiosqlite
+  or five OpenTelemetry export packages; nothing here imports them. The requests that reach the model are the same
+  as on 1.15.54 (native and litellm client, with and without a tool, against a local fake endpoint).
+  aimeat-crewai's floor is 0.45.3 and the connector pin is `aimeat@4.9.0`, npm latest.
+- **The documents say what is true today** (2026-12-30): README, ARCHITECTURE, SCAFFOLD_CANON, the two assistant
+  prompts and the security pages were read against the code. They had described the closing task of the liaison,
+  the watchdog per crew, a host that exits when it has nothing to run, the v4.0 protocol documents and version 2.0
+  of the desktop app.
 - **Python packages brought up to date, crewai 1.15.54** (2026-12-22): crewai 1.15.50 -> 1.15.54,
   litellm 1.114.2, pydantic 2.14.4, python-dateutil 4.0.0, playwright 1.66.1, pypdf 7.4.2, fastapi
   0.168.4 and the rest of the lock. crewai no longer installs pdfplumber, openpyxl or instructor, and
@@ -133,6 +181,80 @@ daemons import the modules at start. `git log` has the measurement behind each e
   the single OpenRouter model (compared against a local fake endpoint); only the native client
   (`USE_XAI`) now sends crewai's `\nObservation:` stop word. **A computer that uses the browser tool
   needs the Chromium of playwright 1.66: `uv run playwright install chromium` once.**
+- **A release has a skill and a check** (2026-12-22): `skills/crewaimeat-release`. Its script compares
+  every shipped part with its newest release in five seconds: the connector, the Python lock, the Rust
+  crates, Tauri, the installer's Node, the GitHub actions, the version places, CI and the open advisories.
+- **`llm_providers.example.json` names the models of 2026-12-10** (2026-12-19): `news` is headed by
+  `deepseek/deepseek-v4.1-flash`, `content`, `coding`, `content-free` and `image` by
+  `qwen/qwen4-35b-a3b`, and each profile keeps the head it had as its first fallback. The example had
+  stayed on the September heads after the owner's choice.
+
+### Fixed
+- **The package can be built and installed** (2026-12-30). pyproject added the desktop cockpit's page to the wheel a
+  second time, and hatchling refuses that, so `uv build` and a plain `pip install` of the repository failed. Only
+  an editable install (`uv sync`) worked.
+- **Every page of a workspace is read** (2026-12-22). The node answers a workspace 50 entries at a time, and the
+  readers here took the first page for the whole: one agent saw 50 of 266 contacts and none of 21 published tasks
+  for four weeks, with no error. A list that is not whole is now an answer of its own, and a draft that is
+  already there is left alone.
+- **A blocked web search is not "no results found"** (2026-12-22). When the engines behind SearXNG refuse a search
+  the answer starts with `BLOCKED` and names them. 23 of 27 searches of one run had been told there was nothing.
+  Unrelated pages from Bing are left out.
+- **The agent a waiting coordinator waits for gets a slot** (2026-12-22). With one worker allowed, the coordinator
+  held the only place and its helper waited behind it until the wait ran out. One slot is now lent, to that agent
+  only.
+- **The fleet host asks again for a roster it could not read** (2026-12-23), for up to two minutes. A 502 at the
+  first read had put every spawn-mode agent in a host thread until the next restart.
+- **The fleet host starts only the crews registered on this computer** (2026-12-20), so a fresh clone does not wait
+  for the approval of forty agents nobody asked for.
+- **A new node-defined agent waits for its definition** (2026-12-20): it answers Validate, so its first definition
+  can be published, and a publish wakes it.
+- **Two editions finished at once both stay on the front page** (2026-12-21): the index is updated under the node's
+  version lock (`memory_update`).
+- **`workflow-inspector` names a write the node refused** in its result (2026-12-21); for two weeks it had been in a
+  log only.
+- **The quick start and `new-crew` give an agent that takes work** (2026-12-21, recommendation 08). Measured
+  on a fresh local node with an empty home: the quick start's crew could not connect, because no step
+  started the connector's serve daemon; it is step 4 now. `new-crew` printed a registration with no
+  `--mode` and no `--scopes`, so the agent was interactive and each task waited for the owner; it now
+  asks `--mode task-runner` and the same list `forge.register_agent` asks, and says how to add what the
+  crew's TOOLS need. `new-crew` no longer fails on a Windows pipe after writing the file. The crew-forge
+  command in the README asks the first agent's permissions too.
+- **A run whose tool writes with a model names that model and counts its tokens** (2026-12-19): a crew
+  on the `on_task` path was closed with no model and its statistics line said zero requests, on the
+  assumption that code does no model work. The newspaper's five writers do: their tool calls
+  `get_llm()` itself. Measured on the evening edition of 2026-12-16: every step of the workflow log said
+  the model was not reported, and six stats lines read `llm_requests` 0. While such a run's tool works,
+  `get_llm` hands each LLM it builds to the run (`run_stats.CodeCalls`); the close sends the model that
+  answered the last call and the line carries the requests and tokens. A tool that calls no model
+  still names none.
+- **The weekly market scan reads every query, researches only competitors, and refuses an off-topic
+  run** (2026-12-19, owner 2026-12-12: `aimeat-weekly` researched travel agencies and news sites). The
+  sweep stopped at twelve pages and took four per search, so the first two queries filled the sample;
+  every query is asked now and the pages are taken one per query in turn. The analyst listed every
+  company a source mentioned and each became a company research; it now lists a company that competes
+  in the segment or sells to its buyers, with its source, and one from an off-topic source is not
+  queued. And the analyst says of each source whether it is on the topic: when more than half are not,
+  nothing is published and the request's `error` holds the count and each query with what it brought,
+  whole (it was cut at 300 characters).
+- **A task closes on a connector that does not take the run's model** (2026-12-14): connector 4.4.0
+  refuses `model` and `provider` on `aimeat_task_complete` (UNKNOWN_PARAMETER) instead of dropping them,
+  so from 2026-12-09 16:00 to 2026-12-13 17:20, when the fleet start installed 4.7.0, every model run on
+  the fleet did its work and failed at the close: 84 tasks of 16 agents. When the connector names exactly
+  those fields, the completion says so in the log and completes once more without them, and the process
+  leaves them out from then on. Any other refusal fails the close as before.
+- **A one-tool crew takes a call of its tool written in the request** (2026-12-14): `Call scan_hn(hours=48)
+  ONCE ...` and `Call draft_opportunities(limit=5) ONCE ...` went to the model, because the rule left a
+  number it does not read. Where the rule gives up, the one written call with literal arguments the tool
+  declares is taken; a request the rule already settles is read as before.
+
+### The desktop app, aimeat-agency
+The app has releases of its own (`agency-v*`); 2.1.0 to 2.3.1 came out between crewaimeat 0.10.1 and this version.
+
+- **aimeat-agency keeps the OpenRouter key encrypted on disk** (2026-12-23, CodeQL #55). It was plain text in
+  the app's `.env`. Windows now encrypts it for the person's own account (`aimeatagency/keystore.py`), the
+  app's processes get it in their environment, and the installed app moves an older version's key at its
+  first start. When the key cannot be encrypted it is not saved, and the page says so.
 - **aimeat-agency 2.3.1** (2026-12-23, the owner's report that a fresh installation asked to be updated at
   once): an older installation file no longer goes over a newer version. It says which version the computer
   has and ends; Tauri's own setting only offered to remove the newer one first. And the open app tells of a
@@ -187,9 +309,6 @@ daemons import the modules at start. `git log` has the measurement behind each e
   agent's cost no longer shows the sum of all agents, and times are the computer's own. An update replaces
   the app's own code instead of only adding to it, and 0.8.x agent files step aside to `crews-from-0.8`.
   Tauri 2.13.1 and Node 24.24.0 in the installer.
-- **A release has a skill and a check** (2026-12-22): `skills/crewaimeat-release`. Its script compares
-  every shipped part with its newest release in five seconds: the connector, the Python lock, the Rust
-  crates, Tauri, the installer's Node, the GitHub actions, the version places, CI and the open advisories.
 - **aimeat-agency 2.1.0** (2026-12-19): the installer of main as it stands. Since 2.0.1 (built from
   the tree of 2026-12-07): the cockpit package is `crewaimeat.aimeatagency` and the 0.8.x cockpit is
   out of the package; a task run is closed in code and a message is answered in code; a crew can call
@@ -197,46 +316,19 @@ daemons import the modules at start. `git log` has the measurement behind each e
   starts nothing; and the fixes of 2026-12-14 and 2026-12-19 listed below. An update from 2.0.1 keeps
   the person's `.aimeat` and `.venv`; the old `agency` and `agency2` folders stay in the runtime
   directory unused, because the copy adds and overwrites and removes nothing.
-- **`llm_providers.example.json` names the models of 2026-12-10** (2026-12-19): `news` is headed by
-  `deepseek/deepseek-v4.1-flash`, `content`, `coding`, `content-free` and `image` by
-  `qwen/qwen4-35b-a3b`, and each profile keeps the head it had as its first fallback. The example had
-  stayed on the September heads after the owner's choice.
 
-### Fixed
-- **The quick start and `new-crew` give an agent that takes work** (2026-12-21, recommendation 08). Measured
-  on a fresh local node with an empty home: the quick start's crew could not connect, because no step
-  started the connector's serve daemon; it is step 4 now. `new-crew` printed a registration with no
-  `--mode` and no `--scopes`, so the agent was interactive and each task waited for the owner; it now
-  asks `--mode task-runner` and the same list `forge.register_agent` asks, and says how to add what the
-  crew's TOOLS need. `new-crew` no longer fails on a Windows pipe after writing the file. The crew-forge
-  command in the README asks the first agent's permissions too.
-- **A run whose tool writes with a model names that model and counts its tokens** (2026-12-19): a crew
-  on the `on_task` path was closed with no model and its statistics line said zero requests, on the
-  assumption that code does no model work. The newspaper's five writers do: their tool calls
-  `get_llm()` itself. Measured on the evening edition of 2026-12-16: every step of the workflow log said
-  the model was not reported, and six stats lines read `llm_requests` 0. While such a run's tool works,
-  `get_llm` hands each LLM it builds to the run (`run_stats.CodeCalls`); the close sends the model that
-  answered the last call and the line carries the requests and tokens. A tool that calls no model
-  still names none.
-- **The weekly market scan reads every query, researches only competitors, and refuses an off-topic
-  run** (2026-12-19, owner 2026-12-12: `aimeat-weekly` researched travel agencies and news sites). The
-  sweep stopped at twelve pages and took four per search, so the first two queries filled the sample;
-  every query is asked now and the pages are taken one per query in turn. The analyst listed every
-  company a source mentioned and each became a company research; it now lists a company that competes
-  in the segment or sells to its buyers, with its source, and one from an off-topic source is not
-  queued. And the analyst says of each source whether it is on the topic: when more than half are not,
-  nothing is published and the request's `error` holds the count and each query with what it brought,
-  whole (it was cut at 300 characters).
-- **A task closes on a connector that does not take the run's model** (2026-12-14): connector 4.4.0
-  refuses `model` and `provider` on `aimeat_task_complete` (UNKNOWN_PARAMETER) instead of dropping them,
-  so from 2026-12-09 16:00 to 2026-12-13 17:20, when the fleet start installed 4.7.0, every model run on
-  the fleet did its work and failed at the close: 84 tasks of 16 agents. When the connector names exactly
-  those fields, the completion says so in the log and completes once more without them, and the process
-  leaves them out from then on. Any other refusal fails the close as before.
-- **A one-tool crew takes a call of its tool written in the request** (2026-12-14): `Call scan_hn(hours=48)
-  ONCE ...` and `Call draft_opportunities(limit=5) ONCE ...` went to the model, because the rule left a
-  number it does not read. Where the rule gives up, the one written call with literal arguments the tool
-  declares is taken; a request the rule already settles is read as before.
+On `main`, and in the app's next version:
+
+- **aimeat-agency works in the background and starts with the computer** (2026-12-29). The app has no console
+  window any more; its output is in a bounded log without secrets that the Health page opens. A new
+  installation starts into the tray when the person signs in to Windows, an existing one is asked once, and the
+  switch is on the This computer page. A second start brings the open app forward, and when the window's program
+  or the app's own process ends unexpectedly, the other closes what is left.
+- **Uninstalling aimeat-agency can take the data and the keys too** (2026-12-29). With "Delete the application
+  data" ticked, the uninstaller ends the app's programs, deletes the app's two data folders and opens the AIMEAT
+  page where the person removes the computer. Without the box it says where the data is. An update never deletes.
+- **The desktop app's install guide says why Windows warns and what to press** (2026-12-29), in English and
+  Finnish, with how to check the downloaded file (`aimeat-agency/README.md`).
 
 ## [0.10.1] — 2026-12-13 — a coordinator stops waiting for a subtask that has ended
 

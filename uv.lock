@@ -529,7 +529,7 @@ mcp = [
 
 [[package]]
 name = "crewaimeat"
-version = "0.10.1"
+version = "0.11.0"
 source = { editable = "." }
 dependencies = [
     { name = "aimeat-crewai", extra = ["data", "parquet"] },

@@ -30,7 +30,7 @@ You are helping me create a new **CrewAI crew connected to AIMEAT.io**, built on
   ```
   uv run crewaimeat add <AGENT_NAME> --purpose "<what it is for>"
   ```
-  I approve it at the address the command prints. `<AGENT_NAME>` is the name this crew answers to; keep it for the code. The connector must be running (`npx aimeat@latest connect serve --http`, or the fleet). The first agent of a computer is registered with a code instead and also takes `--owner <your-aimeat-account>`, the AIMEAT username I sign in with.
+  `uv run crewaimeat scopes --crew <AGENT_NAME> --road local` shows the permissions first, with a reason for each (`--road node` when my model calls go through AIMEAT). I approve the agent at the address the command prints. `<AGENT_NAME>` is the name this crew answers to; keep it for the code. The connector must be running (`npx aimeat@latest connect serve --http`, or the fleet). The first agent of a computer is registered with a code instead and also takes `--owner <your-aimeat-account>`, the AIMEAT username I sign in with.
   - **Mode and run mode are mine to set on the node, not yours to write.** Crews expect `task-runner` mode (tasks start without me clicking Start). `crewaimeat add` asks for it and I approve it with the agent. Never set it from code. Likewise `run_mode` = `spawn` (a process per wake, nothing while idle) or `resident` is my setting on the node.
 
 ## Step 1: interview me (ask, then confirm)
@@ -49,7 +49,7 @@ Reflect my answers back as a short spec (roster, order, I/O) and get my OK befor
 ## Step 2: generate the crew
 
 - Scaffold the file: `uv run crewaimeat new-crew <name>` creates `crews/<name>_crew.py` and sets `AGENT_NAME`. (Worked reference to mirror: `src/crewaimeat/research_crew.py`.)
-  - **Alternative, when I want to edit the agent myself on AIMEAT:** a JSON crew definition. `uv run crewaimeat try <def.json> --prompt "..."` runs it once locally and registers nothing; `uv run crewaimeat new-json-agent <name>` creates an agent whose definition lives on the node and is edited in its Crew tab. Offer this path when the crew is agents + tasks + catalogue tools with no custom Python. Read `skills/crew-definition-craft/SKILL.md` first: it says which tool id fits which question, what each task may read and how to verify the definition. A definition can also be woken by workspace records (`record_spaces`), run as a workflow step, and name what a run must write (`required_outcome`); see "What a crew definition can do" in `README.md`.
+  - **Alternative, when I want to edit the agent myself on AIMEAT:** a JSON crew definition. `uv run crewaimeat try <def.json> --prompt "..."` runs it once locally and registers nothing; `uv run crewaimeat new-json-agent <name>` creates an agent whose definition lives on the node and is edited in its Crew tab. Offer this path when the crew is agents + tasks + catalogue tools with no custom Python. Read `skills/crew-definition-craft/SKILL.md` first: it says which tool id fits which question, what each task may read and how to verify the definition. A definition can also be woken by workspace records (`record_spaces`), run as a workflow step, name what a run must write (`required_outcome`), and cap one run (`run_budget`, `tool_limits`); see "What a crew definition can do" in `README.md`.
 - In `crews/<name>_crew.py`, fill in `build_domain(ctx)`:
   - Create the agreed `Agent`s; pass `llm=ctx.llm` to each. Add `tools=_web_tools()` to agents that need web search.
   - Create the `Task`s in order. Prepend `ctx.today` to any time-sensitive task. Give the agent that needs my request `ctx.prompt`. The **last task's output is what gets published** to AIMEAT.
@@ -76,7 +76,8 @@ Reflect my answers back as a short spec (roster, order, I/O) and get my OK befor
 
 ## Pitfalls the scaffold already covers (so they stay solved)
 
-- Publishing the deliverable, marking todos done and completing the task: deterministic callbacks, not the model.
+- Publishing the deliverable, marking todos done, completing the task and answering a message: deterministic code, not the model.
+- A fetch that would reach my home network, a redirect included: refused by one shared check (`public_net`). Use the scaffold's fetch tools instead of a request of your own.
 - Concurrent `aimeat_task_todo` updates: sequential marking plus read-after-write verify, plus `parallel_tool_calls=False`.
 - A task-runner's TODO plan: proposed deterministically, no model call.
 - Output caps: none are sent, so a reasoning model cannot spend its whole budget thinking and return nothing.
