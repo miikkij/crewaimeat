@@ -14,8 +14,8 @@ Prerequisites (see the project README / setup guide):
   - `uv run crewaimeat add <AGENT_NAME> --purpose "<what it is for>"`, then approve it at the
     address it prints (a computer's first agent also takes `--owner <you>`).
   - An OPENROUTER_API_KEY in .env. Model via OPENROUTER_MODEL:
-      * testing / free:  openrouter/owl-alpha  (the scaffold tolerates its hiccups)
-      * fast / reliable: a paid model (e.g. a strong Opus/Sonnet tier) — "works first try"
+      * default:         openrouter/deepseek/deepseek-v4-pro (what .env.example ships)
+      * testing / free:  openrouter/<id>:free, from https://openrouter.ai/models?max_price=0
   - Run:  python -m crewaimeat.templates.example_crew
 
 The crew runs as a daemon: it waits for tasks queued to <AGENT_NAME> on AIMEAT

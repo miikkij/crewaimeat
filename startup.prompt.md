@@ -50,7 +50,7 @@ serve tunnel every crew calls through.
 2. **Owner handle** — the account agents register under (create it at `<NODE_URL>/v1/portal` if
    missing). Call it `<OWNER>`.
 3. **Model access** — at least one of: an **OpenRouter** key (`https://openrouter.ai/keys`; its
-   `:free` models such as `openai/gpt-oss-120b:free` cost nothing), an **xAI** key, another
+   `:free` models, listed at https://openrouter.ai/models?max_price=0, cost nothing), an **xAI** key, another
    OpenAI-compatible endpoint, or a **local Ollama** (keyless).
 4. *(Optional)* **How they want to run:** the whole **fleet** (default), a **single crew** (dev loop),
    or the **aimeat-agency** desktop app (non-developer path, Windows: install it from

@@ -151,7 +151,7 @@ The hard floor is **3.13.4**: below it a task can be created and never wake a sp
 
 ### Picking a model
 
-The single-model default is `OPENROUTER_MODEL` in `.env` (the template ships `openrouter/deepseek/deepseek-v4-pro`). For free testing, OpenRouter's `:free` models (for example `openai/gpt-oss-120b:free`) work, and the routing file below can chain several. Free ids are retired without notice; `crewaimeat costs --prices` reports any model the routing names that is no longer offered. For production, add credit on OpenRouter and use a stronger paid model, which is faster and more likely to get the task right on the first try.
+The single-model default is `OPENROUTER_MODEL` in `.env` (the template ships `openrouter/deepseek/deepseek-v4-pro`). For free testing, the `:free` models on [OpenRouter's free list](https://openrouter.ai/models?max_price=0) work, and the routing file below can chain several. Free ids are retired without notice; `crewaimeat costs --prices` reports any model the routing names that is no longer offered. For production, add credit on OpenRouter and use a stronger paid model, which is faster and more likely to get the task right on the first try.
 
 Two rules the scaffold enforces, both learned on a live fleet:
 

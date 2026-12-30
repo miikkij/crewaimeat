@@ -14,7 +14,7 @@ config lists them. Usage:
 
     uv run python scripts/check_models.py                 # test the models in llm_providers.json
     uv run python scripts/check_models.py --quick         # skip the (slow) search-crew test
-    uv run python scripts/check_models.py --models openrouter:openai/gpt-oss-120b:free,ollama:qwen2.5:7b
+    uv run python scripts/check_models.py --models openrouter:openai/gpt-oss-120b,ollama:qwen2.5:7b
 """
 
 from __future__ import annotations

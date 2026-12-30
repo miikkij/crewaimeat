@@ -76,7 +76,7 @@ Next steps
 1. Create .env from the template and add your keys:
      copy .env.example .env      (Windows)    |    cp .env.example .env   (macOS/Linux)
      OPENROUTER_API_KEY=...                  # get one at https://openrouter.ai/keys
-     OPENROUTER_MODEL=openrouter/owl-alpha   # free, ideal for testing; pick a paid model for speed + quality
+     OPENROUTER_MODEL=openrouter/deepseek/deepseek-v4-pro   # the template's default; free ones: https://openrouter.ai/models?max_price=0
      TAVILY_API_KEY=...                      # optional, adds web search for agents that use it
 
 2. Define your crew — this is the only file you edit:
